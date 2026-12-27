@@ -17,5 +17,4 @@ jobs:
       - shell: powershell
         run: |
           Expand-Archive paquete.zip -DestinationPath .
-          Copy-Item iniciar-servidor.ps1 NexusRemote-prueba -Force
-          ./verificar-guiones-windows.ps1 NexusRemote-prueba capturas
+          ./app.ps1
