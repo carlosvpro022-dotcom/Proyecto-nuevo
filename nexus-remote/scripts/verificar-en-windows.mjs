@@ -142,7 +142,13 @@ try {
 
   console.log('El raton y el teclado reales');
   const pantalla = powershell('Add-Type -AssemblyName System.Windows.Forms; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; "$($b.Width) $($b.Height)"').split(' ').map(Number);
-  const caja = await page.locator('video').boundingBox();
+  // Donde esta la imagen: el video la centra y deja franjas negras a los lados.
+  const caja = await page.locator('video').evaluate((v) => {
+    const r = v.getBoundingClientRect();
+    const escala = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    const [width, height] = [v.videoWidth * escala, v.videoHeight * escala];
+    return { x: r.x + (r.width - width) / 2, y: r.y + (r.height - height) / 2, width, height };
+  });
   for (const [fx, fy] of [[0.75, 0.6], [0.3, 0.4]]) {
     await page.mouse.move(caja.x + caja.width * fx, caja.y + caja.height * fy);
     const cerca = await hasta(() => {

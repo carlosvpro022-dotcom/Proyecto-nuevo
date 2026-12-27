@@ -219,7 +219,7 @@ jobs:
       - name: Instalar mingw-w64
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 nasm
       - name: Empaquetar
         run: |
           (cd apps/windows-host && npm ci)

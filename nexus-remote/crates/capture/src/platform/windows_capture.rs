@@ -423,14 +423,7 @@ impl ScreenCapturer for WindowsCapturer {
 
             match active.pool.TryGetNextFrame() {
                 Ok(frame) => frame,
-                // La cola devuelve un puntero nulo cuando todavia no hay
-                // fotograma nuevo, y la conversion al tipo de Rust lo traduce
-                // a `E_POINTER`. No es un fallo: significa "vuelva luego".
-                //
-                // Se compara con la constante de la biblioteca y no con el
-                // valor escrito a mano: equivocarse de digito haria que un
-                // error real se confundiera con "aun no hay fotograma".
-                Err(e) if e.code() == E_POINTER => return Err(CaptureError::WouldBlock),
+                Err(e) if sin_fotograma_nuevo(&e) => return Err(CaptureError::WouldBlock),
                 Err(e) => return Err(session_lost("se perdio la cola de fotogramas", &e)),
             }
         };
@@ -597,6 +590,30 @@ fn system(context: &str, error: &windows::core::Error) -> CaptureError {
     CaptureError::System(format!("{context}: {error}"))
 }
 
+/// Si la cola dijo "todavia no hay imagen nueva", que es lo normal con la
+/// pantalla quieta y no un fallo.
+///
+/// Windows contesta con exito y un puntero nulo, y la biblioteca lo convierte en un
+/// error vacio, cuyo codigo es de exito. Tomarlo por una captura perdida cortaba la
+/// imagen a los pocos segundos de no moverse nada en la pantalla.
+fn sin_fotograma_nuevo(error: &windows::core::Error) -> bool {
+    error.code().is_ok() || error.code() == E_POINTER
+}
+
 fn session_lost(context: &str, error: &windows::core::Error) -> CaptureError {
     CaptureError::SessionLost(format!("{context}: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::E_ACCESSDENIED;
+    use windows::core::Error;
+
+    use super::sin_fotograma_nuevo;
+
+    #[test]
+    fn una_pantalla_quieta_no_es_una_captura_perdida() {
+        assert!(sin_fotograma_nuevo(&Error::empty()));
+        assert!(!sin_fotograma_nuevo(&Error::from(E_ACCESSDENIED)));
+    }
 }
