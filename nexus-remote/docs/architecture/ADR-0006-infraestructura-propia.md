@@ -55,6 +55,6 @@ Puntos concretos:
 - Coturn necesita los mismos certificados que Caddy para servir TURNS en el
   5349. El despliegue los comparte por volumen, y la rotación tras una
   renovación hay que verificarla.
-- **Sin validar todavía:** este despliegue no se ha ejecutado. El `compose.yaml`
-  pasa `docker compose config`, pero no se ha levantado ningún contenedor
-  porque el entorno de desarrollo no tiene demonio Docker.
+- **Validado a medias:** los tres servicios se construyen, arrancan y funcionan
+  entre sí en una máquina de desarrollo. Falta hacerlo en un servidor con dominio
+  y entre dos redes distintas.

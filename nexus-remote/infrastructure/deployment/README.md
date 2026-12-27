@@ -9,6 +9,7 @@ Los archivos del despliegue están en [`../docker/`](../docker/):
 | --- | --- |
 | `compose.yaml` | Los tres servicios: proxy, señalización y Coturn |
 | `Dockerfile.signaling` | Imagen del servidor, en dos etapas y sin root |
+| `Dockerfile.web` | Caddy con la página del cliente web dentro |
 | `Caddyfile` | Proxy inverso con TLS automático |
 | `entrypoint-coturn.sh` | Genera la configuración de Coturn y comprueba el secreto |
 | `.env.example` | Todas las variables, documentadas una a una |
