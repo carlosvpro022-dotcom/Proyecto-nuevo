@@ -79,6 +79,9 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 - **P-19** Si otro programa ocupa el puerto 80, Caddy no arranca, y el mensaje es técnico.
 - **P-20** El README habla de 8 ADR y hay 14, y no cita cuatro crates. La matriz del
   panel marca como "sin probar" cosas que ya se han visto en Windows.
+- **P-22** En Windows Server 2025, cerrar la ventana del servidor no lo detuvo en la
+  prueba. Puede ser cosa de cómo la cierra la prueba con la terminal nueva, la misma de
+  Windows 11. Sin aclarar.
 - **P-21** El repositorio es público. No contiene secretos, pero un proyecto privado
   debería estar en uno privado.
 
@@ -97,11 +100,11 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 | Entre dos redes, sin TURN | **Probado** | Simulado, con un operador que cambia los puertos. |
 | Transferencia de archivos | **Probado** | El lado del PC, con SHA-256. **No hay botón en el teléfono.** |
 | Reconexión del PC con el servidor | **Probado** | |
-| Servidor en casa: configurar, cortafuegos, arranque | **Probado en Windows** | Caddy con TLS solo se ha visto en Linux. |
+| Servidor en casa: configurar, cortafuegos, arranque | **Probado en Windows** | Con TLS, usando un certificado de prueba. |
 
 En Windows real pasan las 948 pruebas que allí se ejecutan. En Windows Server 2025 la
 aplicación se abre, pero la prueba no logró manejarla: el recorrido completo solo está
-visto en el 2022.
+visto en el 2022, donde pasa entero.
 
 **No probado nunca:** el PC del propietario, un iPhone o iPad real, Safari, su router,
 DuckDNS, un certificado de Let's Encrypt, una red móvil real y un servidor TURN.
@@ -171,7 +174,7 @@ servicio de Windows**: sin nadie delante del PC, un fallo de sesión deja sin ac
 
 | Etapa | Qué incluye | Prioridades | Qué necesita |
 | --- | --- | --- | --- |
-| **1. Control y sesión firme** | P-03, P-04, P-05, P-12, P-14, P-16, P-17, P-18, P-20 | 1, 2, 12 | Nada |
+| **1. Control y sesión firme** | P-03, P-04, P-05, P-12, P-14, P-16, P-17, P-18, P-20, P-22 | 1, 2, 12 | Nada |
 | **2. Fluidez** | P-08, P-09, P-11 | 5, 10 | Nada. Medir en su PC |
 | **3. Reconexión** | P-10, P-13: seguir al cambiar de red y de monitores | 9, 11 | Nada |
 | **4. Desatendido de verdad** | P-06, P-07: servicio, pantalla de bloqueo, reinicio con Face ID, instalador | 2, 3, 13, 14 | Su PC para probar |
