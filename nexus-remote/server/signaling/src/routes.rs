@@ -12,6 +12,9 @@
 //!   dispositivo, enrutado entre pares y reenvio de la negociacion WebRTC. Ver
 //!   [`crate::ws`].
 //!
+//! - El resto de rutas, solo si se configura `NEXUS_WEB_ROOT`: la pagina del
+//!   cliente web.
+//!
 //! No hay ninguna ruta de administracion. Es deliberado: una interfaz de
 //! administracion alcanzable desde Internet es justo lo que este servidor no
 //! debe tener. El registro de conexiones se consulta en la maquina.
@@ -20,10 +23,15 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+};
+use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use serde::Serialize;
+use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::state::AppState;
 
@@ -63,11 +71,36 @@ pub struct ServiceInfo {
 
 /// Construye el enrutador del servicio.
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new()
+    let web = state.config.web_root.as_deref().map(web_page);
+    let router = Router::new()
         .route("/health", get(health))
         .route("/v1/info", get(info))
-        .route("/v1/signaling", get(crate::ws::handler))
-        .with_state(state)
+        .route("/v1/signaling", get(crate::ws::handler));
+    match web {
+        Some(web) => router.fallback_service(web),
+        None => router,
+    }
+    .with_state(state)
+}
+
+/// Lo que la pagina puede hacer: ejecutar su propio codigo y hablar con un
+/// servidor de senalizacion. Es la misma politica que pone Caddy, salvo que aqui
+/// se admite el servidor de esta misma maquina sin TLS.
+const WEB_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; \
+     img-src 'self' data:; connect-src 'self' wss: ws://127.0.0.1:* ws://localhost:*; \
+     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// Sirve la pagina del cliente web, y nada fuera de su carpeta.
+fn web_page(root: &std::path::Path) -> Router {
+    let header =
+        |name, value| SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(value));
+    Router::new()
+        .fallback_service(ServeDir::new(root))
+        .layer(header(CONTENT_SECURITY_POLICY, WEB_POLICY))
+        .layer(header(X_CONTENT_TYPE_OPTIONS, "nosniff"))
+        .layer(header(REFERRER_POLICY, "no-referrer"))
+        // Una pagina vieja guardada se quedaria sin las correcciones.
+        .layer(header(CACHE_CONTROL, "no-cache"))
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -197,6 +230,38 @@ mod tests {
                 "{path} no debe existir: una interfaz de administracion no debe                  quedar expuesta a Internet"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_page_is_served_only_from_its_folder() {
+        let dir = tempfile::tempdir().expect("carpeta");
+        let root = dir.path().join("web");
+        std::fs::create_dir(&root).expect("crea");
+        std::fs::write(root.join("index.html"), "la pagina").expect("escribe");
+        std::fs::write(dir.path().join("secreto.txt"), "no").expect("escribe");
+
+        let mut state = state();
+        Arc::get_mut(&mut state).expect("unico").config.web_root = Some(root);
+        let pedir = |path: &'static str| {
+            router(Arc::clone(&state)).oneshot(
+                Request::builder()
+                    .uri(path)
+                    .body(Body::empty())
+                    .expect("peticion"),
+            )
+        };
+
+        let pagina = pedir("/").await.expect("respuesta");
+        assert_eq!(pagina.status(), StatusCode::OK);
+        assert_eq!(pagina.headers()[CONTENT_SECURITY_POLICY], WEB_POLICY);
+        for fuera in ["/../secreto.txt", "/%2e%2e/secreto.txt", "/admin"] {
+            let respuesta = pedir(fuera).await.expect("respuesta");
+            assert_eq!(respuesta.status(), StatusCode::NOT_FOUND, "{fuera}");
+        }
+        assert_eq!(
+            pedir("/health").await.expect("respuesta").status(),
+            StatusCode::OK
+        );
     }
 
     #[tokio::test]

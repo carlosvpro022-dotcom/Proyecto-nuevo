@@ -8,6 +8,7 @@
 //! Las variables estan documentadas en `infrastructure/docker/.env.example`.
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use thiserror::Error;
@@ -76,6 +77,11 @@ pub struct Config {
     /// expuesto, cualquiera podria falsear su direccion y burlar el limite de
     /// intentos.
     pub trust_proxy_header: bool,
+    /// Carpeta con la pagina del cliente web, si la sirve este proceso.
+    ///
+    /// Con Caddy delante no hace falta: la sirve el. Existe para montarlo todo
+    /// en un PC sin instalar nada mas.
+    pub web_root: Option<PathBuf>,
 }
 
 impl Config {
@@ -183,6 +189,22 @@ impl Config {
             });
         }
 
+        // Una carpeta mal escrita se veria mas tarde como una pagina que no
+        // existe, sin nada que explicara por que.
+        let web_root = match lookup("NEXUS_WEB_ROOT").filter(|v| !v.trim().is_empty()) {
+            Some(raw) => {
+                let root = PathBuf::from(raw.trim());
+                if !root.join("index.html").is_file() {
+                    return Err(ConfigError::Invalid {
+                        name: "NEXUS_WEB_ROOT",
+                        value: format!("en {raw} no esta la pagina (index.html)"),
+                    });
+                }
+                Some(root)
+            }
+            None => None,
+        };
+
         Ok(Self {
             bind_address,
             public_url,
@@ -192,6 +214,7 @@ impl Config {
             credential_ttl: Duration::from_secs(ttl_secs),
             host_enrollment_token,
             trust_proxy_header,
+            web_root,
         })
     }
 }
@@ -257,6 +280,20 @@ mod tests {
 
     fn load(env: &HashMap<&'static str, String>) -> Result<Config, ConfigError> {
         Config::from_lookup(|name| env.get(name).cloned())
+    }
+
+    #[test]
+    fn a_web_folder_without_the_page_is_refused() {
+        let mut env = base_env();
+        assert_eq!(load(&env).expect("carga").web_root, None);
+        env.insert("NEXUS_WEB_ROOT", "/no/existe".to_owned());
+        assert!(matches!(
+            load(&env).unwrap_err(),
+            ConfigError::Invalid {
+                name: "NEXUS_WEB_ROOT",
+                ..
+            }
+        ));
     }
 
     #[test]

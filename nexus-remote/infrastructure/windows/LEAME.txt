@@ -1,0 +1,41 @@
+NEXUS REMOTE - prueba en su propio PC
+=====================================
+
+Sirve para comprobar que la captura, el raton y el teclado funcionan en su
+equipo. No hace falta dominio ni abrir puertos. Tampoco sirve todavia para
+entrar desde el iPhone: para eso hace falta el servidor con dominio.
+
+ARRANCAR
+
+1. Descomprima la carpeta entera y haga doble clic en iniciar.bat.
+   Windows avisara de que no conoce al autor, porque los programas no estan
+   firmados: "Mas informacion" y "Ejecutar de todas formas".
+2. Se abren una ventana negra, con la direccion y el testigo, y la aplicacion.
+
+CONFIGURAR (la direccion, solo la primera vez)
+
+3. En Configuracion, pegue la direccion del servidor y guarde:
+      ws://127.0.0.1:8443/v1/signaling
+4. En Panel, pegue el testigo de la ventana negra y pulse "Empezar a atender".
+   El testigo cambia cada vez que arranca iniciar.bat.
+
+EMPAREJAR EL NAVEGADOR DE ESTE PC
+
+5. En Conexion remota, pulse "Empezar" y despues "Copiar el enlace".
+6. Pegue el enlace en Chrome o Edge, en este mismo PC.
+7. Compare la huella del navegador con la del aviso de la aplicacion. Si son
+   identicas, pulse "Coincide, autorizar".
+8. Acepte la sesion en el aviso siguiente.
+
+QUE DEBERIA PASAR
+
+Ver su propia pantalla dentro del navegador, repetida como en dos espejos
+enfrentados. Al mover el raton sobre esa imagen se mueve el de verdad: es normal
+que se note raro, porque el PC se esta controlando a si mismo.
+
+SI ALGO FALLA
+
+Ejecute nexus-diagnostico.exe y mande su informe, junto con el mensaje exacto y
+el numero del paso.
+Si la aplicacion no llega a abrirse, instale "WebView2 Runtime" de Microsoft
+(Windows 11 ya lo trae).

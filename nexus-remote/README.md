@@ -106,7 +106,7 @@ de verdad al servidor configurado, y enseña lo que ocurrió.
 ### Verificación
 
 ```
-952 pruebas automatizadas, todas en verde
+954 pruebas automatizadas, todas en verde
 
 cargo fmt            sin diferencias
 clippy::pedantic     sin un solo aviso, con -D warnings, en Linux y en Windows

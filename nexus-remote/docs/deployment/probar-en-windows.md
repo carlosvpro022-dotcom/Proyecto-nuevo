@@ -14,6 +14,13 @@ no dicen nada útil.
 
 ---
 
+> **La forma rápida.** `scripts/empaquetar-windows.sh` prepara, desde Linux, una
+> carpeta con la aplicación, el servidor y la página. Se descomprime en el PC, se
+> abre `iniciar.bat` y se siguen los pasos de `LEAME.txt`: el navegador del propio
+> PC hace de teléfono, sin dominio ni puertos abiertos. Comprueba la captura, el
+> ratón y el teclado de verdad. El servidor y la página se han probado con Wine;
+> la ventana de la aplicación, no.
+
 ## Sin instalar nada: el `.exe`
 
 `scripts/compilar-diagnostico-windows.sh` genera en Linux un `diagnostico.exe`
