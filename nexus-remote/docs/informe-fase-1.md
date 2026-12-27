@@ -39,10 +39,10 @@ Dos commits más solo tocan las pruebas en Windows: `e04f09b` y `61966cb`.
 | Dónde | Inicial | Final |
 | --- | --- | --- |
 | Linux | 961 bien, 0 fallos, 1 omitida | 999 bien, 0 fallos, 1 omitida |
-| **Windows real** (máquinas de GitHub) | 948 bien, 0 fallos, 3 omitidas | 986 bien, 0 fallos, 3 omitidas en `fb1e384`; la del último commit, en curso |
+| **Windows real** (máquinas de GitHub) | 948 bien, 0 fallos, 3 omitidas | 987 bien, 0 fallos, 3 omitidas |
 | Paquete en Windows Server 2022 | Pasa | Pasa |
 | Paquete en Windows Server 2025 | **Fallaba** | Pasa |
-| Dos redes simuladas | Pasa | Pasa en `fb1e384`; la del último commit, en curso |
+| Dos redes simuladas | Pasa | Pasa |
 
 La omitida en Linux espera más de 90 segundos a propósito y se ejecuta aparte.
 
