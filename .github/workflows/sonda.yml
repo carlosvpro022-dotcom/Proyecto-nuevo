@@ -32,6 +32,7 @@ jobs:
         run: |
           $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
           npm install --no-save --no-package-lock --silent playwright
+          Copy-Item ..\..\verificar-en-windows.mjs scripts\ -Force
           node scripts/verificar-en-windows.mjs ..\..\NexusRemote-prueba capturas
       - name: Guiones
         if: always()
@@ -49,4 +50,4 @@ jobs:
             $i=[Drawing.Image]::FromFile($_.FullName); $w=[Math]::Min(900,$i.Width); $h=[int]($i.Height*$w/$i.Width)
             $b=New-Object Drawing.Bitmap $i,$w,$h; $m=New-Object IO.MemoryStream
             $b.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); "FOTO $($_.BaseName) $([Convert]::ToBase64String($m.ToArray()))" }
-          Get-ChildItem *.txt | ForEach-Object { "TEXTO $($_.Name)"; Get-Content $_ }
+          Get-ChildItem *.txt,*.log | ForEach-Object { "TEXTO $($_.Name)"; Get-Content $_ }
