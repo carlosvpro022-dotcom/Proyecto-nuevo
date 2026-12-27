@@ -20,6 +20,36 @@ function Hasta([scriptblock]$condicion, $segundos = 30) {
     }
     $false
 }
+# Cierra una ventana como lo hace su aspa. En Windows 11 y Server 2025 la ventana
+# no es del programa sino de Windows Terminal, y CloseMainWindow no hace nada: hay
+# que buscarla entre las que no estaban antes.
+Add-Type -Namespace Prueba -Name Ventanas -MemberDefinition @'
+public delegate bool Cada(IntPtr h, IntPtr l);
+[DllImport("user32.dll")] static extern bool EnumWindows(Cada f, IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+public static IntPtr[] Consolas() {
+    var r = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => {
+        var s = new System.Text.StringBuilder(100);
+        GetClassName(h, s, 100);
+        if (s.ToString() == "ConsoleWindowClass" || s.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS") r.Add(h);
+        return true;
+    }, IntPtr.Zero);
+    return r.ToArray();
+}
+'@
+function AbrirVentana {
+    $script:previas = [Prueba.Ventanas]::Consolas()
+    Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
+        '-File', "`"$carpeta\iniciar-servidor.ps1`"", '-SinAplicacion'
+}
+function CerrarVentana {
+    $suya = @([Prueba.Ventanas]::Consolas() | Where-Object { $script:previas -notcontains $_ })
+    foreach ($h in $suya) { $null = [Prueba.Ventanas]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+    $suya.Count
+}
+$parado = { -not (Get-Process nexus-signaling, caddy -ErrorAction SilentlyContinue) }
 $sano = { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://127.0.0.1:8443/health').StatusCode -eq 200 }
 
 New-Item -ItemType Directory -Force $Capturas | Out-Null
@@ -57,8 +87,7 @@ Stop-Service W3SVC -Force -ErrorAction SilentlyContinue
 # Un certificado propio en lugar de Let's Encrypt, que exigiria un dominio real.
 $caddyfile = "$carpeta\datos\Caddyfile"
 (Get-Content -Raw $caddyfile).Replace('admin off', "admin off`n`tskip_install_trust`n`tlocal_certs") | Set-Content -Encoding ASCII $caddyfile
-$ventana = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass',
-    '-File', "`"$carpeta\iniciar-servidor.ps1`"", '-SinAplicacion'
+$ventana = AbrirVentana
 Comprobar (Hasta $sano) 'el servidor contesta'
 Comprobar (Hasta { (curl.exe -sk https://casa.test/health) -match '"ok"' }) 'y Caddy lo sirve con TLS por su nombre'
 Comprobar (Test-Path "$carpeta\datos\hosts.json") 'hay donde recordar los equipos'
@@ -74,8 +103,15 @@ Comprobar ($informe -match 'BIEN\s+contesta') 've el servidor'
 Comprobar ($informe -match 'CGNAT') 'reconoce una IP compartida'
 
 Write-Host 'Cerrar la ventana'
-$null = $ventana.CloseMainWindow()
-Comprobar (Hasta { -not (Get-Process nexus-signaling, caddy -ErrorAction SilentlyContinue) } 15) 'no deja nada en marcha'
+Comprobar ((CerrarVentana) -eq 1) 'hay una ventana que cerrar'
+Comprobar (Hasta { $ventana.HasExited } 15) 'y se cierra'
+Comprobar (Hasta $parado 15) 'no deja nada en marcha'
+
+Write-Host 'Matar la ventana desde el Administrador de tareas'
+$ventana = AbrirVentana
+Comprobar (Hasta { (& $sano) -and (Get-Process caddy) }) 'vuelve a arrancar'
+Stop-Process -Id $ventana.Id -Force
+Comprobar (Hasta $parado 15) 'tampoco deja nada en marcha'
 
 Get-ChildItem "$carpeta\datos\*.log" | Copy-Item -Destination $Capturas
 Stop-Process -Name nexus-signaling, caddy -Force -ErrorAction SilentlyContinue

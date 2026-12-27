@@ -2,7 +2,7 @@
 #
 # Vigila dos programas, el servidor y Caddy, y los vuelve a levantar si se caen.
 # Con DuckDNS, avisa ademas de la IP de casa cada cinco minutos. Todo ocurre en
-# esta ventana: cerrarla lo detiene.
+# esta ventana: cerrarla lo detiene, y si algo la mata de golpe, tambien.
 param([switch]$SinAplicacion)
 $ErrorActionPreference = 'Stop'
 $datos = Join-Path $PSScriptRoot 'datos'
@@ -20,6 +20,40 @@ function LeerSecreto($archivo) {
     $seguro = Get-Content (Join-Path $datos $archivo) | ConvertTo-SecureString
     (New-Object Net.NetworkCredential('', $seguro)).Password
 }
+# Ata un programa a esta ventana: Windows lo cierra cuando ella desaparece, sea
+# como sea. Sin esto, matarla desde el Administrador de tareas dejaria el
+# servidor abierto a Internet y sin ninguna ventana que cerrar.
+$script:atadura = $null
+function Atar($proceso) {
+    if ($env:OS -ne 'Windows_NT') { return }
+    try {
+        if (-not $script:atadura) {
+            Add-Type -Namespace Nexus -Name Trabajo -MemberDefinition @'
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern IntPtr CreateJobObject(IntPtr seguridad, string nombre);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool SetInformationJobObject(IntPtr trabajo, int clase, byte[] datos, uint largo);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool AssignProcessToJobObject(IntPtr trabajo, IntPtr proceso);
+'@
+            $trabajo = [Nexus.Trabajo]::CreateJobObject([IntPtr]::Zero, $null)
+            # JOBOBJECT_EXTENDED_LIMIT_INFORMATION con un solo ajuste, en el
+            # octeto 16: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+            $limites = New-Object byte[] $(if ([IntPtr]::Size -eq 8) { 144 } else { 112 })
+            [BitConverter]::GetBytes([uint32]0x2000).CopyTo($limites, 16)
+            if (-not [Nexus.Trabajo]::SetInformationJobObject($trabajo, 9, $limites, $limites.Length)) {
+                throw 'Windows no admitio el ajuste'
+            }
+            $script:atadura = $trabajo
+        }
+        if (-not [Nexus.Trabajo]::AssignProcessToJobObject($script:atadura, $proceso.Handle)) {
+            throw 'Windows no admitio el programa'
+        }
+    } catch {
+        # Funciona igual; solo se pierde la red de seguridad, y se dice.
+        Decir "Si esta ventana se cierra a la fuerza, puede quedar algo en marcha: $_" 'Yellow'
+    }
+}
 function Lanzar($nombre, $programa, $argumentos) {
     $opciones = @{
         FilePath = Join-Path $PSScriptRoot $programa
@@ -33,6 +67,7 @@ function Lanzar($nombre, $programa, $argumentos) {
     $p = Start-Process @opciones
     # Sin leer el identificador ahora, Windows PowerShell pierde el resultado.
     $null = $p.Handle
+    Atar $p
     Decir "$nombre en marcha" 'Green'
     $p
 }
