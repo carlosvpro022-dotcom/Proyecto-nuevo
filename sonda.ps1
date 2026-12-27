@@ -13,20 +13,21 @@ function Hijos { @(Get-Process ping,caddy -EA 0 | ForEach-Object Name) -join ','
 [Environment]::OSVersion.VersionString
 Get-ItemProperty 'HKCU:\Console\%%Startup' -EA 0 | Format-List Delegation*
 "WT: $((Get-AppxPackage *WindowsTerminal* -EA 0).Version)"
-foreach ($modo in 'cerrar','cerrar-visible','matar') { foreach ($trabajo in $false,$true) {
+foreach ($modo in 'cerrar-visible','matar') { foreach ($trabajo in $false,$true) {
   $marca = "m$(Get-Random)"
   "=== $modo trabajo=$trabajo"
   $a = '-NoProfile','-ExecutionPolicy','Bypass','-File',"$PSScriptRoot\ventana.ps1",'-Marca',$marca
-  if ($trabajo) { $a += '-Trabajo' }
+  if ($trabajo) { $a += '-Atarlos' }
+  $previas = @(Consolas | ForEach-Object { $_.h })
   $v = Start-Process powershell -PassThru -ArgumentList $a
   $n=0; while (-not (Test-Path "$env:TEMP\$marca.ok") -and $n++ -lt 60) { Start-Sleep -Milliseconds 500 }
   Start-Sleep 1
   $v.Refresh()
   "hijos antes: $(Hijos)  handle principal: $($v.MainWindowHandle)"
-  Consolas | Format-Table -AutoSize | Out-String
+  Get-Content "$env:TEMP\$marca.txt"
   if ($modo -eq 'cerrar') { "CloseMainWindow: $($v.CloseMainWindow())" }
-  elseif ($modo -eq 'cerrar-visible') { Consolas | Where-Object { $_.visible -and $_.id -ne $PID } | ForEach-Object { "WM_CLOSE $($_.clase): $([S.W]::PostMessage($_.h, 0x10, 0, 0))" } }
+  elseif ($modo -eq 'cerrar-visible') { Consolas | Where-Object { $_.visible -and $previas -notcontains $_.h -and $_.clase -ne 'PseudoConsoleWindow' } | ForEach-Object { "WM_CLOSE $($_.clase): $([S.W]::PostMessage($_.h, 0x10, 0, 0))" } }
   else { Stop-Process -Id $v.Id -Force }
-  foreach ($s in 1,3,8) { Start-Sleep $(if($s -eq 1){1}elseif($s -eq 3){2}else{5}); "a los ${s}s: ventana=$([bool](Get-Process -Id $v.Id -EA 0)) hijos=$(Hijos)" }
+  foreach ($s in 1,3) { Start-Sleep $(if($s -eq 1){1}elseif($s -eq 3){2}else{5}); "a los ${s}s: ventana=$([bool](Get-Process -Id $v.Id -EA 0)) hijos=$(Hijos)" }
   Stop-Process -Id $v.Id -Force -EA 0; Stop-Process -Name ping,caddy -Force -EA 0; Start-Sleep 1
 } }
