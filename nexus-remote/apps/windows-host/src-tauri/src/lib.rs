@@ -36,6 +36,7 @@ pub mod error;
 pub mod files;
 pub mod host;
 pub mod identity;
+pub mod instance;
 pub mod runtime;
 pub mod screen;
 pub mod session;
@@ -51,6 +52,9 @@ pub use store::Store;
 /// Nombre del directorio de datos dentro de la carpeta de la aplicacion.
 pub const DATA_DIR_NAME: &str = "NexusRemote";
 
+/// Cada cuanto se mira si otra copia pidio ver esta ventana.
+const SHOW_POLL: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Arranca la aplicacion de escritorio.
 ///
 /// # Panics
@@ -62,6 +66,22 @@ pub const DATA_DIR_NAME: &str = "NexusRemote";
 pub fn run() {
     let data_dir = data_directory();
     tracing::info!(path = %data_dir.display(), "directorio de datos del host");
+
+    let instance = match instance::Instance::acquire(&data_dir) {
+        Ok(Some(instance)) => Some(instance),
+        Ok(None) => {
+            tracing::info!("ya hay una copia abierta: se le pide que ensene su ventana");
+            if let Err(error) = instance::Instance::ask_other_to_show(&data_dir) {
+                tracing::warn!(%error, "no se pudo avisar a la copia abierta");
+            }
+            return;
+        }
+        // Un disco que no admite bloqueos no debe dejar sin aplicacion.
+        Err(error) => {
+            tracing::warn!(%error, "no se pudo comprobar si hay otra copia abierta");
+            None
+        }
+    };
 
     let service = HostService::open(&data_dir).unwrap_or_else(|error| {
         panic!(
@@ -83,6 +103,9 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             commands::attend_if_configured(&tauri::Manager::state::<commands::AppState>(app));
+            if let Some(instance) = instance {
+                show_when_asked(app.handle().clone(), instance);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -120,6 +143,25 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("fallo al arrancar la ventana de la aplicacion");
+}
+
+/// Ensena la ventana cuando alguien intenta abrir la aplicacion otra vez.
+///
+/// El hilo se queda con el bloqueo, que asi dura lo que dure la aplicacion.
+fn show_when_asked(app: tauri::AppHandle, instance: instance::Instance) {
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(SHOW_POLL);
+            if !instance.show_requested() {
+                continue;
+            }
+            for window in tauri::Manager::webview_windows(&app).values() {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+    });
 }
 
 /// Directorio donde el host guarda su identidad y su base de datos.
