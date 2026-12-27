@@ -208,9 +208,10 @@ y, detrás, el canal de señalización, que:
 Aun así, un puerto abierto es un puerto abierto. Mantenga el PC actualizado y el
 testigo de alta donde guarda sus contraseñas.
 
-**En el WiFi de casa puede no funcionar.** El teléfono busca su PC por la dirección
+**En el WiFi de casa puede no abrirse la página.** El teléfono la pide por la dirección
 pública, y hay routers que no saben devolver esa conexión hacia dentro (*NAT
-loopback* o *hairpin*). Si le pasa, use los datos móviles.
+loopback* o *hairpin*). Si le pasa, use los datos móviles. La pantalla sí va por el
+camino corto: el PC anuncia también su dirección de casa.
 
 **Si su IP cambia**, el DNS dinámico lo arregla solo, pero una sesión que
 estuviera abierta en ese momento se cae y hay que volver a conectar.
@@ -231,11 +232,13 @@ estuviera abierta en ese momento se cae y hay que volver a conectar.
 
 ## Qué está probado y qué no
 
-`scripts/verificar-servidor-en-casa.mjs` ejecuta estos mismos programas en Linux, con
-PowerShell 7, Caddy, el servidor y Chromium: entrar por el nombre público con el PC
-conectado por dentro, recuperarse de una caída y volver a entrar tras un reinicio sin
-testigo.
+- `scripts/verificar-servidor-en-casa.mjs` ejecuta estos mismos programas: entrar por
+  el nombre público con el PC conectado por dentro, recuperarse de una caída y volver
+  a entrar tras un reinicio sin testigo.
+- `scripts/verificar-dos-redes.sh` repite lo anterior con el teléfono **en otra red**:
+  un router en casa que solo deja pasar esos tres puertos y otro, del lado del móvil,
+  que cambia los puertos al azar. Son redes de Linux, no un router ni un operador
+  reales, pero ningún extremo alcanza la dirección privada del otro.
 
-**Sin probar todavía:** Windows PowerShell 5.1, el cortafuegos de Windows, el cifrado
-de los secretos con DPAPI desde estos guiones, un router real, DuckDNS, el certificado
-de Let's Encrypt y el iPhone.
+**Sin probar todavía:** su router, DuckDNS, el certificado de Let's Encrypt y el
+iPhone.
