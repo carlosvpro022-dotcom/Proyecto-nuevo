@@ -211,3 +211,25 @@ impl Clipboard for WindowsClipboard {
         Ok(unsafe { IsClipboardFormatAvailable(u32::from(CF_UNICODETEXT.0)) }.is_ok())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Escribe y lee el portapapeles de verdad.
+    ///
+    /// Ignorada por omision: borraria lo que la persona tuviera copiado. Se
+    /// ejecuta con `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "sustituye el contenido del portapapeles"]
+    fn lo_escrito_se_lee_igual() {
+        let mut portapapeles = WindowsClipboard;
+        // Una letra de dos bytes, un simbolo de tres y un emoji fuera del plano
+        // basico, que en UTF-16 son dos unidades.
+        for texto in ["hola", "ñandú 10 €", "a😀b\r\nc"] {
+            portapapeles.write_text(texto).expect("escribe");
+            assert_eq!(portapapeles.read_text().expect("lee"), texto);
+            assert!(portapapeles.probe().expect("mira"));
+        }
+    }
+}

@@ -414,3 +414,29 @@ fn read_virtual_desktop() -> InputResult<VirtualDesktop> {
     };
     VirtualDesktop::new(left, top, width, height)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+    /// Mueve el cursor de verdad y pregunta a Windows donde quedo.
+    ///
+    /// Ignorada por omision: mueve el raton de quien este usando el equipo. Se
+    /// ejecuta con `cargo test -- --ignored`.
+    #[test]
+    #[ignore = "mueve el cursor"]
+    fn el_cursor_acaba_donde_se_pidio() {
+        let mut inyector = WindowsInjector::new().expect("prepara el inyector");
+        for (x, y) in [(0, 0), (100, 50), (639, 359), (1_001, 603)] {
+            inyector
+                .inject(&ResolvedInput::MoveCursor { x, y })
+                .expect("mueve");
+            let mut real = POINT::default();
+            // SEGURIDAD: `GetCursorPos` solo escribe en la estructura local.
+            unsafe { GetCursorPos(std::ptr::from_mut(&mut real)) }.expect("lee la posicion");
+            assert_eq!((real.x, real.y), (x, y));
+        }
+    }
+}

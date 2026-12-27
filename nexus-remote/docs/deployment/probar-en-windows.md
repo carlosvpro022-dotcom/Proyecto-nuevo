@@ -14,7 +14,36 @@ no dicen nada útil.
 
 ---
 
+## Sin instalar nada: el `.exe`
+
+`scripts/compilar-diagnostico-windows.sh` genera en Linux un `diagnostico.exe`
+suelto. Se copia al PC, se abre con doble clic y escribe el mismo informe que el
+paso 1. Windows avisará de que no conoce al autor, porque no está firmado:
+*Más información → Ejecutar de todas formas*.
+
+Además de mirar, captura y codifica tres segundos de la pantalla principal. La
+imagen no sale de la memoria del programa: en el informe solo hay medidas.
+
+### Lo que ya se sabe por haberlo ejecutado en Wine
+
+Wine reimplementa Windows sobre Linux. No es Windows, y pasar ahí no demuestra
+que funcione en un PC, pero ejecuta estas llamadas en lugar de solo compilarlas:
+
+| Pieza | En Wine |
+| --- | --- |
+| Enumerar monitores | Bien |
+| Mover el ratón | El cursor acaba en el píxel pedido |
+| Portapapeles | Lo escrito se lee igual, con `ñ`, `€` y emoji |
+| Privilegio de apagado | Se obtiene y se suelta |
+| DPAPI | Cifra y descifra |
+| Captura de pantalla | **Sin probar**: Wine no la implementa |
+
+---
+
 ## Antes de empezar
+
+Lo que sigue es para compilar en el propio PC, que hace falta para probar el
+panel. Para el informe basta el `.exe`.
 
 Necesita en el PC con Windows:
 
@@ -153,11 +182,8 @@ que este proyecto no mezcla.
 
 Aunque todo lo anterior salga bien:
 
-- **Ver la pantalla desde otro dispositivo**, porque no hay todavía un cliente
-  que la muestre. Lo que sí se puede probar en el PC es el primer tramo: que la
-  captura enumera sus pantallas y entrega fotogramas (paso 1). Codificar y
-  transmitir ya está probado aquí de punta a punta, pero con píxeles
-  sintéticos.
+- **Ver la pantalla desde el iPhone.** El [cliente web](cliente-web.md) ya la
+  muestra, pero todavía no hay forma de emparejar un dispositivo.
 - **El ratón y el teclado de verdad**, por lo mismo: hacen falta los dos
   extremos.
 - **Apagar y reiniciar.** El paso 2 comprueba que la cuenta *podría*; probarlo
