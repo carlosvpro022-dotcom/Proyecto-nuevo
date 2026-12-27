@@ -106,10 +106,12 @@ try {
   telefono = await chromium.launch({ channel: 'msedge', headless: false, args: ['--window-size=900,700', '--window-position=0,0'] });
   const page = await telefono.newPage({ viewport: null });
   await page.goto(enlace);
-  const huella = (await page.locator('#huella').innerText({ timeout: 20_000 })).trim();
+  // Hasta que la calcula, en su sitio hay unos puntos suspensivos.
+  await page.waitForFunction(() => document.querySelector('#huella').textContent.includes('-'), null, { timeout: 20_000 });
+  const huella = (await page.locator('#huella').innerText()).trim();
   await app.getByRole('button', { name: 'Coincide, autorizar' }).waitFor();
   const enElPc = (await app.getByLabel('Huella del dispositivo').innerText()).trim();
-  comprobar(huella.length > 0 && huella === enElPc, 'las dos huellas coinciden');
+  comprobar(huella.length > 0 && huella === enElPc, `las dos huellas coinciden (${huella} y ${enElPc})`);
   await app.getByRole('button', { name: 'Coincide, autorizar' }).click();
   await app.getByRole('button', { name: 'Aceptar la sesion' }).click();
 
