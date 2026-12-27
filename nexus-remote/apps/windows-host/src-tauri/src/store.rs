@@ -24,6 +24,11 @@ use crate::error::{HostError, HostResult};
 /// Version del esquema que entiende este binario.
 pub const SCHEMA_VERSION: i64 = 1;
 
+/// Motivo de cierre de una sesion que nadie llego a cerrar.
+///
+/// No es un [`nexus_core::CloseReason`]: esos los decide una sesion viva.
+pub const INTERRUPTED: &str = "interrupted";
+
 /// Una sesion del historial.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionRow {
@@ -347,6 +352,22 @@ impl Store {
             params![session_id.to_string(), to_sqlite_ms(now), reason.name()],
         )?;
         Ok(())
+    }
+
+    /// Cierra las sesiones que quedaron abiertas en el historial.
+    ///
+    /// Solo tiene sentido al arrancar: si una sigue abierta entonces, es que la
+    /// aplicacion se cerro de golpe con la sesion en marcha. Se anota cuando se
+    /// descubrio, porque cuando termino de verdad no lo sabe nadie.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Database`] si la escritura falla.
+    pub fn close_interrupted_sessions(&self, now: Timestamp) -> HostResult<usize> {
+        Ok(self.connection.execute(
+            "UPDATE sessions SET ended_at_ms = ?1, close_reason = ?2 WHERE ended_at_ms IS NULL",
+            params![to_sqlite_ms(now), INTERRUPTED],
+        )?)
     }
 
     /// Lista las sesiones mas recientes, de la mas nueva a la mas antigua.

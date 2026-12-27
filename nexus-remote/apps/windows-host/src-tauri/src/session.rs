@@ -460,6 +460,10 @@ impl SessionHandler {
     /// incompleto no se queda en la carpeta compartida porque el iPad se fuera
     /// de cobertura.
     pub fn end(&mut self) {
+        // Lo pulsado al cortarse la sesion se quedaria pulsado en el equipo.
+        if let Err(error) = self.injector.release_all() {
+            tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
+        }
         self.files.end(Timestamp::now());
         self.pending_downloads.clear();
         // Una aprobacion no sobrevive a la sesion que la pidio: si la sesion

@@ -104,6 +104,25 @@ impl RuntimeHandle {
             let _ = stop.send(());
         }
     }
+
+    /// Pide al bucle que pare y espera a que acabe, como mucho `limit`.
+    ///
+    /// Es para cerrar la aplicacion: si el proceso se fuera antes, una sesion
+    /// abierta dejaria teclas pulsadas y el historial sin cerrar. Bloquea el
+    /// hilo, asi que no se llama desde una tarea.
+    ///
+    /// Devuelve si el bucle llego a terminar.
+    pub fn stop_and_wait(&mut self, limit: std::time::Duration) -> bool {
+        self.stop();
+        let until = std::time::Instant::now() + limit;
+        while self.status().running {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        true
+    }
 }
 
 impl Drop for RuntimeHandle {

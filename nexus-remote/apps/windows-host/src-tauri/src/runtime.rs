@@ -46,7 +46,7 @@ use nexus_transport::peer::{
     PeerSender, PeerSession, ScreenSender, resolve_public_ip,
 };
 use nexus_transport::{LinkEvent, LinkState, SignalingLink, TransportError};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 use crate::admission::{self, Decision};
@@ -205,6 +205,15 @@ pub enum RuntimeOutcome {
 /// extremo que no firma es un extremo con el que no hay que hablar.
 pub const BINDING_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Lo mas que se espera a cada paso al cerrar una sesion.
+///
+/// Un hilo de captura atascado o una red muerta no pueden dejar la sesion a
+/// medio cerrar, con el equipo contando que sigue abierta.
+const CLOSE_STEP: Duration = Duration::from_secs(2);
+
+/// Lo mas que se espera al dejar de atender con una sesion abierta.
+const STOP_LIMIT: Duration = Duration::from_secs(8);
+
 /// Informes de progreso que caben en la cola antes de empezar a perderlos.
 ///
 /// Los intermedios se pueden perder sin consecuencia porque llevan el total
@@ -257,6 +266,11 @@ pub struct HostRuntime {
     /// mientras se espera: se puede emparejar un iPad con el iPhone conectado.
     pairings: JoinSet<PairingReply>,
     link: SignalingLink,
+    /// Se pone a `true` al dejar de atender.
+    ///
+    /// La sesion en curso no se abandona sin mas: se entera por aqui y se
+    /// cierra por el mismo camino que cualquier otra.
+    stopping: watch::Sender<bool>,
 }
 
 impl std::fmt::Debug for HostRuntime {
@@ -290,6 +304,7 @@ impl HostRuntime {
             door: SessionDoor::new(),
             pairings: JoinSet::new(),
             link: SignalingLink::with_policy(RECONNECT),
+            stopping: watch::Sender::new(false),
         }
     }
 
@@ -335,18 +350,31 @@ impl HostRuntime {
     }
 
     /// Atiende sesiones hasta que `shutdown` termine o se agoten los intentos.
+    ///
+    /// Si hay una sesion abierta al parar, se cierra en orden antes de volver.
     pub async fn run<F>(mut self, shutdown: F) -> RuntimeOutcome
     where
         F: std::future::Future<Output = ()> + Send,
     {
         tokio::pin!(shutdown);
+        let stopping = self.stopping.clone();
 
         loop {
             let _ = self.link.apply(LinkEvent::ConnectRequested);
 
-            let resultado = tokio::select! {
-                () = &mut shutdown => return RuntimeOutcome::Stopped,
-                resultado = self.one_connection() => resultado,
+            let resultado = {
+                let conexion = self.one_connection();
+                tokio::pin!(conexion);
+                tokio::select! {
+                    () = &mut shutdown => {
+                        stopping.send_replace(true);
+                        if tokio::time::timeout(STOP_LIMIT, conexion).await.is_err() {
+                            tracing::error!("la sesion no termino de cerrarse a tiempo");
+                        }
+                        return RuntimeOutcome::Stopped;
+                    }
+                    resultado = &mut conexion => resultado,
+                }
             };
 
             let detalle = match resultado {
@@ -385,16 +413,21 @@ impl HostRuntime {
 
     /// Una conexion completa: autenticarse, declararse y atender sesiones.
     async fn one_connection(&mut self) -> Result<(), TransportError> {
-        let (mut sig, accepted) = SignalingClient::connect(
+        let mut parar = self.stopping.subscribe();
+        let capacidades = admission::host_capabilities();
+        let conectar = SignalingClient::connect(
             ConnectRequest {
                 url: &self.config.url,
                 device: &self.config.device,
-                capabilities: &admission::host_capabilities(),
+                capabilities: &capacidades,
                 enrollment_token: self.config.enrollment_token.as_deref(),
             },
             &self.identity,
-        )
-        .await?;
+        );
+        let (mut sig, accepted) = tokio::select! {
+            () = avisado(&mut parar) => return Ok(()),
+            conectado = conectar => conectado?,
+        };
         let _ = self.link.apply(LinkEvent::SocketOpened);
         // Las respuestas pendientes eran para peticiones de la conexion
         // anterior, que el servidor ya olvido. Quien siga queriendo entrar lo
@@ -415,6 +448,7 @@ impl HostRuntime {
 
         loop {
             let mensaje = tokio::select! {
+                () = avisado(&mut parar) => return Ok(()),
                 mensaje = sig.recv() => mensaje?,
                 Some(respuesta) = self.pairings.join_next() => {
                     answer_pairing(&mut sig, respuesta).await?;
@@ -522,9 +556,13 @@ impl HostRuntime {
         let mut respuesta = self.door.ring(caller);
         let limite = tokio::time::sleep(ANSWER_TIMEOUT);
         tokio::pin!(limite);
+        let mut parar = self.stopping.subscribe();
 
         loop {
             tokio::select! {
+                () = avisado(&mut parar) => {
+                    return Ok(Puerta::Cerrada("el PC dejo de atender sesiones"));
+                }
                 dicho = &mut respuesta => {
                     return Ok(if dicho.unwrap_or(false) {
                         Puerta::Abierta
@@ -677,7 +715,12 @@ impl HostRuntime {
         .await
     }
 
-    /// Levanta la conexion cifrada y sirve la sesion hasta que termina.
+    /// Sirve la sesion hasta que termina y la cierra entera, acabe como acabe.
+    ///
+    /// Hay un solo sitio de salida a proposito. Un fallo a mitad de la
+    /// negociacion tiene que soltar lo mismo que un cierre normal: las teclas
+    /// pulsadas, los archivos a medias, la captura, la conexion cifrada, la
+    /// sesion del servidor y la linea del historial.
     async fn serve_session(
         &mut self,
         sig: &mut SignalingClient,
@@ -687,87 +730,151 @@ impl HostRuntime {
         permissions: PermissionSet,
         peer_key: &DevicePublicKey,
     ) -> Result<(), TransportError> {
-        let mut peer =
-            PeerSession::open_with(ice, PeerRole::Offerer, &self.network(ice).await?).await?;
-        let offer = peer.create_offer().await?;
-        sig.send(ClientToServer::Offer {
-            session_id,
-            sdp: offer,
-        })
-        .await?;
+        let mut viva = Viva {
+            estado: SessionState::new(session_id, controller.id, self.identity.device_id()),
+            permissions,
+            peer: None,
+            handler: None,
+            envios: JoinSet::new(),
+            bombeo: None,
+        };
+        let mut parar = self.stopping.subscribe();
 
-        let mut estado = SessionState::new(session_id, controller.id, self.identity.device_id());
-        let mut handler: Option<SessionHandler> = None;
+        let resultado = tokio::select! {
+            biased;
+            () = avisado(&mut parar) => {
+                Ok((CloseReason::HostPolicy, "este equipo dejo de atender sesiones"))
+            }
+            resultado = self.conducir(sig, ice, &mut viva, peer_key) => resultado,
+        };
+
+        let (motivo, enlace) = match resultado {
+            Ok(motivo) => (motivo, Ok(())),
+            Err(Fallo::Sesion(error)) => {
+                tracing::error!(%error, "la sesion se cierra por un fallo");
+                (
+                    (CloseReason::InternalError, "fallo la conexion cifrada"),
+                    Ok(()),
+                )
+            }
+            // El enlace con el servidor se cayo: la sesion no puede continuar
+            // porque no habria por donde cerrarla ni renegociarla.
+            Err(Fallo::Enlace(error)) => (
+                (CloseReason::NetworkLost, "se perdio el enlace"),
+                Err(error),
+            ),
+        };
+        self.cerrar(sig, viva, motivo).await;
+        enlace
+    }
+
+    /// Suelta todo lo que tenia una sesion y lo anota.
+    ///
+    /// Ningun paso puede dejar sin hacer los siguientes, ni por fallar ni por
+    /// tardar. Lo primero es siempre lo que toca este equipo.
+    async fn cerrar(&self, sig: &mut SignalingClient, viva: Viva, motivo: Motivo) {
+        let Viva {
+            estado,
+            peer,
+            mut handler,
+            mut envios,
+            bombeo,
+            ..
+        } = viva;
+
+        cerrar_trabajos(handler.as_mut(), &mut envios, bombeo).await;
+        let counts = recuento(handler.as_ref());
+        drop(handler);
+
+        let adios = sig.send(ClientToServer::Bye {
+            session_id: estado.session_id,
+        });
+        let _ = tokio::time::timeout(CLOSE_STEP, adios).await;
+        if let Some(peer) = peer
+            && tokio::time::timeout(CLOSE_STEP, peer.close())
+                .await
+                .is_err()
+        {
+            tracing::warn!("la conexion cifrada tardo demasiado en cerrarse");
+        }
+
+        self.end_session(estado.session_id, estado.dropped, counts, motivo)
+            .await;
+    }
+
+    /// Levanta la conexion cifrada y atiende la sesion hasta saber por que
+    /// termina. No cierra nada: de eso se encarga [`Self::cerrar`].
+    async fn conducir(
+        &mut self,
+        sig: &mut SignalingClient,
+        ice: &nexus_transport::IceConfiguration,
+        viva: &mut Viva,
+        peer_key: &DevicePublicKey,
+    ) -> Result<Motivo, Fallo> {
+        let Viva {
+            estado,
+            permissions,
+            peer,
+            handler,
+            envios,
+            bombeo,
+        } = viva;
+
+        let red = self.network(ice).await.map_err(Fallo::Sesion)?;
+        let abierta = PeerSession::open_with(ice, PeerRole::Offerer, &red)
+            .await
+            .map_err(Fallo::Sesion)?;
+        let peer = peer.insert(abierta);
+        let sdp = peer.create_offer().await.map_err(Fallo::Sesion)?;
+        sig.send(ClientToServer::Offer {
+            session_id: estado.session_id,
+            sdp,
+        })
+        .await
+        .map_err(Fallo::Enlace)?;
+
         // Por aqui cuentan las tareas de envio lo que van sacando. Tiene cola
         // porque son varias y el bucle puede estar ocupado; si se llenara, el
         // informe se pierde y la barra de progreso se queda corta, que es un
         // precio aceptable por no frenar el envio.
         let (reportes, mut recibe_reportes) = mpsc::channel::<TransferReport>(REPORT_QUEUE_DEPTH);
-        let mut envios = tokio::task::JoinSet::new();
-        // La pista de video existe desde que se abre la conexion, pero no sale
-        // nada por ella hasta que el bombeo arranca, y el bombeo no arranca
-        // hasta que se sabe quien hay al otro lado.
-        let mut bombeo: Option<Bombeo> = None;
         let limite = tokio::time::sleep(BINDING_TIMEOUT);
         tokio::pin!(limite);
 
-        let motivo: Motivo = loop {
+        loop {
             tokio::select! {
                 () = &mut limite, if handler.is_none() => {
-                    break (
+                    return Ok((
                         CloseReason::AuthenticationFailed,
                         "el otro extremo no se autentico a tiempo",
-                    );
+                    ));
                 }
                 mensaje = sig.recv() => {
-                    match mensaje {
-                        Ok(mensaje) => {
-                            if let Some(fin) = self
-                                .on_signaling(sig, &mut peer, &mut estado, mensaje)
-                                .await?
-                            {
-                                break fin;
-                            }
-                        }
-                        Err(error) => {
-                            // El enlace con el servidor se cayo: la sesion no
-                            // puede continuar porque no habria por donde
-                            // cerrarla ni renegociarla.
-                            let counts = recuento(handler.as_ref());
-                            self.end_session(
-                                session_id,
-                                estado.dropped,
-                                counts,
-                                (CloseReason::NetworkLost, "se perdio el enlace"),
-                            )
-                            .await;
-                            return Err(error);
-                        }
+                    let mensaje = mensaje.map_err(Fallo::Enlace)?;
+                    if let Some(fin) = self.on_signaling(sig, peer, estado, mensaje).await? {
+                        return Ok(fin);
                     }
                 }
                 evento = peer.next_event() => {
                     let Some(evento) = evento else {
-                        break (CloseReason::PeerClosed, "la conexion cifrada se cerro");
+                        return Ok((CloseReason::PeerClosed, "la conexion cifrada se cerro"));
                     };
-                    if let Some(fin) = self
-                        .on_peer(sig, &peer, &mut estado, evento, &mut handler)
-                        .await?
-                    {
-                        break fin;
+                    if let Some(fin) = self.on_peer(sig, peer, estado, evento, handler).await? {
+                        return Ok(fin);
                     }
                 }
                 Some(respuesta) = self.pairings.join_next() => {
-                    answer_pairing(sig, respuesta).await?;
+                    answer_pairing(sig, respuesta).await.map_err(Fallo::Enlace)?;
                 }
                 Some(reporte) = recibe_reportes.recv() => {
-                    anunciar_progreso(&peer, handler.as_mut(), &reporte).await;
+                    anunciar_progreso(peer, handler.as_mut(), &reporte).await;
                 }
             }
 
             // Las descargas que el manejador acepto salen en su propia tarea:
             // enviar un archivo grande desde este bucle dejaria el raton
             // congelado hasta terminar.
-            arrancar_descargas(&peer, handler.as_mut(), &reportes, &mut envios);
+            arrancar_descargas(peer, handler.as_mut(), &reportes, envios);
 
             // La pantalla arranca cuando la sesion la pide, no antes (ver
             // `ControlRequest::StartScreen`). Y solo se puede pedir por el
@@ -777,29 +884,19 @@ impl HostRuntime {
                 && let Some(handler) = handler.as_ref()
                 && handler.screen_requests() > bombeo.as_ref().map_or(0, |b| b.peticiones)
             {
-                bombeo = self.start_screen(handler, &permissions, &peer);
+                *bombeo = self.start_screen(handler, permissions, peer);
             }
-            sincronizar_pantalla(bombeo.as_mut(), handler.as_ref(), &mut estado);
+            sincronizar_pantalla(bombeo.as_mut(), handler.as_ref(), estado);
 
             // La atadura se comprueba en cuanto se tienen las dos piezas, y es
             // lo unico que da paso al manejador.
             if handler.is_none() {
-                match self.autorizar(&estado, peer_key, &permissions).await {
-                    Ok(Some(nuevo)) => handler = Some(nuevo),
-                    Ok(None) => {}
-                    Err(motivo) => break motivo,
+                match self.autorizar(estado, peer_key, permissions).await {
+                    Ok(nuevo) => *handler = nuevo,
+                    Err(motivo) => return Ok(motivo),
                 }
             }
-        };
-
-        cerrar_trabajos(handler.as_mut(), &mut envios, bombeo.take()).await;
-
-        let counts = recuento(handler.as_ref());
-        self.end_session(session_id, estado.dropped, counts, motivo)
-            .await;
-        let _ = sig.send(ClientToServer::Bye { session_id }).await;
-        let _ = peer.close().await;
-        Ok(())
+        }
     }
 
     /// Comprueba la atadura y, si cuadra, monta lo que la sesion necesita.
@@ -915,12 +1012,12 @@ impl HostRuntime {
         peer: &mut PeerSession,
         estado: &mut SessionState,
         mensaje: ServerToClient,
-    ) -> Result<Option<Motivo>, TransportError> {
+    ) -> Result<Option<Motivo>, Fallo> {
         match mensaje {
             ServerToClient::Answer { sdp, .. } => {
-                peer.accept_answer(&sdp).await?;
-                estado.local = Some(peer.local_fingerprint().await?);
-                estado.remote = Some(peer.remote_fingerprint().await?);
+                peer.accept_answer(&sdp).await.map_err(Fallo::Sesion)?;
+                estado.local = Some(peer.local_fingerprint().await.map_err(Fallo::Sesion)?);
+                estado.remote = Some(peer.remote_fingerprint().await.map_err(Fallo::Sesion)?);
                 if let Some(vista) = estado.binding() {
                     let prueba = vista.prove(&self.identity);
                     sig.send(ClientToServer::PeerAuth {
@@ -928,7 +1025,8 @@ impl HostRuntime {
                         fingerprint: prueba.fingerprint,
                         signature_hex: prueba.signature_hex,
                     })
-                    .await?;
+                    .await
+                    .map_err(Fallo::Enlace)?;
                 }
             }
             ServerToClient::IceCandidate {
@@ -980,7 +1078,7 @@ impl HostRuntime {
         estado: &mut SessionState,
         evento: PeerEvent,
         handler: &mut Option<SessionHandler>,
-    ) -> Result<Option<Motivo>, TransportError> {
+    ) -> Result<Option<Motivo>, Fallo> {
         match evento {
             PeerEvent::LocalCandidate { candidate, sdp_mid } => {
                 sig.send(ClientToServer::IceCandidate {
@@ -988,7 +1086,8 @@ impl HostRuntime {
                     candidate,
                     sdp_mid,
                 })
-                .await?;
+                .await
+                .map_err(Fallo::Enlace)?;
             }
             PeerEvent::Message { label, data } => {
                 let Some(handler) = handler.as_mut() else {
@@ -1007,7 +1106,7 @@ impl HostRuntime {
                 if label == FILES_CHANNEL {
                     match handler.handle_file_frame(&data) {
                         Ok(Some(respuesta)) => {
-                            peer.send(CONTROL_CHANNEL, respuesta.as_bytes()).await?;
+                            responder(peer, &respuesta).await;
                         }
                         Ok(None) => {}
                         Err(error) => {
@@ -1029,7 +1128,7 @@ impl HostRuntime {
 
                 match handler.handle(texto) {
                     Ok(Some(respuesta)) => {
-                        peer.send(CONTROL_CHANNEL, respuesta.as_bytes()).await?;
+                        responder(peer, &respuesta).await;
                     }
                     Ok(None) => {}
                     Err(error) => {
@@ -1123,6 +1222,53 @@ async fn answer_pairing(
     }
 }
 
+/// Contesta por el canal de control.
+///
+/// No poder contestar no cierra la sesion: si es que el otro extremo se fue, la
+/// propia conexion lo dice enseguida, y con el motivo de verdad.
+async fn responder(peer: &PeerSession, respuesta: &str) {
+    if let Err(error) = peer.send(CONTROL_CHANNEL, respuesta.as_bytes()).await {
+        tracing::warn!(%error, "no se pudo contestar por el canal de control");
+    }
+}
+
+/// Espera a que se pida parar. Si ya se pidio, vuelve enseguida.
+async fn avisado(parar: &mut watch::Receiver<bool>) {
+    if parar.wait_for(|parar| *parar).await.is_err() {
+        // Quien avisa ya no existe: no hay nada que esperar.
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Que se rompio durante una sesion.
+///
+/// Se distinguen porque no se arreglan igual: si lo que fallo es la conexion
+/// cifrada, el servidor sigue ahi y el equipo puede atender a otro.
+enum Fallo {
+    /// El enlace con el servidor.
+    Enlace(TransportError),
+    /// La sesion, y nada mas.
+    Sesion(TransportError),
+}
+
+/// Todo lo que tiene una sesion en marcha y hay que soltar al cerrarla.
+struct Viva {
+    estado: SessionState,
+    permissions: PermissionSet,
+    /// La conexion cifrada, cuando ya se abrio.
+    peer: Option<PeerSession>,
+    /// Quien ejecuta las ordenes. No existe hasta comprobar la atadura.
+    handler: Option<SessionHandler>,
+    /// Los archivos que se estan enviando.
+    envios: JoinSet<()>,
+    /// El envio de la pantalla.
+    ///
+    /// La pista de video existe desde que se abre la conexion, pero no sale
+    /// nada por ella hasta que el bombeo arranca, y el bombeo no arranca hasta
+    /// que se sabe quien hay al otro lado.
+    bombeo: Option<Bombeo>,
+}
+
 /// Por que termino una sesion: motivo para el historial y texto para la persona.
 type Motivo = (CloseReason, &'static str);
 
@@ -1147,7 +1293,7 @@ fn sincronizar_pantalla(
 ///
 /// El orden no es decorativo:
 ///
-/// 1. Las subidas a medias tienen que borrar su archivo temporal antes de que
+/// 1. Las teclas y botones pulsados se sueltan, y las subidas a medias tienen que borrar su archivo temporal antes de que
 ///    la sesion desaparezca.
 /// 2. Las tareas de envio tienen que parar antes de cerrar la conexion.
 /// 3. El bombeo se para al final, con su propio orden interno (ver
@@ -1233,7 +1379,10 @@ impl Bombeo {
         self.reenvio.abort();
         let _ = self.reenvio.await;
         drop(self.ordenes);
-        let _ = tokio::task::spawn_blocking(move || self.hilo.join()).await;
+        let espera = tokio::task::spawn_blocking(move || self.hilo.join());
+        if tokio::time::timeout(CLOSE_STEP, espera).await.is_err() {
+            tracing::error!("el hilo de captura no termino a tiempo; la sesion se cierra igual");
+        }
     }
 }
 
@@ -1567,7 +1716,10 @@ impl DeviceLookup for InMemoryLookup {
 
 /// Inyector que anota, para pruebas y diagnostico.
 #[derive(Debug, Clone, Default)]
-pub struct RecordingInjectors(Arc<std::sync::Mutex<Vec<nexus_input::ResolvedInput>>>);
+pub struct RecordingInjectors {
+    recorded: Arc<std::sync::Mutex<Vec<nexus_input::ResolvedInput>>>,
+    releases: Arc<std::sync::atomic::AtomicUsize>,
+}
 
 impl RecordingInjectors {
     /// Ordenes que han llegado, en orden.
@@ -1577,16 +1729,22 @@ impl RecordingInjectors {
     /// No entra en panico: un cerrojo envenenado se recupera.
     #[must_use]
     pub fn recorded(&self) -> Vec<nexus_input::ResolvedInput> {
-        self.0
+        self.recorded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// Cuantas veces se pidio soltar todo lo pulsado.
+    #[must_use]
+    pub fn releases(&self) -> usize {
+        self.releases.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
 impl InjectorSource for RecordingInjectors {
     fn create(&self) -> Box<dyn InputInjector + Send> {
-        Box::new(Self(Arc::clone(&self.0)))
+        Box::new(self.clone())
     }
 }
 
@@ -1596,7 +1754,7 @@ impl InputInjector for RecordingInjectors {
     }
 
     fn inject(&mut self, input: &nexus_input::ResolvedInput) -> nexus_input::InputResult<()> {
-        self.0
+        self.recorded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(input.clone());
@@ -1604,6 +1762,8 @@ impl InputInjector for RecordingInjectors {
     }
 
     fn release_all(&mut self) -> nexus_input::InputResult<()> {
+        self.releases
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 }

@@ -186,6 +186,7 @@ export function History({ sessions }: { sessions: SessionRow[] }) {
 /** Cuanto duro, o que sigue abierta. */
 function duracion(sesion: SessionRow): string {
   if (sesion.ended_at_ms === null) return "en curso";
+  if (sesion.close_reason === "interrupted") return "no se sabe";
   const segundos = Math.max(0, Math.round((sesion.ended_at_ms - sesion.started_at_ms) / 1000));
   if (segundos < 60) return `${segundos} s`;
   const minutos = Math.floor(segundos / 60);
@@ -210,6 +211,8 @@ function motivo(reason: string | null): string {
       return "se revoco el dispositivo";
     case "host_policy":
       return "la corto este equipo";
+    case "interrupted":
+      return "la aplicacion se cerro de golpe";
     case "internal_error":
       return "error interno";
     default:

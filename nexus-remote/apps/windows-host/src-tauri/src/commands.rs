@@ -731,6 +731,20 @@ pub fn attend_if_configured(state: &AppState) {
     }
 }
 
+/// Deja de atender porque la aplicacion se cierra.
+pub fn stop_for_exit(state: &AppState) {
+    // Se saca del cerrojo: la espera no puede retenerlo.
+    let marcha = lock(&state.runtime).take();
+    if let Some(mut handle) = marcha
+        && !handle.stop_and_wait(EXIT_LIMIT)
+    {
+        tracing::warn!("la aplicacion se cierra sin haber terminado la sesion en curso");
+    }
+}
+
+/// Lo mas que se retrasa el cierre de la aplicacion por una sesion abierta.
+const EXIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn start_attending(
     state: &AppState,
     enrollment_token: Option<String>,

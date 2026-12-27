@@ -189,6 +189,13 @@ impl HostService {
             );
         }
         let store = Store::open(&data_dir.join("nexus-host.db"))?;
+        let interrumpidas = store.close_interrupted_sessions(Timestamp::now())?;
+        if interrumpidas > 0 {
+            tracing::warn!(
+                interrumpidas,
+                "la aplicacion se cerro con una sesion en marcha"
+            );
+        }
         Ok(Self {
             identity: cargada.identity,
             key_state: cargada.key,
@@ -1403,6 +1410,30 @@ mod tests {
         let devices = host.list_devices().expect("lista");
         assert_eq!(devices.len(), 1);
         assert_eq!(devices[0].info.id, device_id);
+    }
+
+    #[test]
+    fn una_sesion_a_medias_se_cierra_al_volver_a_abrir() {
+        let dir = tempfile::tempdir().expect("carpeta");
+        let mut host = HostService::open(dir.path()).expect("abre");
+        host.set_signaling_url("wss://nexus.example/v1/signaling")
+            .expect("servidor");
+        let device = emparejar(&mut host, PermissionSet::standard());
+        let sesion = nexus_core::SessionId::new();
+        host.store()
+            .log_session_start(sesion, device.info.id, Timestamp::now(), None)
+            .expect("anota el inicio");
+        // Se cierra de golpe: nadie anota el final.
+        drop(host);
+
+        let host = HostService::open(dir.path()).expect("vuelve a abrir");
+        let filas = host.store().list_sessions(10).expect("lee");
+        assert_eq!(filas.len(), 1);
+        assert!(filas[0].ended_at_ms.is_some());
+        assert_eq!(
+            filas[0].close_reason.as_deref(),
+            Some(crate::store::INTERRUPTED)
+        );
     }
 
     #[test]

@@ -273,6 +273,28 @@ impl HostDeProducto {
         Self::arrancar_con(server, emparejados, Vec::new(), Some((pantalla, fuente))).await
     }
 
+    /// Igual que [`Self::arrancar`], declarando una direccion publica.
+    pub async fn arrancar_con_direccion(
+        server: &TestServer,
+        emparejados: Vec<nexus_security::registry::DeviceRecord>,
+        direccion: &str,
+    ) -> Self {
+        let mut registro = nexus_windows_host::runtime::InMemoryLookup::new();
+        for record in emparejados {
+            registro.insert(record);
+        }
+        Self::poner_en_marcha(
+            server,
+            Device::host("PC del salon"),
+            Arc::new(registro),
+            None,
+            Vec::new(),
+            None,
+            Some(direccion.to_owned()),
+        )
+        .await
+    }
+
     /// Una pantalla pequena, para pruebas que no miden la imagen.
     pub fn pantalla_pequena() -> nexus_core::monitor::MonitorLayout {
         nexus_core::monitor::MonitorLayout(vec![nexus_core::monitor::MonitorInfo {
@@ -308,6 +330,7 @@ impl HostDeProducto {
             None,
             carpetas,
             pantalla,
+            None,
         )
         .await
     }
@@ -331,7 +354,16 @@ impl HostDeProducto {
             Arc::clone(servicio),
         ));
         let emparejador = Arc::clone(&registro);
-        Self::poner_en_marcha(server, host, registro, Some(emparejador), Vec::new(), None).await
+        Self::poner_en_marcha(
+            server,
+            host,
+            registro,
+            Some(emparejador),
+            Vec::new(),
+            None,
+            None,
+        )
+        .await
     }
 
     async fn poner_en_marcha(
@@ -344,6 +376,7 @@ impl HostDeProducto {
             nexus_core::monitor::MonitorLayout,
             Arc<dyn nexus_windows_host::screen::CapturerSource>,
         )>,
+        direccion: Option<String>,
     ) -> Self {
         let puerta = nexus_windows_host::door::SessionDoor::new();
         let inyector = nexus_windows_host::runtime::RecordingInjectors::default();
@@ -359,7 +392,7 @@ impl HostDeProducto {
                     .as_ref()
                     .map_or_else(Self::layout, |(layout, _)| layout.clone()),
                 udp_port: 0,
-                public_endpoint: None,
+                public_endpoint: direccion,
                 shared_roots: carpetas,
             },
             host.duplicate_identity(),
@@ -419,11 +452,16 @@ impl HostDeProducto {
             .expect("el canal de eventos sigue abierto")
     }
 
-    /// Para el bucle y espera a que termine.
-    pub async fn parar(mut self) {
+    /// Pide al bucle que pare, sin esperar.
+    pub fn pedir_que_pare(&mut self) {
         if let Some(parar) = self.parar.take() {
             let _ = parar.send(());
         }
+    }
+
+    /// Para el bucle y espera a que termine.
+    pub async fn parar(mut self) {
+        self.pedir_que_pare();
         let _ = tokio::time::timeout(STEP_TIMEOUT, self.tarea).await;
     }
 }

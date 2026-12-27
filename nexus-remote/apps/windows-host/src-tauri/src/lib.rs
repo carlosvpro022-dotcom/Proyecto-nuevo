@@ -141,8 +141,13 @@ pub fn run() {
             commands::feature_matrix,
             commands::permission_catalog,
         ])
-        .run(tauri::generate_context!())
-        .expect("fallo al arrancar la ventana de la aplicacion");
+        .build(tauri::generate_context!())
+        .expect("fallo al arrancar la ventana de la aplicacion")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                commands::stop_for_exit(&tauri::Manager::state::<commands::AppState>(app));
+            }
+        });
 }
 
 /// Ensena la ventana cuando alguien intenta abrir la aplicacion otra vez.
