@@ -219,6 +219,16 @@ fn archivos(c: &Carpetas) -> Vec<(&'static str, ControlRequest, Forma)> {
     ]
 }
 
+/// Lo que solo tiene implementacion en Windows: alli se hace, y en los demas
+/// sistemas se rechaza diciendolo.
+const fn hecho_en_windows() -> Forma {
+    if cfg!(windows) {
+        Forma::Ack
+    } else {
+        Forma::Rechazo("not_implemented")
+    }
+}
+
 /// Lo que se puede pedir sobre el equipo: estado, portapapeles y energia.
 fn sistema_y_energia() -> Vec<(&'static str, ControlRequest, Forma)> {
     vec![
@@ -239,7 +249,7 @@ fn sistema_y_energia() -> Vec<(&'static str, ControlRequest, Forma)> {
             ControlRequest::ClipboardSet {
                 text: "desde la prueba".to_owned(),
             },
-            Forma::RechazoDe("not_implemented", "clipboard_failed"),
+            hecho_en_windows(),
         ),
         (
             "bloquear la sesion",
@@ -247,9 +257,9 @@ fn sistema_y_energia() -> Vec<(&'static str, ControlRequest, Forma)> {
                 action: PowerAction::Lock,
                 confirmation_token: None,
             },
-            // Bloquear no pide confirmacion, asi que intenta ejecutarse; en
-            // Linux no hay backend de energia.
-            Forma::Rechazo("not_implemented"),
+            // Bloquear no pide confirmacion: en un Windows esta prueba bloquea la
+            // sesion de verdad.
+            hecho_en_windows(),
         ),
         (
             "apagar sin token",

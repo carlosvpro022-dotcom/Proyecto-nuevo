@@ -169,7 +169,7 @@ jobs:
         run: cargo build -p nexus-windows-host
 
       - name: Pruebas en Windows
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
 
   infraestructura:
     name: Infraestructura · validar la configuración
@@ -251,6 +251,7 @@ jobs:
         run: |
           $informe = & ..\paquete\nexus-diagnostico.exe | Out-String
           $informe
+          "codigo de salida: 0x{0:X8}" -f $LASTEXITCODE
           New-Item -ItemType Directory -Force capturas | Out-Null
           Set-Content -Encoding UTF8 capturas\diagnostico.txt $informe
       - name: Seguir LEAME.txt pulsando los botones
