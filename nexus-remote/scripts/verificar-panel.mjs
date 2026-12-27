@@ -121,9 +121,11 @@ async function main() {
   // Es lo unico simulado: los datos vienen del host de verdad.
   await page.addInitScript((responses) => {
     window.__TAURI_INTERNALS__ = {
-      invoke: (command) => {
+      invoke: (command, args) => {
+        window.__llamadas = [...(window.__llamadas ?? []), { command, args }];
         if (command in responses) return Promise.resolve(responses[command]);
         if (command === "cancel_pairing") return Promise.resolve(true);
+        if (command === "cut_session") return Promise.resolve(null);
         if (command === "list_monitors") return Promise.resolve(responses.list_monitors ?? []);
         return Promise.reject({
           code: "no_implementado",
@@ -151,6 +153,23 @@ async function main() {
       failures.push(`${view.id}: ${error.message}`);
       console.log(`  FALLO ${view.id}: ${error.message}`);
     }
+  }
+
+  // El boton de cortar tiene que pedir el corte de la sesion que se ve.
+  try {
+    await page.getByRole("button", { name: "Panel", exact: false }).first().click();
+    await page.getByRole("button", { name: "Cortar la sesion" }).click();
+    const llamada = await page.evaluate(() =>
+      window.__llamadas.find((una) => una.command === "cut_session"),
+    );
+    const esperada = dump.runtime_status.active_session.session_id;
+    if (llamada?.args?.sessionId !== esperada) {
+      failures.push(`cortar: se pidio ${JSON.stringify(llamada)} y no ${esperada}`);
+    } else {
+      console.log("  ok  cortar la sesion en curso");
+    }
+  } catch (error) {
+    failures.push(`cortar: ${error.message}`);
   }
 
   await browser.close();

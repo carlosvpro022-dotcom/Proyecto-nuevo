@@ -17,6 +17,7 @@ export function Atender({
   busy,
   onStart,
   onStop,
+  onCut,
   attendOnOpen,
   onAttendOnOpen,
 }: {
@@ -25,11 +26,13 @@ export function Atender({
   busy: boolean;
   onStart: (enrollmentToken: string) => void;
   onStop: () => void;
+  onCut: (sessionId: string) => void;
   attendOnOpen: boolean;
   onAttendOnOpen: (attend: boolean) => void;
 }) {
   const [token, setToken] = useState("");
   const marcha = status?.running ?? false;
+  const activa = status?.activeSession ?? null;
 
   return (
     <Card
@@ -93,6 +96,16 @@ export function Atender({
       )}
 
       <div className="row" style={{ marginTop: "var(--space-4)" }}>
+        {activa && (
+          <button
+            type="button"
+            className="btn btn--danger"
+            disabled={busy}
+            onClick={() => onCut(activa.sessionId)}
+          >
+            Cortar la sesion
+          </button>
+        )}
         {marcha ? (
           <button type="button" className="btn" disabled={busy} onClick={onStop}>
             Dejar de atender

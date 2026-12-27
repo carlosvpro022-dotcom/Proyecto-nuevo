@@ -463,6 +463,11 @@ export const api = {
     return mapRuntime(await call<RawRuntimeStatus>("stop_host"));
   },
 
+  /** Corta la sesion en curso. El equipo sigue atendiendo. */
+  async cutSession(sessionId: string): Promise<void> {
+    return call<void>("cut_session", { sessionId });
+  },
+
   async runtimeStatus(): Promise<RuntimeStatus> {
     return mapRuntime(await call<RawRuntimeStatus>("runtime_status"));
   },

@@ -51,6 +51,8 @@ pub struct AppState {
     pub confirmations: crate::confirmation::SharedConfirmations,
     /// El timbre: sesiones que esperan a que alguien las acepte aqui.
     pub door: crate::door::SessionDoor,
+    /// Con lo que se corta la sesion en curso desde esta ventana.
+    pub cut: crate::cut::SessionCut,
 }
 
 impl AppState {
@@ -62,6 +64,7 @@ impl AppState {
             runtime: Mutex::new(None),
             confirmations: crate::confirmation::SharedConfirmations::new(),
             door: crate::door::SessionDoor::new(),
+            cut: crate::cut::SessionCut::new(),
         }
     }
 }
@@ -799,7 +802,8 @@ fn start_attending(
     .with_pairing(std::sync::Arc::new(crate::supervisor::StoreLookup::new(
         std::sync::Arc::clone(&state.host),
     )))
-    .with_door(state.door.clone());
+    .with_door(state.door.clone())
+    .with_cut(state.cut.clone());
 
     let compartido = std::sync::Arc::clone(&state.host);
     let estado = std::sync::Arc::clone(&status);
@@ -834,6 +838,22 @@ pub fn stop_host(state: tauri::State<'_, AppState>) -> CmdResult<crate::supervis
     }
     *marcha = None;
     Ok(crate::supervisor::RuntimeStatus::stopped())
+}
+
+/// Corta la sesion en curso. El equipo sigue atendiendo.
+///
+/// No falla si esa sesion ya habia terminado: es lo que se queria.
+///
+/// # Errors
+///
+/// [`HostError::InvalidInput`] si el identificador no es valido.
+#[tauri::command]
+pub fn cut_session(state: tauri::State<'_, AppState>, session_id: String) -> CmdResult<()> {
+    let id = session_id
+        .parse()
+        .map_err(|_| HostError::InvalidInput("identificador de sesion no valido".to_owned()))?;
+    state.cut.cut(id);
+    Ok(())
 }
 
 /// Devuelve que esta haciendo el bucle del host.

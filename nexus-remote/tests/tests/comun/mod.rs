@@ -205,6 +205,8 @@ pub struct HostDeProducto {
     pub inyector: nexus_windows_host::runtime::RecordingInjectors,
     /// El timbre: quien llama sin acceso desatendido espera aqui respuesta.
     pub puerta: nexus_windows_host::door::SessionDoor,
+    /// El boton de cortar la sesion en curso.
+    pub corte: nexus_windows_host::cut::SessionCut,
     parar: Option<tokio::sync::oneshot::Sender<()>>,
     tarea: tokio::task::JoinHandle<()>,
     id: DeviceId,
@@ -379,6 +381,7 @@ impl HostDeProducto {
         direccion: Option<String>,
     ) -> Self {
         let puerta = nexus_windows_host::door::SessionDoor::new();
+        let corte = nexus_windows_host::cut::SessionCut::new();
         let inyector = nexus_windows_host::runtime::RecordingInjectors::default();
         let (tx, eventos) = tokio::sync::mpsc::channel(64);
         let (parar, apagado) = tokio::sync::oneshot::channel();
@@ -400,7 +403,8 @@ impl HostDeProducto {
             Arc::new(inyector.clone()),
             tx,
         )
-        .with_door(puerta.clone());
+        .with_door(puerta.clone())
+        .with_cut(corte.clone());
         let runtime = match emparejador {
             Some(emparejador) => runtime.with_pairing(emparejador),
             None => runtime,
@@ -423,6 +427,7 @@ impl HostDeProducto {
             eventos,
             inyector,
             puerta,
+            corte,
             parar: Some(parar),
             tarea,
             id: host.id(),

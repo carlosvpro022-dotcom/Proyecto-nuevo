@@ -51,6 +51,7 @@ use tokio::task::JoinSet;
 
 use crate::admission::{self, Decision};
 use crate::confirmation::SharedConfirmations;
+use crate::cut::SessionCut;
 use crate::door::{ANSWER_TIMEOUT, Caller, SessionDoor};
 use crate::files::{Download, TransferOutcome, TransferReport};
 use crate::host::PairingAnswer;
@@ -282,6 +283,8 @@ pub struct HostRuntime {
     desk: Arc<dyn PairingDesk>,
     /// El timbre: por donde una persona acepta una sesion en este PC.
     door: SessionDoor,
+    /// Con lo que una persona corta la sesion en curso.
+    cut: SessionCut,
     /// Emparejamientos que esperan a que la persona conteste.
     ///
     /// Vive fuera de la conexion y de la sesion porque las dos cosas pasan
@@ -324,6 +327,7 @@ impl HostRuntime {
             capturers: Arc::new(PlatformCapturers),
             desk: Arc::new(NoPairing),
             door: SessionDoor::new(),
+            cut: SessionCut::new(),
             pairings: JoinSet::new(),
             link: SignalingLink::with_policy(RECONNECT),
             stopping: watch::Sender::new(false),
@@ -351,6 +355,13 @@ impl HostRuntime {
     #[must_use]
     pub fn with_door(mut self, door: SessionDoor) -> Self {
         self.door = door;
+        self
+    }
+
+    /// Comparte con el panel el corte de la sesion en curso.
+    #[must_use]
+    pub fn with_cut(mut self, cut: SessionCut) -> Self {
+        self.cut = cut;
         self
     }
 
@@ -775,12 +786,17 @@ impl HostRuntime {
         // en el acto.
         let retirada = retirada(Arc::clone(&self.lookup), trato, cambios.clone());
 
+        let corte = self.cut.clone();
+
         let resultado = tokio::select! {
             biased;
             () = avisado(&mut parar) => {
                 Ok((CloseReason::HostPolicy, "este equipo dejo de atender sesiones"))
             }
             motivo = retirada => Ok(motivo),
+            () = corte.requested(session_id) => {
+                Ok((CloseReason::HostPolicy, "la corto una persona en este equipo"))
+            }
             resultado = self.conducir(sig, ice, &mut viva, trato, cambios) => resultado,
         };
 

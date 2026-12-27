@@ -533,3 +533,35 @@ async fn sin_permiso_de_pantalla_la_sesion_se_acaba() {
     );
     host.parar().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cortar_desde_el_panel_acaba_la_sesion_y_deja_volver_a_entrar() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let mut host =
+        HostDeProducto::arrancar(&server, vec![emparejado(&ipad, PermissionSet::standard())]).await;
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    // Cortar otra sesion no toca esta.
+    host.corte.cut(SessionId::new());
+    assert!(abierta.sigue_viva().await);
+
+    host.corte.cut(abierta.session_id);
+    let tardo = abierta.hasta_el_final().await;
+    assert!(tardo < CORTE, "tardo {tardo:?}");
+    assert_eq!(
+        fin_de(&mut host, abierta.session_id).await,
+        CloseReason::HostPolicy
+    );
+
+    // Cortar no es revocar.
+    let otra = abierta
+        .cliente
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+    otra.peer.close().await.expect("cierra");
+    host.parar().await;
+}

@@ -426,6 +426,7 @@ export function App() {
                 setRuntime(await api.stopHost());
               })
             }
+            onCut={(sessionId) => void run(() => api.cutSession(sessionId))}
             attendOnOpen={data.summary.attendOnOpen}
             onAttendOnOpen={(attend) => void run(() => api.setAttendOnOpen(attend))}
           />

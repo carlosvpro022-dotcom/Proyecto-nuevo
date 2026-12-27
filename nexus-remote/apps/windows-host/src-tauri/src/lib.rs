@@ -31,6 +31,7 @@
 pub mod admission;
 pub mod commands;
 pub mod confirmation;
+pub mod cut;
 pub mod door;
 pub mod error;
 pub mod files;
@@ -128,6 +129,7 @@ pub fn run() {
             commands::check_signaling,
             commands::start_host,
             commands::stop_host,
+            commands::cut_session,
             commands::set_attend_on_open,
             commands::runtime_status,
             commands::session_history,

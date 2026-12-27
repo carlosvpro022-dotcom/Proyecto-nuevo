@@ -133,7 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "permission_catalog": permission_catalog(),
         // El bucle no esta en marcha en el volcado: lo que se comprueba es que
         // el panel pinta bien ese caso, que es el primero que vera cualquiera.
-        "runtime_status": nexus_windows_host::supervisor::RuntimeStatus::stopped(),
+        "runtime_status": atendiendo(),
         "session_history": host.store().list_sessions(100)?,
         "network_exposure": {
             "udp_port": host.network_exposure()?.0,
@@ -160,4 +160,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("{}", serde_json::to_string_pretty(&payload)?);
     Ok(())
+}
+
+/// Un equipo con una sesion en curso, que es cuando mas ensena el panel.
+fn atendiendo() -> nexus_windows_host::supervisor::RuntimeStatus {
+    nexus_windows_host::supervisor::RuntimeStatus {
+        running: true,
+        available: true,
+        detail: "Sesion en curso.".to_owned(),
+        active_session: Some(nexus_windows_host::supervisor::ActiveSession {
+            session_id: "3f0c2b1e-6a51-4d0e-9a53-0d1f5a7c9b11".to_owned(),
+            controller: "8b7f6c5d-1234-4abc-8def-0123456789ab".to_owned(),
+            permissions: vec!["view_screen".to_owned(), "control_pointer".to_owned()],
+            started_at_ms: nexus_core::Timestamp::now().0,
+        }),
+        sessions_served: 1,
+        ..nexus_windows_host::supervisor::RuntimeStatus::stopped()
+    }
 }
