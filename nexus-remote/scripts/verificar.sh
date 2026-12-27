@@ -52,16 +52,23 @@ if intentar "volcado de datos" bash -c \
   intentar "8 pantallas" node scripts/verificar-panel.mjs target/panel-datos.json
 fi
 
+# Lo que ve y toca una persona desde el iPhone, ejecutado en un navegador contra
+# el host y el servidor de verdad.
+paso "Cliente web en un navegador"
+intentar "tsc (cliente web)" bash -c "cd apps/web-client && npx --no-install tsc --noEmit"
+intentar "vite build (cliente web)" bash -c "cd apps/web-client && npx --no-install vite build"
+intentar "sesión completa en Chromium" node scripts/verificar-cliente-web.mjs
+
+# Todo el workspace y no una lista de crates: con la lista, los que se añadieron
+# después (portapapeles, energía, cofre de claves, vídeo, el propio host) se
+# quedaron fuera sin que nadie lo notara.
 # Es la única comprobación que cubre el backend de Windows: tipos, nombres de
 # API y lints del código que aquí no se puede ejecutar.
 paso "Comprobación en cruce del código de Windows"
 if rustup target list --installed | grep -q x86_64-pc-windows-gnu; then
   intentar "clippy (windows-gnu)" \
-    cargo clippy --target x86_64-pc-windows-gnu \
-      -p nexus-core -p nexus-security -p nexus-capture -p nexus-input \
-      -p nexus-audio -p nexus-transport -p nexus-file-transfer \
-      -p nexus-signaling \
-      --all-targets -- -D warnings
+    cargo clippy --target x86_64-pc-windows-gnu --workspace \
+      --exclude nexus-integration-tests --all-targets -- -D warnings
 else
   printf '  \033[33m· omitido\033[0m (añada el objetivo con: rustup target add x86_64-pc-windows-gnu)\n'
 fi

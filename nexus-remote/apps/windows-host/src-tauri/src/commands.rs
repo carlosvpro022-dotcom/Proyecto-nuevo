@@ -367,9 +367,11 @@ fn fundacion() -> Vec<FeatureStatus> {
         FeatureStatus {
             key: "pairing",
             label: "Emparejamiento por codigo y QR",
-            state: Working,
-            stage: 1,
-            detail: "Codigo temporal derivado con Argon2id, 5 intentos y 5 minutos de validez.",
+            // La logica esta probada, pero nada del producto la llama: decir
+            // "probado" haria creer que se puede emparejar un dispositivo.
+            state: FeatureState::Pending,
+            stage: 3,
+            detail: "El codigo, el QR y la logica que los canjea estan listos (Argon2id, 5 intentos, 5 minutos). Falta el camino por el que un dispositivo los presente: hoy ninguno puede emparejarse.",
         },
         FeatureStatus {
             key: "devices",
@@ -473,7 +475,7 @@ fn comunicacion() -> Vec<FeatureStatus> {
             label: "Emparejar un dispositivo desde fuera de casa",
             state: Pending,
             stage: 3,
-            detail: "El servidor lo rechaza a proposito: el codigo tiene unos 40 bits y viajaria                      en claro por el servidor. Falta enviar un verificador Argon2id y confirmar                      la huella en el host. Mientras, se empareja en la red local.",
+            detail: "El servidor lo rechaza a proposito: el codigo tiene unos 40 bits y viajaria                      en claro por el servidor. Falta enviar un verificador Argon2id y confirmar                      la huella en el host. Tampoco hay todavia otro camino, ni en la red local.",
         },
     ]
 }
@@ -490,13 +492,11 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
         FeatureStatus {
             key: "video",
             label: "Transmision de la pantalla al dispositivo",
-            // Ya no esta pendiente: esta implementada y ejecutada. Tampoco es
-            // "probada", porque lo que se ejecuto aqui no tiene los dos
-            // extremos de verdad: los pixeles son sinteticos y no hay todavia
-            // un dispositivo que los muestre.
+            // Tampoco es "probada": los pixeles son sinteticos y el navegador no
+            // es el de un iPhone.
             state: Unverified,
             stage: 5,
-            detail: "La cadena completa funciona dentro de una sesion del producto: el host comprueba quien hay al otro lado, atiende la peticion de pantalla, escala, codifica en H.264, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia lo que llega. Falta ejecutarlo en un PC con Windows, donde los pixeles vienen de la pantalla de verdad y no de un capturador sintetico, y falta el cliente que la muestre.",
+            detail: "Un navegador ve la pantalla y la controla con raton, dedo y teclado, comprobado en Chromium contra este mismo programa. Falta ejecutarlo en un PC con Windows, donde los pixeles vienen de la pantalla de verdad, y en un iPhone.",
         },
         FeatureStatus {
             key: "audio",
@@ -1075,11 +1075,13 @@ mod tests {
             .find(|f| f.key == "pairing_relay")
             .expect("debe figurar el emparejamiento por red");
         assert_eq!(pairing.state, FeatureState::Pending);
-        assert!(
-            pairing.detail.contains("red local"),
-            "debe decir que alternativa hay: {}",
-            pairing.detail
-        );
+        // Y el emparejamiento en si tampoco figura como probado mientras ningun
+        // camino del producto llame a la logica que canjea el codigo.
+        let local = feature_matrix()
+            .into_iter()
+            .find(|f| f.key == "pairing")
+            .expect("debe figurar el emparejamiento");
+        assert_eq!(local.state, FeatureState::Pending);
     }
 
     #[test]

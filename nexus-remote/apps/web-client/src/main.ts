@@ -5,9 +5,10 @@
 // la muestra. Los pasos se van escribiendo en la pagina para que, cuando algo
 // falle, se vea **donde** fallo.
 
+import { conectarEntrada } from "./entrada.js";
 import { cargarIdentidad, type Identidad } from "./identidad.js";
 import { Senalizacion } from "./senalizacion.js";
-import { Sesion } from "./sesion.js";
+import { type Host, Sesion } from "./sesion.js";
 
 /** Lo que la pagina expone para poder comprobarla desde fuera. */
 interface Expuesto {
@@ -17,7 +18,6 @@ interface Expuesto {
   pantallaViva: boolean;
   fotogramas: () => Promise<number>;
   diagnostico: () => Promise<Record<string, unknown>>;
-  conectar: (servidor: string, hostId: string) => Promise<void>;
 }
 
 const elemento = <T extends HTMLElement>(id: string): T => {
@@ -32,6 +32,9 @@ const estado = elemento<HTMLSpanElement>("estado");
 const pasos = elemento<HTMLUListElement>("pasos");
 const video = elemento<HTMLVideoElement>("pantalla");
 const tarjeta = elemento<HTMLDivElement>("tarjeta");
+const teclado = elemento<HTMLTextAreaElement>("teclado");
+const verTeclado = elemento<HTMLButtonElement>("ver-teclado");
+const desconectar = elemento<HTMLButtonElement>("desconectar");
 
 const expuesto: Expuesto = {
   identidad: null,
@@ -40,7 +43,6 @@ const expuesto: Expuesto = {
   pantallaViva: false,
   fotogramas: () => Promise.resolve(0),
   diagnostico: () => Promise.resolve({}),
-  conectar: () => Promise.reject(new Error("todavia no hay identidad")),
 };
 (globalThis as unknown as { nexus: Expuesto }).nexus = expuesto;
 
@@ -58,10 +60,11 @@ function paso(texto: string, mal = false): void {
 }
 
 /** Guarda lo ultimo que funciono, para no teclearlo en cada visita. */
-const recordar = (servidor: string, host: string): void => {
+const recordar = (servidor: string, host: Host): void => {
   try {
     localStorage.setItem("nexus-servidor", servidor);
-    localStorage.setItem("nexus-host", host);
+    localStorage.setItem("nexus-host", host.id);
+    localStorage.setItem("nexus-clave-pc", host.clavePublicaHex);
   } catch {
     // Navegacion privada: no poder recordarlo no es un fallo.
   }
@@ -75,7 +78,17 @@ const recordado = (clave: string): string => {
   }
 };
 
-async function conectar(identidad: Identidad, servidor: string, hostId: string): Promise<void> {
+/** Deja la pagina como cuando no hay sesion. */
+let limpiar: (() => void) | null = null;
+
+async function conectar(identidad: Identidad, servidor: string, host: Host): Promise<void> {
+  limpiar?.();
+  if (!/^[0-9a-f]{64}$/.test(host.clavePublicaHex)) {
+    // Sin ella no se podria saber si quien contesta es el PC, y conectarse "a
+    // ver" seria ensenarle el teclado a cualquiera.
+    throw new Error("falta la clave publica del PC, o no tiene 64 caracteres hexadecimales");
+  }
+
   paso(`conectando a ${servidor}`);
   const sig = await Senalizacion.abrir(servidor);
   paso("socket abierto; autenticando");
@@ -83,78 +96,64 @@ async function conectar(identidad: Identidad, servidor: string, hostId: string):
   const aceptado = await sig.autenticar(identidad, nombreDelDispositivo());
   paso(`autenticado; ${aceptado.iceServers.length} servidor(es) ICE`);
 
-  const sesion = await Sesion.abrir(sig, identidad, hostId, aceptado.iceServers, {
+  const sesion = await Sesion.abrir(sig, identidad, host, aceptado.iceServers, {
     paso: (texto) => paso(texto),
     pantalla: (flujo) => {
       video.srcObject = flujo;
       video.classList.add("viva");
       tarjeta.style.display = "none";
       expuesto.pantallaViva = true;
-      void video.play().catch(() => paso("el navegador no dejo arrancar el video", true));
+      void video.play().catch(() => {
+        // Cerrar la sesion tambien interrumpe el arranque del video. Avisar de
+        // eso taparia el motivo de verdad, que puede ser que el PC no era el PC.
+        if (video.srcObject === flujo) {
+          paso("el navegador no dejo arrancar el video", true);
+        }
+      });
     },
-    evento: (evento) => {
-      if (evento["event"] === "screen_stopped") {
-        paso(`el PC dejo de enviar la pantalla: ${String(evento["reason"])}`, true);
-      }
+    fin: (motivo) => {
+      limpiar?.();
+      paso(motivo, true);
     },
   });
 
   expuesto.fotogramas = () => sesion.fotogramasDecodificados();
   expuesto.diagnostico = () => sesion.diagnostico();
-  conectarRaton(sesion);
-  recordar(servidor, hostId);
-}
-
-/** El raton: posicion normalizada sobre la imagen, como espera el protocolo. */
-function conectarRaton(sesion: Sesion): void {
-  const normalizar = (evento: PointerEvent): { x: number; y: number } | null => {
-    const caja = video.getBoundingClientRect();
-    if (caja.width === 0 || caja.height === 0) {
-      return null;
+  const soltarEntrada = conectarEntrada(video, elemento("cursor"), teclado, (evento) =>
+    sesion.enviarEntrada(evento),
+  );
+  for (const boton of [verTeclado, desconectar]) {
+    boton.hidden = false;
+  }
+  limpiar = () => {
+    limpiar = null;
+    soltarEntrada();
+    sesion.cerrar();
+    video.srcObject = null;
+    video.classList.remove("viva");
+    tarjeta.style.display = "";
+    expuesto.pantallaViva = false;
+    for (const boton of [verTeclado, desconectar]) {
+      boton.hidden = true;
     }
-    // `object-fit: contain` deja bandas: hay que descontarlas o el puntero
-    // iria desplazado justo en los bordes.
-    const relacionVideo = video.videoWidth / video.videoHeight;
-    const relacionCaja = caja.width / caja.height;
-    let ancho = caja.width;
-    let alto = caja.height;
-    if (relacionVideo > relacionCaja) {
-      alto = caja.width / relacionVideo;
-    } else {
-      ancho = caja.height * relacionVideo;
-    }
-    const izquierda = caja.left + (caja.width - ancho) / 2;
-    const arriba = caja.top + (caja.height - alto) / 2;
-    const x = (evento.clientX - izquierda) / ancho;
-    const y = (evento.clientY - arriba) / alto;
-    if (x < 0 || x > 1 || y < 0 || y > 1) {
-      return null;
-    }
-    return { x, y };
   };
-
-  video.addEventListener("pointermove", (evento) => {
-    const punto = normalizar(evento);
-    if (punto) {
-      sesion.enviarEntrada({ kind: "pointer_move", x: punto.x, y: punto.y });
-    }
-  });
-  video.addEventListener("pointerdown", (evento) => {
-    const punto = normalizar(evento);
-    if (!punto) {
-      return;
-    }
-    sesion.enviarEntrada({ kind: "pointer_move", x: punto.x, y: punto.y });
-    sesion.enviarEntrada({ kind: "pointer_button", button: boton(evento), state: "down" });
-  });
-  video.addEventListener("pointerup", (evento) => {
-    sesion.enviarEntrada({ kind: "pointer_button", button: boton(evento), state: "up" });
-  });
-  video.addEventListener("contextmenu", (evento) => evento.preventDefault());
+  recordar(servidor, host);
 }
 
-const boton = (evento: PointerEvent): string =>
-  evento.button === 2 ? "right" : evento.button === 1 ? "middle" : "left";
+desconectar.addEventListener("click", () => {
+  limpiar?.();
+  paso("desconectado");
+});
+// En `pointerdown` y sin perder el foco: un `click` llega cuando el campo ya lo
+// ha perdido, y el teclado del telefono se cerraria y volveria a abrir.
+verTeclado.addEventListener("pointerdown", (evento) => {
+  evento.preventDefault();
+  if (document.activeElement === teclado) {
+    teclado.blur();
+  } else {
+    teclado.focus({ preventScroll: true });
+  }
+});
 
 /** Un nombre que la persona reconozca en el panel del PC. */
 function nombreDelDispositivo(): string {
@@ -185,27 +184,35 @@ async function arrancar(): Promise<void> {
 
   const campoServidor = elemento<HTMLInputElement>("servidor");
   const campoHost = elemento<HTMLInputElement>("host");
-  const parametros = new URLSearchParams(location.search);
+  const campoClave = elemento<HTMLInputElement>("clave-pc");
+  // Detras de la almohadilla y no de la interrogacion: esa parte de la
+  // direccion el navegador no se la manda a nadie, asi que no queda en los
+  // registros del servidor que sirve la pagina.
+  const parametros = new URLSearchParams(location.hash.slice(1));
   campoServidor.value = parametros.get("servidor") ?? recordado("nexus-servidor");
   campoHost.value = parametros.get("host") ?? recordado("nexus-host");
+  campoClave.value = parametros.get("clave") ?? recordado("nexus-clave-pc");
 
-  const intentar = async (servidor: string, hostId: string): Promise<void> => {
+  const intentar = async (): Promise<void> => {
     try {
-      await conectar(identidad, servidor, hostId);
+      await conectar(identidad, campoServidor.value.trim(), {
+        id: campoHost.value.trim(),
+        clavePublicaHex: campoClave.value.replace(/\s/g, "").toLowerCase(),
+      });
     } catch (error) {
       paso(`fallo: ${error instanceof Error ? error.message : String(error)}`, true);
     }
   };
+  elemento("conectar").addEventListener("click", () => void intentar());
 
-  expuesto.conectar = (servidor, hostId) => intentar(servidor, hostId);
-  elemento("conectar").addEventListener("click", () => {
-    void intentar(campoServidor.value.trim(), campoHost.value.trim());
-  });
-
-  if (campoServidor.value && campoHost.value && parametros.has("servidor")) {
-    await intentar(campoServidor.value, campoHost.value);
+  if (parametros.has("servidor") && campoHost.value) {
+    await intentar();
   }
 }
+
+// Abrir otro enlace del PC con la pagina ya abierta solo cambia lo de detras de
+// la almohadilla, y el navegador no recarga por eso.
+addEventListener("hashchange", () => location.reload());
 
 void arrancar().catch((error: unknown) => {
   paso(`no se pudo arrancar: ${error instanceof Error ? error.message : String(error)}`, true);

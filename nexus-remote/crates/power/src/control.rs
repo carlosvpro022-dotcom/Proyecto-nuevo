@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn el_anotador_guarda_lo_que_se_le_pide_sin_tocar_nada() {
         let mut power = RecordingPower::new();
-        assert!(power.executed().is_empty());
+        assert_eq!(power.executed(), []);
 
         power.execute(PowerAction::Lock).expect("anota");
         power.execute(PowerAction::Reboot).expect("anota");

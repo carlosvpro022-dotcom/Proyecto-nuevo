@@ -278,7 +278,10 @@ mod tests {
     fn an_empty_directory_lists_nothing() {
         let d = dir_with(&[]);
         let listing = list_dir(&d.path, 0).expect("lista");
-        assert!(listing.entries.is_empty());
+        assert_eq!(
+            listing.entries,
+            [] as [nexus_core::protocol::control::DirEntry; 0]
+        );
         assert_eq!(listing.total_entries, 0);
         assert!(!listing.has_more());
         assert!(!listing.scan_truncated);
@@ -412,7 +415,10 @@ mod tests {
     fn an_offset_past_the_end_gives_an_empty_page_not_an_error() {
         let d = dir_with(&["uno.txt"]);
         let listing = list_dir(&d.path, 9_999).expect("lista");
-        assert!(listing.entries.is_empty());
+        assert_eq!(
+            listing.entries,
+            [] as [nexus_core::protocol::control::DirEntry; 0]
+        );
         assert_eq!(listing.total_entries, 1);
         assert!(!listing.has_more());
     }
@@ -421,7 +427,10 @@ mod tests {
     fn an_absurd_offset_does_not_panic() {
         let d = dir_with(&["uno.txt"]);
         let listing = list_dir(&d.path, u64::MAX).expect("lista");
-        assert!(listing.entries.is_empty());
+        assert_eq!(
+            listing.entries,
+            [] as [nexus_core::protocol::control::DirEntry; 0]
+        );
     }
 
     #[test]

@@ -19,8 +19,9 @@
 //!   cargo run -p nexus-windows-host --example host_de_pruebas
 //! ```
 //!
-//! Escribe una linea JSON en la salida con la URL y el identificador del host,
-//! y se queda atendiendo hasta que se le mate.
+//! Escribe una linea JSON en la salida con la URL, el identificador y la clave
+//! publica del host, y despues una linea `ENTRADA` por cada orden de raton o
+//! teclado que llegue. Se queda atendiendo hasta que se le mate.
 
 use std::sync::Arc;
 
@@ -29,10 +30,11 @@ use nexus_capture::error::CaptureError;
 use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
 use nexus_core::{DeviceId, PermissionSet, Timestamp};
+use nexus_input::{InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
 use nexus_security::registry::DeviceRecord;
 use nexus_signaling::{AppState, Config};
-use nexus_windows_host::runtime::{HostRuntime, InMemoryLookup, PlatformInjectors, RuntimeConfig};
+use nexus_windows_host::runtime::{HostRuntime, InMemoryLookup, InjectorSource, RuntimeConfig};
 use nexus_windows_host::screen::CapturerSource;
 
 /// Testigo de alta del servidor que se arranca aqui.
@@ -59,6 +61,35 @@ struct PantallaSintetica;
 impl CapturerSource for PantallaSintetica {
     fn create(&self) -> Result<Box<dyn ScreenCapturer>, CaptureError> {
         Ok(Box::new(nexus_capture::SyntheticCapturer::new(pantalla())))
+    }
+}
+
+/// Escribe cada orden de entrada en la salida en lugar de aplicarla.
+///
+/// Asi quien conduce la prueba ve que un gesto en el navegador llega hasta el
+/// punto en que en Windows se llamaria a `SendInput`, ya validado y traducido a
+/// coordenadas de pantalla.
+struct EntradaEscrita;
+
+impl InjectorSource for EntradaEscrita {
+    fn create(&self) -> Box<dyn InputInjector + Send> {
+        Box::new(Self)
+    }
+}
+
+impl InputInjector for EntradaEscrita {
+    fn name(&self) -> &'static str {
+        "escrita"
+    }
+
+    fn inject(&mut self, input: &ResolvedInput) -> InputResult<()> {
+        println!("ENTRADA {input:?}");
+        Ok(())
+    }
+
+    fn release_all(&mut self) -> InputResult<()> {
+        println!("ENTRADA soltar todo");
+        Ok(())
     }
 }
 
@@ -125,6 +156,7 @@ async fn main() {
     // nada en el PC.
     let host_id = DeviceId::new();
     let identity = DeviceIdentity::generate(host_id);
+    let clave_del_host = identity.public_key().to_hex();
     let mut registro = InMemoryLookup::new();
     registro.insert(DeviceRecord::new(
         DeviceInfo {
@@ -169,7 +201,7 @@ async fn main() {
         },
         identity,
         Arc::new(registro),
-        Arc::new(PlatformInjectors),
+        Arc::new(EntradaEscrita),
         eventos,
     )
     .with_capturers(Arc::new(PantallaSintetica));
@@ -177,7 +209,11 @@ async fn main() {
     // Una linea, para que quien lo arranque sepa a donde conectarse.
     println!(
         "{}",
-        serde_json::json!({ "url": url, "host_id": host_id.to_string() })
+        serde_json::json!({
+            "url": url,
+            "host_id": host_id.to_string(),
+            "clave": clave_del_host,
+        })
     );
 
     runtime.run(std::future::pending()).await;

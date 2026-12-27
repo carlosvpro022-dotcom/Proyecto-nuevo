@@ -815,6 +815,8 @@ where
 {
     type Rejection = std::convert::Infallible;
 
+    // `async` lo impone el trait de axum; aqui no hay nada que esperar.
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         Ok(Self(
             parts

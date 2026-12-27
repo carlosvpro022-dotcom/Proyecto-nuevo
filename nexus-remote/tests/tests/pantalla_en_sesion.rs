@@ -32,7 +32,7 @@ use std::time::Duration;
 use comun::{Device, HostDeProducto, LadoControlador, STEP_TIMEOUT, TestServer};
 use comun::{atender_senalizacion, enviar_candidato};
 use nexus_core::protocol::Envelope;
-use nexus_core::protocol::control::{ControlMessage, ControlRequest, ControlResponse};
+use nexus_core::protocol::control::{ControlMessage, ControlRequest, ControlResponse, HostEvent};
 use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
 use nexus_core::{PermissionSet, QualityPreset, QualityProfile, RequestId, SessionId};
 use nexus_security::registry::DeviceRecord;
@@ -387,6 +387,157 @@ async fn sin_firmar_la_atadura_no_sale_un_solo_paquete_de_pantalla() {
         paquetes, 0,
         "llegaron {paquetes} paquetes de pantalla sin haber firmado la atadura"
     );
+
+    let _ = peer.close().await;
+    host.parar().await;
+}
+
+/// Capturador de una pantalla quieta, que la primera vez ademas no arranca.
+///
+/// Junta los dos casos que un escritorio de verdad da a diario y un generador de
+/// fotogramas no da nunca: que la captura falle al empezar, y que despues no se
+/// mueva nada.
+#[derive(Default)]
+struct CaprichosoYQuieto {
+    intentos: std::sync::atomic::AtomicU32,
+}
+
+impl nexus_windows_host::screen::CapturerSource for CaprichosoYQuieto {
+    fn create(
+        &self,
+    ) -> Result<Box<dyn nexus_capture::ScreenCapturer>, nexus_capture::error::CaptureError> {
+        let intento = self
+            .intentos
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if intento == 0 {
+            return Err(nexus_capture::error::CaptureError::System(
+                "fallo de prueba al arrancar".to_owned(),
+            ));
+        }
+        Ok(Box::new(Quieto {
+            pantalla: nexus_capture::SyntheticCapturer::new(HostDeProducto::pantalla_pequena()),
+            entregada: false,
+        }))
+    }
+}
+
+/// Entrega una pantalla y despues dice siempre que no ha cambiado.
+struct Quieto {
+    pantalla: nexus_capture::SyntheticCapturer,
+    entregada: bool,
+}
+
+impl nexus_capture::ScreenCapturer for Quieto {
+    fn name(&self) -> &'static str {
+        "quieto"
+    }
+
+    fn enumerate_monitors(
+        &self,
+    ) -> nexus_capture::CaptureResult<nexus_core::monitor::MonitorLayout> {
+        self.pantalla.enumerate_monitors()
+    }
+
+    fn select_monitor(&mut self, index: u8) -> nexus_capture::CaptureResult<()> {
+        self.pantalla.select_monitor(index)
+    }
+
+    fn capture_frame(
+        &mut self,
+        now: nexus_core::Timestamp,
+    ) -> nexus_capture::CaptureResult<nexus_capture::frame::Frame> {
+        if std::mem::replace(&mut self.entregada, true) {
+            return Err(nexus_capture::error::CaptureError::WouldBlock);
+        }
+        self.pantalla.capture_frame(now)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn la_pantalla_se_reanuda_tras_romperse_y_contesta_a_quien_pierde_el_hilo() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad de Carlos");
+    let host = HostDeProducto::arrancar_con_capturador(
+        &server,
+        vec![emparejado(&ipad)],
+        HostDeProducto::pantalla_pequena(),
+        std::sync::Arc::new(CaprichosoYQuieto::default()),
+    )
+    .await;
+
+    let (mut sig, aceptado) = ipad.connect_ok(&server, None).await;
+    let session_id = pedir_sesion(&mut sig, host.id()).await;
+    let mut peer = PeerSession::open(&aceptado.ice, PeerRole::Answerer)
+        .await
+        .expect("abre la conexion");
+    let lado = LadoControlador {
+        session_id,
+        yo: ipad.id(),
+        host: host.id(),
+        firmante: &ipad.identity,
+    };
+
+    let mut paradas = 0_u32;
+    let mut fotogramas = 0_u32;
+    let mut pedidos = 0_u32;
+    let mut marcas = Vec::new();
+    let fin = tokio::time::Instant::now() + Duration::from_secs(20);
+    // Cuando pasa un rato sin nada nuevo, el que mira pide un fotograma.
+    let mut silencio = tokio::time::interval(Duration::from_millis(700));
+
+    while fotogramas < 3 {
+        tokio::select! {
+            () = tokio::time::sleep_until(fin) => panic!(
+                "paradas={paradas} fotogramas={fotogramas} pedidos={pedidos}: la pantalla no \
+                 se reanudo, o quien perdio el hilo no recibio otro fotograma"
+            ),
+            _ = silencio.tick(), if fotogramas > pedidos => {
+                peer.request_keyframe().await.expect("pide un fotograma completo");
+                pedidos += 1;
+            }
+            mensaje = sig.recv() => {
+                let mensaje = mensaje.expect("el canal con el servidor sigue abierto");
+                assert!(atender_senalizacion(&mut sig, &peer, mensaje, &lado).await);
+            }
+            evento = peer.next_event() => match evento.expect("la conexion sigue viva") {
+                PeerEvent::LocalCandidate { candidate, sdp_mid } => {
+                    enviar_candidato(&mut sig, session_id, candidate, sdp_mid).await;
+                }
+                PeerEvent::ChannelOpen { label } if label == CONTROL_CHANNEL => {
+                    mandar(&peer, ControlRequest::StartScreen).await;
+                }
+                PeerEvent::Message { data, .. } => {
+                    let texto = std::str::from_utf8(&data).expect("texto");
+                    let sobre: Envelope<ControlMessage> =
+                        Envelope::decode(texto).expect("se entiende");
+                    if let ControlMessage::Event(HostEvent::ScreenStopped { reason }) =
+                        sobre.payload
+                    {
+                        assert!(reason.contains("fallo de prueba"), "motivo: {reason}");
+                        paradas += 1;
+                        mandar(&peer, ControlRequest::StartScreen).await;
+                    }
+                }
+                PeerEvent::ScreenPacket { last: true, timestamp, .. } => {
+                    fotogramas += 1;
+                    marcas.push(timestamp);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    assert_eq!(paradas, 1, "se rompio una vez y se dijo una vez");
+    assert!(
+        pedidos >= 2,
+        "los fotogramas de despues son porque se pidieron"
+    );
+    // Y la marca de tiempo avanza lo que paso de verdad, no un intervalo fijo:
+    // entre dos fotogramas pedidos cada 700 ms no pueden haber pasado 33 (300 es el minimo que fija el host).
+    for par in marcas.windows(2) {
+        let ms = par[1].wrapping_sub(par[0]) / 90;
+        assert!((250..5_000).contains(&ms), "avanzo {ms} ms");
+    }
 
     let _ = peer.close().await;
     host.parar().await;

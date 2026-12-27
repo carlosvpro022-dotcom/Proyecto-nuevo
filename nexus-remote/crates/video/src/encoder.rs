@@ -207,7 +207,6 @@ impl Encoder for OpenH264Encoder {
 
         if self.force_next {
             self.encoder.force_intra_frame();
-            self.force_next = false;
         }
 
         let yuv =
@@ -227,9 +226,17 @@ impl Encoder for OpenH264Encoder {
             return Ok(None);
         }
 
+        // La peticion se da por atendida cuando el fotograma completo sale de
+        // verdad. Si el codificador se salto este para no pasarse de tasa, lo
+        // pedido sigue pendiente para el siguiente.
+        let keyframe = matches!(salida.frame_type(), FrameType::IDR | FrameType::I);
+        if keyframe {
+            self.force_next = false;
+        }
+
         Ok(Some(EncodedFrame {
             data,
-            keyframe: matches!(salida.frame_type(), FrameType::IDR | FrameType::I),
+            keyframe,
             width: bgra.width,
             height: bgra.height,
         }))
@@ -340,7 +347,7 @@ mod tests {
             .expect("codifica")
             .expect("el primer fotograma nunca se salta");
         assert!(salida.keyframe, "el primero tiene que ser completo");
-        assert!(!salida.data.is_empty());
+        assert_ne!(salida.data, [] as [u8; 0]);
         assert_eq!(
             (salida.width, salida.height),
             (ANCHO as usize, ALTO as usize)

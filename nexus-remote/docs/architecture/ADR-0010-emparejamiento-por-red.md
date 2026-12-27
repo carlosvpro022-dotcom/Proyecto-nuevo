@@ -60,8 +60,9 @@ Tres piezas, en este orden:
    mecanismo de comparación numérica que usan SSH, Signal y el emparejamiento
    de Bluetooth.
 
-Mientras esas tres piezas no estén, el emparejamiento se hace **en la red
-local**, donde el servidor propio no está en medio.
+Mientras esas tres piezas no estén, **no hay forma de emparejar un dispositivo en
+el producto**. La versión anterior de este documento decía que se hacía en la red
+local; ese camino nunca se construyó.
 
 ## Consecuencias
 
@@ -74,6 +75,6 @@ A favor:
 
 En contra:
 
-- Un dispositivo nuevo no se puede emparejar desde fuera de casa todavía. Es una
+- Un dispositivo nuevo no se puede emparejar todavía. Es una
   limitación real del producto en este punto, y está en la lista de pendientes
   del panel y del README.

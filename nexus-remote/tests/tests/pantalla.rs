@@ -103,6 +103,7 @@ async fn intercambiar(
 ) -> Recibido {
     let mut recibido = Recibido::default();
     let mut enviados = false;
+    let inicio = std::time::Instant::now();
 
     loop {
         tokio::select! {
@@ -115,9 +116,9 @@ async fn intercambiar(
                     }
                     PeerEvent::Phase(LinkPhase::Connected) if !enviados => {
                         enviados = true;
-                        for datos in fotogramas {
+                        for (i, datos) in (0_u32..).zip(fotogramas) {
                             pantalla
-                                .send_frame(datos, Duration::from_millis(33))
+                                .send_frame(datos, inicio + Duration::from_millis(33) * i)
                                 .await
                                 .expect("escribe el fotograma en la pista");
                         }
@@ -388,9 +389,10 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
                         }
                         PeerEvent::Phase(LinkPhase::Connected) if !enviados => {
                             enviados = true;
-                            for datos in &codificados {
+                            let inicio = std::time::Instant::now();
+                            for (i, datos) in (0_u32..).zip(&codificados) {
                                 pantalla
-                                    .send_frame(datos, Duration::from_millis(33))
+                                    .send_frame(datos, inicio + Duration::from_millis(33) * i)
                                     .await
                                     .expect("envia el fotograma codificado");
                             }

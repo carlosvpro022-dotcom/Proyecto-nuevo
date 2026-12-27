@@ -14,7 +14,7 @@
 // **No se implementa criptografia.** Todo sale de `crypto.subtle`, que es la
 // del navegador.
 
-import { bytesAHex, uuidNuevo } from "./bytes.js";
+import { bytesAHex, hexABytes, uuidNuevo } from "./bytes.js";
 
 /** Nombre de la base y del almacen donde vive la identidad. */
 const BASE = "nexus-remote";
@@ -105,6 +105,27 @@ export async function cargarIdentidad(): Promise<Identidad> {
       return new Uint8Array(firma);
     },
   };
+}
+
+/** Comprueba una firma Ed25519 contra una clave publica en hexadecimal. */
+export async function verificarFirma(
+  clavePublicaHex: string,
+  mensaje: Uint8Array,
+  firmaHex: string,
+): Promise<boolean> {
+  const clave = await crypto.subtle.importKey(
+    "raw",
+    hexABytes(clavePublicaHex) as unknown as BufferSource,
+    { name: "Ed25519" },
+    false,
+    ["verify"],
+  );
+  return crypto.subtle.verify(
+    { name: "Ed25519" },
+    clave,
+    hexABytes(firmaHex) as unknown as BufferSource,
+    mensaje as unknown as BufferSource,
+  );
 }
 
 /** Borra la identidad guardada. Deja de estar emparejado con ningun PC. */

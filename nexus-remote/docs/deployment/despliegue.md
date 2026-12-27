@@ -137,8 +137,8 @@ Fíjese en dos campos de `/v1/info`:
 - `pending_endpoints` debe estar vacío. El canal `/v1/signaling` ya existe.
 - `pairing_relay` es `false` a propósito: este servidor no retransmite códigos
   de emparejamiento, y el motivo está en
-  [ADR-0010](../architecture/ADR-0010-emparejamiento-por-red.md). Los
-  dispositivos nuevos se emparejan en la red local.
+  [ADR-0010](../architecture/ADR-0010-emparejamiento-por-red.md). Todavía
+  no hay ningún camino para emparejar un dispositivo nuevo.
 
 **Que el canal de señalización acepta conexiones.** No basta con que responda
 `/v1/info`: hay que comprobar la mejora a WebSocket a través del proxy.

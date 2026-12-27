@@ -549,13 +549,13 @@ impl HostRuntime {
             // `ControlRequest::StartScreen`). Y solo se puede pedir por el
             // canal de control, que solo se atiende con la atadura comprobada:
             // por eso esto no es una segunda puerta, es la misma.
-            if bombeo.is_none()
+            if bombeo.as_ref().is_none_or(Bombeo::terminado)
                 && let Some(handler) = handler.as_ref()
-                && handler.screen_requests() > 0
+                && handler.screen_requests() > bombeo.as_ref().map_or(0, |b| b.peticiones)
             {
                 bombeo = self.start_screen(handler, &permissions, &peer);
             }
-            sincronizar_pantalla(bombeo.as_mut(), handler.as_ref());
+            sincronizar_pantalla(bombeo.as_mut(), handler.as_ref(), &mut estado);
 
             // La atadura se comprueba en cuanto se tienen las dos piezas, y es
             // lo unico que da paso al manejador.
@@ -808,6 +808,7 @@ impl HostRuntime {
                     }
                 }
             }
+            PeerEvent::KeyframeWanted => estado.keyframe_wanted = true,
             PeerEvent::Phase(LinkPhase::Failed) => {
                 return Ok(Some((
                     CloseReason::NetworkLost,
@@ -868,11 +869,16 @@ type Motivo = (CloseReason, &'static str);
 ///
 /// Cambiar de calidad o de monitor lo tiene que aplicar el hilo que captura,
 /// porque es el unico que puede tocar el capturador y el codificador.
-fn sincronizar_pantalla(bombeo: Option<&mut Bombeo>, handler: Option<&SessionHandler>) {
+fn sincronizar_pantalla(
+    bombeo: Option<&mut Bombeo>,
+    handler: Option<&SessionHandler>,
+    estado: &mut SessionState,
+) {
+    let perdio_el_hilo = std::mem::take(&mut estado.keyframe_wanted);
     if let Some(bombeo) = bombeo
         && let Some(handler) = handler
     {
-        bombeo.sincronizar(handler);
+        bombeo.sincronizar(handler, perdio_el_hilo);
     }
 }
 
@@ -921,9 +927,25 @@ struct Bombeo {
 }
 
 impl Bombeo {
+    /// Si el hilo de captura ya acabo, porque la captura se rompio.
+    ///
+    /// La sesion sigue, y volver a pedir la pantalla arranca otro.
+    fn terminado(&self) -> bool {
+        self.hilo.is_finished()
+    }
+
     /// Pone al hilo de captura al dia con lo que la sesion pidio.
-    fn sincronizar(&mut self, handler: &SessionHandler) {
-        if handler.screen_requests() > self.peticiones {
+    ///
+    /// `perdio_el_hilo` es que el decodificador del otro extremo pidio un
+    /// fotograma completo por su cuenta. Para el que captura es lo mismo que
+    /// volver a pedir la pantalla.
+    fn sincronizar(&mut self, handler: &SessionHandler, perdio_el_hilo: bool) {
+        // Con el hilo terminado no se da nada por atendido: la peticion tiene
+        // que seguir viva para que el bucle arranque otro.
+        if self.terminado() {
+            return;
+        }
+        if perdio_el_hilo || handler.screen_requests() > self.peticiones {
             self.peticiones = handler.screen_requests();
             let _ = self.ordenes.send(ScreenCommand::Keyframe);
         }
@@ -971,10 +993,10 @@ async fn reenviar_pantalla(
         match cosa {
             ScreenOutput::Frame {
                 data,
-                duration,
+                captured_at,
                 keyframe,
             } => {
-                if let Err(error) = pista.send_frame(&data, duration).await {
+                if let Err(error) = pista.send_frame(&data, captured_at).await {
                     tracing::warn!(%error, keyframe, "no se pudo enviar un fotograma");
                 }
             }
@@ -1168,6 +1190,8 @@ struct SessionState {
     remote: Option<nexus_security::DtlsFingerprint>,
     proof: Option<BindingProof>,
     dropped: u64,
+    /// El decodificador del otro extremo pide un fotograma completo.
+    keyframe_wanted: bool,
 }
 
 impl SessionState {
@@ -1180,6 +1204,7 @@ impl SessionState {
             remote: None,
             proof: None,
             dropped: 0,
+            keyframe_wanted: false,
         }
     }
 

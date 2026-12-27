@@ -39,11 +39,13 @@ use std::sync::Arc;
 
 use bytes::BytesMut;
 use nexus_security::DtlsFingerprint;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, mpsc};
 
+use rtc::interceptor::Slot;
 use rtc::media::Sample;
 use rtc::media_stream::MediaStreamTrack;
+use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use rtc::rtp_transceiver::rtp_sender::{
     RTCRtpCodec, RTCRtpCodingParameters, RTCRtpEncodingParameters, RtpCodecKind,
 };
@@ -60,6 +62,7 @@ use webrtc::peer_connection::{
 };
 
 use crate::error::{TransportError, TransportResult};
+use crate::feedback::{self, KeyframeRequests};
 use crate::ice::{IceConfiguration, TransportPolicy};
 
 /// Canal de ordenes de sesion.
@@ -265,6 +268,8 @@ pub enum PeerEvent {
         /// Identificador de la pista.
         id: String,
     },
+    /// El otro extremo perdio el hilo del video y pide un fotograma completo.
+    KeyframeWanted,
     /// Llego un paquete de la pantalla.
     ///
     /// Es un paquete RTP, no un fotograma: un fotograma grande viaja troceado
@@ -281,6 +286,9 @@ pub enum PeerEvent {
 }
 
 type ChannelMap = Arc<Mutex<HashMap<String, Arc<dyn DataChannel>>>>;
+
+/// La pista de la pantalla que se recibe, en el extremo que mira.
+type RemoteScreen = Arc<Mutex<Option<Arc<dyn TrackRemote>>>>;
 
 /// Traduce la configuracion ICE propia a la de la biblioteca WebRTC.
 ///
@@ -410,6 +418,7 @@ fn reliable_channel() -> RTCDataChannelInit {
 struct Bridge {
     events: mpsc::Sender<PeerEvent>,
     channels: ChannelMap,
+    remote_screen: RemoteScreen,
 }
 
 #[async_trait::async_trait]
@@ -446,6 +455,7 @@ impl PeerConnectionEventHandler for Bridge {
     }
 
     async fn on_track(&self, track: Arc<dyn TrackRemote>) {
+        *self.remote_screen.lock().await = Some(Arc::clone(&track));
         tokio::spawn(forward_track(track, self.events.clone()));
     }
 
@@ -506,6 +516,8 @@ pub struct PeerSession {
     channels: ChannelMap,
     /// Pista de la pantalla, cuando este extremo es el que la envia.
     screen: Option<Arc<ScreenSender>>,
+    /// Pista de la pantalla, cuando este extremo es el que la recibe.
+    remote_screen: RemoteScreen,
     events: mpsc::Receiver<PeerEvent>,
 }
 
@@ -516,6 +528,36 @@ pub struct PeerSession {
 pub struct ScreenSender {
     track: Arc<TrackLocalStaticSample>,
     ssrc: u32,
+    reloj: Mutex<RelojRtp>,
+}
+
+/// Lleva la cuenta del reloj RTP a partir del instante de cada captura.
+///
+/// La cuenta es absoluta (desde el primer fotograma) y no una suma de
+/// intervalos redondeados, que con las horas se iria desviando.
+#[derive(Debug, Default)]
+struct RelojRtp {
+    /// Instante del primer fotograma y unidades de reloj ya consumidas.
+    origen: Option<(Instant, u64)>,
+}
+
+impl RelojRtp {
+    /// Cuanto tiene que avanzar el reloj antes de enviar lo capturado en `at`.
+    fn avanzar(&mut self, at: Instant) -> u32 {
+        let Some((origen, consumidas)) = self.origen.as_mut() else {
+            self.origen = Some((at, 0));
+            return 0;
+        };
+        let desde = at.saturating_duration_since(*origen).as_micros();
+        let objetivo =
+            u64::try_from(desde * u128::from(VIDEO_CLOCK_RATE) / 1_000_000).unwrap_or(u64::MAX);
+        // Al menos una unidad: dos fotogramas con la misma marca serian, para
+        // quien los recompone, trozos del mismo.
+        let avance = objetivo.saturating_sub(*consumidas).max(1);
+        *consumidas += avance;
+        // El reloj RTP es de 32 bits y da la vuelta por diseno.
+        (avance & u64::from(u32::MAX)) as u32
+    }
 }
 
 impl std::fmt::Debug for ScreenSender {
@@ -530,20 +572,45 @@ impl ScreenSender {
     /// Envia un fotograma ya codificado.
     ///
     /// `data` es el flujo de bytes del codec, no paquetes: la biblioteca lo
-    /// trocea en paquetes RTP del tamano que quepa en la red. `duration` es lo
-    /// que dura el fotograma en pantalla, y de ahi sale su marca de tiempo.
+    /// trocea en paquetes RTP del tamano que quepa en la red.
+    ///
+    /// `captured_at` es cuando se capturo, y de ahi sale su marca de tiempo.
+    /// Tiene que ser el instante real y no un intervalo fijo: una pantalla
+    /// quieta no produce fotogramas, y si el reloj no avanzara durante esa
+    /// pausa, el otro extremo creeria que lo siguiente llega con segundos de
+    /// retraso y agrandaria su cola para compensarlo, es decir, anadiria
+    /// latencia sin motivo.
     ///
     /// # Errors
     ///
     /// [`TransportError::Peer`] si la conexion ya no admite envios.
-    pub async fn send_frame(&self, data: &[u8], duration: Duration) -> TransportResult<()> {
+    pub async fn send_frame(&self, data: &[u8], captured_at: Instant) -> TransportResult<()> {
+        // El cerrojo se mantiene durante el envio: la marca y los paquetes que
+        // la llevan tienen que salir juntos y en orden.
+        let mut reloj = self.reloj.lock().await;
+        let avance = reloj.avanzar(captured_at);
+        if avance > 0 {
+            // Una muestra sin datos no produce paquetes: solo mueve el reloj.
+            self.write(&[], captured_at, avance).await?;
+        }
+        self.write(data, captured_at, 0).await
+    }
+
+    async fn write(&self, data: &[u8], at: Instant, unidades: u32) -> TransportResult<()> {
+        // Media unidad de mas, porque la biblioteca vuelve a convertir a
+        // unidades truncando.
+        let duration = if unidades == 0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64((f64::from(unidades) + 0.5) / f64::from(VIDEO_CLOCK_RATE))
+        };
         self.track
             .write_sample(
                 self.ssrc,
                 VIDEO_PAYLOAD_TYPE,
                 &Sample {
                     data: bytes::Bytes::copy_from_slice(data),
-                    timestamp: std::time::Instant::now(),
+                    timestamp: at,
                     duration,
                     packet_timestamp: 0,
                     prev_dropped_packets: 0,
@@ -671,9 +738,11 @@ impl PeerSession {
 
         let (sender, events) = mpsc::channel(EVENT_QUEUE_DEPTH);
         let channels: ChannelMap = Arc::new(Mutex::new(HashMap::new()));
+        let remote_screen = RemoteScreen::default();
         let bridge = Bridge {
             events: sender.clone(),
             channels: Arc::clone(&channels),
+            remote_screen: Arc::clone(&remote_screen),
         };
 
         // El motor de medios no hace falta para los canales de datos, pero se
@@ -684,7 +753,11 @@ impl PeerSession {
             .register_default_codecs()
             .map_err(|e| TransportError::Peer(e.to_string()))?;
         let registry = register_default_interceptors(Registry::new(), &mut media_engine)
-            .map_err(|e| TransportError::Peer(e.to_string()))?;
+            .map_err(|e| TransportError::Peer(e.to_string()))?
+            .with(
+                Slot::from(feedback::SLOT),
+                KeyframeRequests::new(sender.clone()),
+            );
 
         let mut settings = SettingEngineBuilder::new();
         if let Some(ip) = &network.public_ip {
@@ -732,13 +805,18 @@ impl PeerSession {
                 .add_track(Arc::clone(&track) as Arc<dyn TrackLocal>)
                 .await
                 .map_err(|e| TransportError::Peer(e.to_string()))?;
-            screen = Some(Arc::new(ScreenSender { track, ssrc }));
+            screen = Some(Arc::new(ScreenSender {
+                track,
+                ssrc,
+                reloj: Mutex::new(RelojRtp::default()),
+            }));
         }
 
         Ok(Self {
             connection,
             channels,
             screen,
+            remote_screen,
             events,
         })
     }
@@ -751,6 +829,40 @@ impl PeerSession {
     #[must_use]
     pub fn screen(&self) -> Option<Arc<ScreenSender>> {
         self.screen.clone()
+    }
+
+    /// Pide un fotograma completo a quien envia la pantalla.
+    ///
+    /// Es lo que hace por su cuenta el decodificador de un navegador cuando
+    /// pierde el hilo; un controlador que decodifique el mismo tiene que
+    /// pedirlo.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Peer`] si no se esta recibiendo ninguna pantalla o si
+    /// la conexion ya no admite envios.
+    pub async fn request_keyframe(&self) -> TransportResult<()> {
+        let pista = self
+            .remote_screen
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| TransportError::Peer("no se recibe ninguna pantalla".to_owned()))?;
+        let peticiones = pista
+            .ssrcs()
+            .await
+            .into_iter()
+            .map(|media_ssrc| {
+                Box::new(PictureLossIndication {
+                    sender_ssrc: 0,
+                    media_ssrc,
+                }) as Box<dyn rtc::rtcp::Packet>
+            })
+            .collect();
+        pista
+            .write_rtcp(peticiones)
+            .await
+            .map_err(|e| TransportError::Peer(e.to_string()))
     }
 
     /// Crea la oferta y la fija como descripcion local.
@@ -962,8 +1074,8 @@ mod tests {
     #[test]
     fn a_stun_server_carries_empty_credentials() {
         let servers = rtc_ice_servers(&IceConfiguration::new(vec![stun()]));
-        assert!(servers[0].username.is_empty());
-        assert!(servers[0].credential.is_empty());
+        assert_eq!(servers[0].username, "");
+        assert_eq!(servers[0].credential, "");
     }
 
     #[test]
@@ -1152,9 +1264,7 @@ mod candidatos_de_navegador {
     ///
     /// Los de la propia biblioteca no llevan `generation`, `ufrag` ni
     /// `network-cost`, asi que una prueba entre dos extremos de Rust nunca los
-    /// ve. Esta prueba existe porque el cliente web se queda sin imagen si el
-    /// host los descarta: sin candidato del otro extremo no hay par valido, y
-    /// sin par valido no se llega a DTLS.
+    /// ve.
     const DE_CHROMIUM: &str = "candidate:4139675215 1 udp 2113937151 192.0.2.2 38073 typ host \
          generation 0 ufrag LUXS network-cost 999";
 
@@ -1212,17 +1322,50 @@ mod candidatos_de_navegador {
     }
 
     #[tokio::test]
-    async fn un_candidato_mdns_se_acepta_o_se_explica() {
-        // Chrome y Safari esconden la IP local detras de un nombre `.local`.
-        // Si el host no puede con eso, tiene que decirlo: descartarlo en
-        // silencio deja la sesion esperando un par que no va a existir, y eso
-        // se ve como una pantalla en negro sin motivo.
+    async fn un_candidato_mdns_no_es_un_error() {
+        // Chrome y Safari esconden la IP local detras de un nombre `.local`. El
+        // host no lo resuelve, y no le hace falta: aprende la direccion real de
+        // quien le llama en cuanto recibe su primer paquete. Lo que no puede
+        // pasar es que lo tome por un fallo. Que con eso basta para conectar lo
+        // comprueba `scripts/verificar-cliente-web.mjs` con un navegador.
         let (host, otro) = negociados().await;
-        let resultado = host
-            .add_remote_candidate(CON_MDNS.to_owned(), Some("0".to_owned()))
-            .await;
-        println!("mDNS: {resultado:?}");
+        host.add_remote_candidate(CON_MDNS.to_owned(), Some("0".to_owned()))
+            .await
+            .expect("un nombre mDNS no es un error");
         let _ = host.close().await;
         let _ = otro.close().await;
+    }
+}
+
+#[cfg(test)]
+mod reloj {
+    use super::*;
+
+    #[test]
+    fn una_pantalla_quieta_diez_segundos_avanza_diez_segundos() {
+        let mut reloj = RelojRtp::default();
+        let t0 = Instant::now();
+        assert_eq!(reloj.avanzar(t0), 0);
+        assert_eq!(reloj.avanzar(t0 + Duration::from_secs(10)), 900_000);
+    }
+
+    #[test]
+    fn el_redondeo_no_se_acumula() {
+        let mut reloj = RelojRtp::default();
+        let t0 = Instant::now();
+        let paso = Duration::from_nanos(16_666_667);
+        let total: u64 = (0..3_600_u32)
+            .map(|i| u64::from(reloj.avanzar(t0 + paso * i)))
+            .sum();
+        let esperado = u64::try_from((paso * 3_599).as_micros()).expect("cabe") * 9 / 100;
+        assert!(total.abs_diff(esperado) <= 1, "{total} frente a {esperado}");
+    }
+
+    #[test]
+    fn dos_fotogramas_nunca_comparten_marca() {
+        let mut reloj = RelojRtp::default();
+        let t0 = Instant::now();
+        reloj.avanzar(t0);
+        assert_eq!(reloj.avanzar(t0), 1, "ni aunque el instante sea el mismo");
     }
 }

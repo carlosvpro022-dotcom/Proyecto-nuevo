@@ -117,7 +117,10 @@ fn un_dispositivo_sin_emparejar_no_entra_aunque_firme_bien() {
             .unwrap_err(),
         SecurityError::UnknownDevice
     );
-    assert!(host.list_devices().expect("lista").is_empty());
+    assert_eq!(
+        host.list_devices().expect("lista"),
+        [] as [nexus_security::DeviceRecord; 0]
+    );
 }
 
 #[test]
@@ -189,7 +192,10 @@ fn el_codigo_de_un_emparejamiento_no_vale_en_otro_host() {
         format!("{err}").contains("codigo de emparejamiento incorrecto"),
         "error inesperado: {err}"
     );
-    assert!(segundo.list_devices().expect("lista").is_empty());
+    assert_eq!(
+        segundo.list_devices().expect("lista"),
+        [] as [nexus_security::DeviceRecord; 0]
+    );
 }
 
 #[test]

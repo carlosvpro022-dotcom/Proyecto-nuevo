@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn los_modificadores_se_devuelven_en_orden_estable() {
-        assert!(modifier_keys(Modifiers::NONE).is_empty());
+        assert_eq!(modifier_keys(Modifiers::NONE), []);
 
         let todos = modifier_keys(Modifiers {
             shift: true,

@@ -71,13 +71,38 @@ PC entero estropea justo lo que viene a controlar.
 El capturador avisa de que la pantalla no ha cambiado: no enviar nada es la
 mejor compresión que existe. Un fallo suelto tampoco es grave —ocurre al
 cambiar la resolución, al bloquear la sesión o al entrar un juego a pantalla
-completa— y se reintenta. Treinta seguidos, a treinta por segundo, es un
-segundo sin una sola captura: eso ya no se arregla esperando.
+completa— y se reintenta cada 100 ms. Cinco segundos sin una sola captura buena
+ya no se arreglan esperando. Se cuenta tiempo y no intentos: la primera versión
+contaba treinta fallos creyendo que eran un segundo, y con la espera corta entre
+vueltas eran sesenta milisegundos.
 
 Cuando se llega a ese punto **la sesión no se corta**. El teclado, el ratón, el
 portapapeles y las transferencias siguen funcionando. Lo que no puede pasar es
 que el otro extremo se quede mirando una imagen congelada sin saber por qué,
-así que se avisa con `HostEvent::ScreenStopped`.
+así que se avisa con `HostEvent::ScreenStopped`, y volver a pedir la pantalla
+arranca otra captura desde cero.
+
+Un cambio de resolución no es un fallo: se hace otro codificador del tamaño nuevo
+y se sigue.
+
+### Con la pantalla quieta también puede haber algo que enviar
+
+Un escritorio pasa la mayor parte del tiempo quieto, y ahí no llegan capturas.
+Se guarda la última y se vuelve a codificar mientras quede algo pendiente: un
+fotograma completo que pidió el otro extremo (al volver a pedir la pantalla, o
+con un PLI de su decodificador), una calidad recién cambiada, o el último cambio
+si el codificador se lo saltó para no pasarse de tasa. Sin esto último, quien
+escribe una letra y para podría no verla.
+
+Los fotogramas completos se limitan a uno cada 300 ms: quien pierde paquetes lo
+pide varias veces seguidas, y contestar a todas empeoraría la congestión.
+
+### Cada fotograma lleva la hora de su captura
+
+La marca RTP sale del instante real y no de un intervalo fijo. Si tras diez
+segundos sin cambios el reloj avanzara solo 33 ms, el otro extremo creería que el
+fotograma llega con diez segundos de retraso y agrandaría su cola para
+compensarlo, es decir, añadiría latencia.
 
 ## Consecuencias
 
@@ -89,13 +114,14 @@ así que se avisa con `HostEvent::ScreenStopped`.
 
 ## Lo que está probado y lo que no
 
-Probado ejecutándolo: las decisiones del bombeo (19 pruebas, con un capturador
+Probado ejecutándolo: las decisiones del bombeo (25 pruebas, con un capturador
 que falla a demanda), y la cadena completa en una sesión de verdad —el bucle
 del producto negocia WebRTC, comprueba la atadura, atiende la petición,
 escala, codifica, trocea en RTP y al otro lado se recompone y se decodifica una
 imagen, dos veces: antes y después de cambiar la calidad en caliente—. También
 que sin firmar la atadura **no sale un solo paquete**, comprobado quitando la
-comprobación y viendo llegar 174.
+comprobación y viendo llegar 174. Y en un navegador de verdad
+([cliente web](../deployment/cliente-web.md)).
 
 Lo único que no es real en esas pruebas es el origen de los píxeles: la captura
 solo corre en Windows. Lo que falta por ejecutar en un PC con Windows está en

@@ -5,9 +5,8 @@
 //!
 //! # Estado de implementacion
 //!
-//! **Todavia no se abre ninguna conexion WebRTC.** Eso es la etapa 3. Lo que
-//! esta implementado y probado aqui es todo lo que rodea a esa conexion y que
-//! conviene tener resuelto antes:
+//! La conexion WebRTC vive en [`peer`]: canales de datos, pista de video y las
+//! huellas con las que se ata la sesion. Alrededor de ella:
 //!
 //! - [`codec`]: serializacion de los mensajes con limite de tamano, para que un
 //!   mensaje enorme no pueda agotar la memoria del host.
@@ -22,6 +21,8 @@
 pub mod client;
 pub mod codec;
 pub mod error;
+#[cfg(feature = "peer")]
+mod feedback;
 pub mod ice;
 pub mod link;
 #[cfg(feature = "peer")]

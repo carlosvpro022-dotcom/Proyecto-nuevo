@@ -26,20 +26,6 @@ authors = ["NEXUS REMOTE"]
 repository = "https://github.com/carlosvpro022-dotcom/Proyecto-nuevo"
 publish = false
 
-[workspace.dependencies]
-# --- crates internos ---
-nexus-core = { path = "crates/core" }
-nexus-security = { path = "crates/security" }
-nexus-transport = { path = "crates/transport" }
-nexus-video = { path = "crates/video" }
-nexus-capture = { path = "crates/capture" }
-nexus-clipboard = { path = "crates/clipboard" }
-nexus-input = { path = "crates/input" }
-nexus-keyvault = { path = "crates/keyvault" }
-nexus-power = { path = "crates/power" }
-nexus-audio = { path = "crates/audio" }
-nexus-file-transfer = { path = "crates/file-transfer" }
-
 # Politica de lints comun a todo el workspace.
 #
 # `clippy::pedantic` esta activo a proposito: este codigo maneja criptografia y
@@ -52,6 +38,10 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# Propone `assert_ne!(clave, "")` en lugar de `assert!(!clave.is_empty())`, y con
+# eso una prueba que falla escribe el valor en la salida. Aqui muchos de esos
+# valores son claves y testigos.
+assert_is_empty = "allow"
 
 # Casi todo son getters puros; marcar cada uno con #[must_use] solo anade ruido.
 must_use_candidate = "allow"

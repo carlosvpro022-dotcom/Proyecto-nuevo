@@ -14,7 +14,8 @@ const DOMINIO_AUTENTICACION = "NEXUS-REMOTE/v1/mutual-auth";
 const DOMINIO_ATADURA = "NEXUS-REMOTE/v1/session-binding";
 /** Version del protocolo que se firma. */
 const VERSION_PROTOCOLO = 1;
-/** Byte que identifica al papel de controlador en las transcripciones. */
+/** Byte que identifica a cada papel en las transcripciones. */
+const ROL_HOST = 0x01;
 const ROL_CONTROLADOR = 0x02;
 
 /** Byte de cada algoritmo de huella admitido. */
@@ -117,15 +118,44 @@ export interface DatosDeAtadura {
  * clave: sin ella, un servidor manipulado podria ponerse en medio.
  */
 export function transcripcionDeAtadura(datos: DatosDeAtadura): Uint8Array {
+  return atadura(ROL_CONTROLADOR, datos.sesionId, [
+    { id: datos.miId, huella: datos.miHuella },
+    { id: datos.hostId, huella: datos.huellaDelHost },
+  ]);
+}
+
+/**
+ * La misma atadura vista desde el PC: es lo que el PC tiene que haber firmado.
+ *
+ * Se construye con las huellas que vio **este** navegador. Si un servidor
+ * manipulado hubiera cambiado alguna para ponerse en medio, el PC habria firmado
+ * otra cosa y su firma no verificaria aqui.
+ */
+export function transcripcionDelHost(datos: DatosDeAtadura): Uint8Array {
+  return atadura(ROL_HOST, datos.sesionId, [
+    { id: datos.hostId, huella: datos.huellaDelHost },
+    { id: datos.miId, huella: datos.miHuella },
+  ]);
+}
+
+interface Extremo {
+  readonly id: string;
+  readonly huella: Huella;
+}
+
+/** `extremos` va en el orden de quien firma: primero el, despues el otro. */
+function atadura(rol: number, sesionId: string, extremos: readonly Extremo[]): Uint8Array {
   const t = new Transcripcion()
     .texto(DOMINIO_ATADURA)
     .byte(0x00)
-    .byte(ROL_CONTROLADOR)
+    .byte(rol)
     .u16le(VERSION_PROTOCOLO)
-    .bytes(uuidABytes(datos.sesionId))
-    .bytes(uuidABytes(datos.miId))
-    .bytes(uuidABytes(datos.hostId));
-  anadirHuella(t, datos.miHuella);
-  anadirHuella(t, datos.huellaDelHost);
+    .bytes(uuidABytes(sesionId));
+  for (const { id } of extremos) {
+    t.bytes(uuidABytes(id));
+  }
+  for (const { huella } of extremos) {
+    anadirHuella(t, huella);
+  }
   return t.terminar();
 }

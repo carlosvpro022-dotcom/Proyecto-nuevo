@@ -14,12 +14,18 @@
 //! pantalla no ha cambiado. Eso no es un fallo y no se trata como tal: no
 //! enviar nada es la mejor compresion que existe.
 //!
+//! **Que no quede nada sin llegar.** Con la pantalla quieta no llegan capturas
+//! nuevas, y aun asi puede haber algo que enviar: un fotograma completo que el
+//! otro extremo pidio, una calidad recien cambiada, o el ultimo cambio si el
+//! codificador se lo salto para no pasarse de tasa. Por eso se guarda la ultima
+//! captura y se vuelve a codificar mientras quede algo pendiente.
+//!
 //! **Cuando rendirse.** Un fallo de captura suelto es normal: ocurre al
 //! cambiar la resolucion, al bloquear la sesion o al entrar un juego a
 //! pantalla completa. Cortar la sesion por uno seria aparatoso. Pero fallar
 //! siempre significa que algo se rompio de verdad, y seguir intentandolo en
 //! silencio dejaria al otro extremo mirando una imagen congelada sin saber por
-//! que. Se aguantan unos cuantos y despues se dice.
+//! que. Se aguanta un tiempo y despues se dice.
 //!
 //! ## Por que esto es sincrono
 //!
@@ -33,17 +39,27 @@ use std::time::{Duration, Instant};
 
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
+use nexus_capture::frame::Frame;
 use nexus_capture::pacing::FramePacer;
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::{QualityProfile, Timestamp};
-use nexus_video::{EncodedFrame, Encoder, OpenH264Encoder};
+use nexus_video::{EncodedFrame, Encoder, OpenH264Encoder, VideoError};
 
-/// Fallos de captura seguidos que se aguantan antes de darse por vencido.
+/// Tiempo fallando sin una sola captura buena antes de darse por vencido.
 ///
-/// Cambiar la resolucion o bloquear la sesion produce unos pocos seguidos y se
-/// recupera solo. Treinta seguidos, a treinta por segundo, es un segundo sin
-/// una sola captura: eso ya no se arregla esperando.
-const MAX_FALLOS_SEGUIDOS: u32 = 30;
+/// Es tiempo y no numero de intentos: lo que tarda Windows en recuperarse de un
+/// cambio de resolucion no depende de cuantas veces se le pregunte.
+const PACIENCIA: Duration = Duration::from_secs(5);
+
+/// Espera entre intentos mientras la captura falla.
+const ESPERA_TRAS_FALLO: Duration = Duration::from_millis(100);
+
+/// Separacion minima entre fotogramas completos pedidos.
+///
+/// Uno completo pesa muchas veces lo que uno normal. Quien pierde paquetes lo
+/// pide varias veces seguidas, y contestar a todas empeoraria justo la
+/// congestion que los perdio. Lo pedido no se olvida: se atiende al cumplirse.
+const ENTRE_COMPLETOS: Duration = Duration::from_millis(300);
 
 /// Lo que produce una vuelta del bombeo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +82,16 @@ pub struct ScreenPump {
     pacer: FramePacer,
     profile: QualityProfile,
     monitor: u8,
-    fallos: u32,
+    /// Desde cuando falla la captura, si es que falla.
+    falla_desde: Option<Timestamp>,
+    /// Ultima captura buena, para poder repetirla con la pantalla quieta.
+    ultima: Option<Frame>,
+    /// Si lo ultimo capturado todavia no ha llegado al otro extremo.
+    pendiente: bool,
+    /// Si alguien pidio un fotograma completo que aun no ha salido.
+    completo_pedido: bool,
+    /// Cuando salio el ultimo completo.
+    ultimo_completo: Option<Timestamp>,
     /// Fotogramas entregados desde que empezo.
     delivered: u64,
 }
@@ -108,7 +133,11 @@ impl ScreenPump {
             pacer: FramePacer::from_profile(profile),
             profile: *profile,
             monitor,
-            fallos: 0,
+            falla_desde: None,
+            ultima: None,
+            pendiente: false,
+            completo_pedido: false,
+            ultimo_completo: None,
             delivered: 0,
         })
     }
@@ -125,42 +154,99 @@ impl ScreenPump {
         self.delivered
     }
 
-    /// Da una vuelta: captura si toca, codifica si hay algo nuevo.
+    /// Da una vuelta: captura si toca, codifica si hay algo que enviar.
     pub fn tick(&mut self, now: Timestamp) -> Pumped {
         if !self.pacer.should_capture(now) {
             return Pumped::Nothing;
         }
 
-        let frame = match self.capturer.capture_frame(now) {
+        match self.capturer.capture_frame(now) {
             Ok(frame) => {
-                self.fallos = 0;
-                frame
+                self.falla_desde = None;
+                self.ultima = Some(frame);
+                self.pendiente = true;
             }
             // La pantalla no ha cambiado. Es lo normal y lo deseable.
             Err(CaptureError::WouldBlock) => {
+                self.falla_desde = None;
                 self.pacer.record_drop();
-                return Pumped::Nothing;
             }
-            Err(error) => {
-                self.fallos = self.fallos.saturating_add(1);
-                if self.fallos >= MAX_FALLOS_SEGUIDOS {
-                    return Pumped::Broken {
-                        detail: format!("la captura fallo {} veces seguidas: {error}", self.fallos),
-                    };
-                }
-                tracing::debug!(%error, intentos = self.fallos, "fallo de captura, se reintenta");
-                return Pumped::Nothing;
-            }
+            Err(error) => return self.anotar_fallo(now, &error),
+        }
+
+        if self.toca_completo(now) {
+            self.encoder.request_keyframe();
+            self.pendiente = self.ultima.is_some();
+        }
+        if !self.pendiente {
+            return Pumped::Nothing;
+        }
+        self.pacer.record_capture(now);
+        self.codificar(now)
+    }
+
+    /// Si hay que atender ya la peticion de un fotograma completo.
+    fn toca_completo(&self, now: Timestamp) -> bool {
+        self.completo_pedido
+            && self
+                .ultimo_completo
+                .is_none_or(|antes| now.abs_diff(antes) >= ENTRE_COMPLETOS)
+    }
+
+    /// Anota un fallo de captura y decide si ya son demasiados.
+    fn anotar_fallo(&mut self, now: Timestamp, error: &CaptureError) -> Pumped {
+        let desde = *self.falla_desde.get_or_insert(now);
+        let lleva = now.abs_diff(desde);
+        if lleva >= PACIENCIA {
+            return Pumped::Broken {
+                detail: format!("la captura lleva {} s fallando: {error}", lleva.as_secs()),
+            };
+        }
+        tracing::debug!(%error, ?lleva, "fallo de captura, se reintenta");
+        Pumped::Nothing
+    }
+
+    /// Codifica la ultima captura.
+    fn codificar(&mut self, now: Timestamp) -> Pumped {
+        let Some(frame) = self.ultima.as_ref() else {
+            return Pumped::Nothing;
         };
 
-        self.pacer.record_capture(now);
+        let resultado = match self.encoder.encode(frame) {
+            // La pantalla cambio de tamano: alguien cambio la resolucion o giro
+            // el monitor. El codificador se prepara para un tamano, asi que se
+            // hace otro. Empieza por un fotograma completo con cabecera nueva,
+            // que es todo lo que el otro extremo necesita para seguir.
+            Err(VideoError::BadDimensions { .. }) => {
+                tracing::info!(
+                    ancho = frame.width,
+                    alto = frame.height,
+                    "la pantalla cambio de tamano"
+                );
+                OpenH264Encoder::new(frame.width, frame.height, &self.profile).and_then(
+                    |mut nuevo| {
+                        let salida = nuevo.encode(frame);
+                        self.encoder = Box::new(nuevo);
+                        salida
+                    },
+                )
+            }
+            otro => otro,
+        };
 
-        match self.encoder.encode(&frame) {
+        match resultado {
             Ok(Some(codificado)) => {
+                self.pendiente = false;
+                if codificado.keyframe {
+                    self.completo_pedido = false;
+                    self.ultimo_completo = Some(now);
+                }
                 self.delivered = self.delivered.saturating_add(1);
                 Pumped::Frame(codificado)
             }
-            // El codificador decidio que no hacia falta enviar nada.
+            // El codificador se lo salto para no pasarse de tasa. Sigue
+            // pendiente: si la pantalla se queda quieta justo aqui, esto era lo
+            // ultimo que habia que ensenar.
             Ok(None) => Pumped::Nothing,
             Err(error) => Pumped::Broken {
                 detail: format!("el codificador fallo: {error}"),
@@ -190,6 +276,8 @@ impl ScreenPump {
         self.encoder = Box::new(encoder);
         self.pacer.set_target_fps(profile.target_fps);
         self.profile = *profile;
+        // Que se vea ya, aunque la pantalla no se mueva.
+        self.pendiente = self.ultima.is_some();
         Ok(())
     }
 
@@ -212,15 +300,21 @@ impl ScreenPump {
 
         self.encoder = Box::new(encoder);
         self.monitor = index;
+        // La ultima captura es del monitor anterior: repetirla seria ensenar
+        // lo que ya no se quiere ver.
+        self.ultima = None;
+        self.pendiente = false;
         Ok(())
     }
 
     /// Pide que el siguiente fotograma sea completo.
     ///
     /// Lo necesita quien acaba de conectarse o quien perdio el hilo: sin un
-    /// fotograma completo no hay nada que decodificar.
-    pub fn request_keyframe(&mut self) {
-        self.encoder.request_keyframe();
+    /// fotograma completo no hay nada que decodificar. Funciona tambien con la
+    /// pantalla quieta, repitiendo la ultima captura, y no mas a menudo de lo
+    /// que fija [`ENTRE_COMPLETOS`].
+    pub const fn request_keyframe(&mut self) {
+        self.completo_pedido = true;
     }
 
     /// Perfil de calidad en uso.
@@ -257,8 +351,8 @@ pub enum ScreenOutput {
     Frame {
         /// Flujo de bytes del codec.
         data: Vec<u8>,
-        /// Lo que el fotograma dura en pantalla.
-        duration: Duration,
+        /// Cuando se capturo. De aqui sale su marca de tiempo en la red.
+        captured_at: Instant,
         /// Si es completo, es decir, si no depende de los anteriores.
         keyframe: bool,
     },
@@ -289,12 +383,6 @@ pub enum Step {
 }
 
 impl ScreenPump {
-    /// Lo que dura cada fotograma al ritmo actual.
-    #[must_use]
-    pub const fn frame_interval(&self) -> Duration {
-        self.pacer.frame_interval()
-    }
-
     /// Da una vuelta y dice que hacer a continuacion.
     ///
     /// Es [`Self::tick`] mas la espera: cuando no hay nada que enviar, quien
@@ -303,6 +391,7 @@ impl ScreenPump {
     pub fn step(&mut self, now: Timestamp) -> Step {
         match self.tick(now) {
             Pumped::Frame(frame) => Step::Send(frame),
+            Pumped::Nothing if self.falla_desde.is_some() => Step::Wait(ESPERA_TRAS_FALLO),
             Pumped::Nothing => Step::Wait(self.pacer.time_until_next(now).max(ESPERA_MINIMA)),
             Pumped::Broken { detail } => Step::Stop { detail },
         }
@@ -378,12 +467,14 @@ pub fn run(
             Recogida::Cerrado => return,
         }
 
-        let ahora = Timestamp(u64::try_from(inicio.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let captured_at = Instant::now();
+        let transcurrido = captured_at.duration_since(inicio).as_millis();
+        let ahora = Timestamp(u64::try_from(transcurrido).unwrap_or(u64::MAX));
         match pump.step(ahora) {
             Step::Send(frame) => {
                 espera = Duration::ZERO;
                 let salida = ScreenOutput::Frame {
-                    duration: pump.frame_interval(),
+                    captured_at,
                     keyframe: frame.keyframe,
                     data: frame.data,
                 };
@@ -520,7 +611,7 @@ fn size_of(layout: &MonitorLayout, index: u8) -> Result<(u32, u32), CaptureError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_capture::frame::{Frame, PixelFormat};
+    use nexus_capture::frame::PixelFormat;
     use nexus_core::monitor::MonitorInfo;
     use nexus_core::{QualityPreset, QualityProfile};
     use std::sync::{Arc, Mutex};
@@ -552,6 +643,9 @@ mod tests {
         monitores: MonitorLayout,
         seleccionado: Arc<Mutex<u8>>,
         capturas: Arc<Mutex<u32>>,
+        /// Tamano real de la captura, si ya no es el que se enumero: es lo que
+        /// pasa cuando alguien cambia la resolucion a mitad de sesion.
+        forzado: Arc<Mutex<Option<(u32, u32)>>>,
     }
 
     impl Guionizado {
@@ -585,6 +679,7 @@ mod tests {
                 ]),
                 seleccionado: Arc::new(Mutex::new(0)),
                 capturas: Arc::new(Mutex::new(0)),
+                forzado: Arc::new(Mutex::new(None)),
             }
         }
 
@@ -640,7 +735,9 @@ mod tests {
                         .iter()
                         .find(|m| m.index == indice)
                         .expect("el monitor existe");
-                    Ok(pantalla(m.width, m.height, n, now))
+                    let forzado = *self.forzado.lock().expect("sin envenenar");
+                    let (ancho, alto) = forzado.unwrap_or((m.width, m.height));
+                    Ok(pantalla(ancho, alto, n, now))
                 }
             }
         }
@@ -746,37 +843,150 @@ mod tests {
         // Seguir intentandolo en silencio dejaria al otro extremo mirando una
         // imagen congelada sin saber por que.
         let mut pump = bombeo(Guionizado::nuevo(vec![], Respuesta::Fallo));
-        let mut roto = None;
-        for i in 0..MAX_FALLOS_SEGUIDOS + 5 {
-            if let Pumped::Broken { detail } = pump.tick(instante(u64::from(i))) {
-                roto = Some(detail);
-                break;
-            }
-        }
-        let detail = roto.expect("tendria que haberse rendido y decirlo");
-        assert!(
-            detail.contains("veces seguidas"),
-            "el motivo tiene que explicarse: {detail}"
+        let paciencia = u64::try_from(PACIENCIA.as_millis()).expect("cabe");
+
+        assert_eq!(pump.tick(Timestamp(1_000)), Pumped::Nothing);
+        assert_eq!(
+            pump.tick(Timestamp(1_000 + paciencia - 1)),
+            Pumped::Nothing,
+            "todavia esta dentro del plazo"
         );
+        let Pumped::Broken { detail } = pump.tick(Timestamp(1_000 + paciencia)) else {
+            panic!("tendria que haberse rendido y decirlo");
+        };
+        assert!(detail.contains("5 s fallando"), "motivo: {detail}");
     }
 
     #[test]
-    fn un_fallo_suelto_no_cuenta_para_rendirse() {
-        // Lo que importa es que sean seguidos: una captura buena en medio
-        // vuelve a empezar la cuenta.
+    fn la_paciencia_se_mide_en_tiempo_y_no_en_intentos() {
+        // Contando intentos, treinta fallos eran sesenta milisegundos: menos de
+        // lo que tarda Windows en cambiar de resolucion.
+        let mut pump = bombeo(Guionizado::nuevo(vec![], Respuesta::Fallo));
+        for ms in 0..1_000 {
+            assert_eq!(pump.step(Timestamp(ms)), Step::Wait(ESPERA_TRAS_FALLO));
+        }
+    }
+
+    #[test]
+    fn una_captura_buena_vuelve_a_empezar_la_cuenta() {
         let mut guion = Vec::new();
-        for _ in 0..3 {
-            guion.extend(vec![Respuesta::Fallo; MAX_FALLOS_SEGUIDOS as usize - 1]);
+        for _ in 0..5 {
+            guion.extend([Respuesta::Fallo; 4]);
             guion.push(Respuesta::Pantalla);
         }
         let mut pump = bombeo(Guionizado::nuevo(guion, Respuesta::Pantalla));
 
-        for i in 0..MAX_FALLOS_SEGUIDOS * 3 {
+        // Veinticinco segundos en total, pero nunca cinco seguidos.
+        for i in 0..25 {
             assert!(
-                !matches!(pump.tick(instante(u64::from(i))), Pumped::Broken { .. }),
+                !matches!(pump.tick(instante(i)), Pumped::Broken { .. }),
                 "no deberia rendirse mientras se recupere de vez en cuando"
             );
         }
+    }
+
+    #[test]
+    fn cambiar_la_resolucion_no_corta_el_envio() {
+        let capturer = Guionizado::nuevo(vec![], Respuesta::Pantalla);
+        let mut pump = bombeo(capturer.clone());
+        pump.tick(instante(1));
+        pump.tick(instante(2));
+
+        *capturer.forzado.lock().expect("sin envenenar") = Some((640, 480));
+        let Pumped::Frame(f) = pump.tick(instante(3)) else {
+            panic!("un cambio de resolucion no es una rotura");
+        };
+        assert_eq!((f.width, f.height), (640, 480));
+        assert!(f.keyframe, "con otro tamano hay que empezar de cero");
+        assert!(matches!(pump.tick(instante(4)), Pumped::Frame(_)));
+    }
+
+    #[test]
+    fn con_la_pantalla_quieta_tambien_se_atiende_un_fotograma_completo() {
+        // Es el caso normal: quien pierde el hilo mira un escritorio que no se
+        // mueve. Sin repetir la ultima captura no veria nada hasta que alguien
+        // tocase el PC.
+        let mut pump = bombeo(Guionizado::nuevo(
+            vec![Respuesta::Pantalla],
+            Respuesta::SinCambios,
+        ));
+        assert!(matches!(pump.tick(instante(1)), Pumped::Frame(_)));
+        assert_eq!(pump.tick(instante(2)), Pumped::Nothing);
+
+        pump.request_keyframe();
+        let Pumped::Frame(f) = pump.tick(instante(3)) else {
+            panic!("tenia que repetir la ultima captura");
+        };
+        assert!(f.keyframe);
+        assert_eq!(pump.tick(instante(4)), Pumped::Nothing, "y solo una vez");
+    }
+
+    #[test]
+    fn con_la_pantalla_quieta_la_calidad_nueva_se_ve() {
+        let mut pump = bombeo(Guionizado::nuevo(
+            vec![Respuesta::Pantalla],
+            Respuesta::SinCambios,
+        ));
+        pump.tick(instante(1));
+        pump.set_quality(&QualityProfile::from_preset(QualityPreset::Fluido))
+            .expect("cambia la calidad");
+        let Pumped::Frame(f) = pump.tick(instante(2)) else {
+            panic!("la calidad nueva tiene que verse sin tocar el PC");
+        };
+        assert_eq!(f.width, 192);
+    }
+
+    #[test]
+    fn una_rafaga_de_peticiones_no_es_una_rafaga_de_fotogramas_completos() {
+        let mut pump = bombeo(Guionizado::nuevo(vec![], Respuesta::Pantalla));
+        let completos = (0..60)
+            .filter(|i| {
+                pump.request_keyframe();
+                matches!(pump.tick(Timestamp(1_000 + i * 17)), Pumped::Frame(f) if f.keyframe)
+            })
+            .count();
+        // Un segundo a uno cada 300 ms como mucho.
+        assert!((2..=4).contains(&completos), "salieron {completos}");
+    }
+
+    /// Codificador que se salta los primeros fotogramas, como hace el de verdad
+    /// cuando se pasaria de la tasa de bits.
+    struct Saltador(u32);
+
+    impl Encoder for Saltador {
+        fn name(&self) -> &'static str {
+            "saltador"
+        }
+
+        fn encode(&mut self, frame: &Frame) -> nexus_video::VideoResult<Option<EncodedFrame>> {
+            if self.0 > 0 {
+                self.0 -= 1;
+                return Ok(None);
+            }
+            Ok(Some(EncodedFrame {
+                data: vec![1],
+                keyframe: false,
+                width: frame.width as usize,
+                height: frame.height as usize,
+            }))
+        }
+
+        fn request_keyframe(&mut self) {}
+    }
+
+    #[test]
+    fn el_ultimo_cambio_llega_aunque_el_codificador_se_lo_salte() {
+        // Alguien escribe una letra y para. Si justo esa captura se salta, el
+        // otro extremo se quedaria viendo el texto sin ella.
+        let mut pump = bombeo(Guionizado::nuevo(
+            vec![Respuesta::Pantalla],
+            Respuesta::SinCambios,
+        ));
+        pump.encoder = Box::new(Saltador(2));
+        assert_eq!(pump.tick(instante(1)), Pumped::Nothing);
+        assert_eq!(pump.tick(instante(2)), Pumped::Nothing);
+        assert!(matches!(pump.tick(instante(3)), Pumped::Frame(_)));
+        assert_eq!(pump.tick(instante(4)), Pumped::Nothing);
     }
 
     #[test]
@@ -883,7 +1093,7 @@ mod tests {
     async fn siguiente(
         recibe: &mut tokio::sync::mpsc::Receiver<ScreenOutput>,
     ) -> Option<ScreenOutput> {
-        tokio::time::timeout(Duration::from_secs(5), recibe.recv())
+        tokio::time::timeout(PACIENCIA * 3, recibe.recv())
             .await
             .expect("el bombeo se quedo callado")
     }
@@ -925,11 +1135,18 @@ mod tests {
         let (ordenes, mut recibe, hilo) =
             arrancar(Guionizado::nuevo(vec![], Respuesta::Pantalla), 0);
 
+        let mut anterior = None;
         for i in 0..3 {
             match siguiente(&mut recibe).await {
-                Some(ScreenOutput::Frame { data, duration, .. }) => {
+                Some(ScreenOutput::Frame {
+                    data, captured_at, ..
+                }) => {
                     assert!(!data.is_empty(), "el fotograma {i} llego vacio");
-                    assert!(duration > Duration::ZERO, "un fotograma dura algo");
+                    assert!(
+                        anterior.is_none_or(|a| captured_at > a),
+                        "cada fotograma lleva su propio instante"
+                    );
+                    anterior = Some(captured_at);
                 }
                 otro => panic!("se esperaba un fotograma, llego {otro:?}"),
             }
@@ -1031,7 +1248,7 @@ mod tests {
             .expect("el bombeo escucha");
 
         let mut completo = false;
-        for _ in 0..5 {
+        for _ in 0..60 {
             if let Some(ScreenOutput::Frame { keyframe: true, .. }) = siguiente(&mut recibe).await {
                 completo = true;
                 break;
@@ -1052,7 +1269,7 @@ mod tests {
 
         match siguiente(&mut recibe).await {
             Some(ScreenOutput::Broken { detail }) => {
-                assert!(detail.contains("veces seguidas"), "motivo: {detail}");
+                assert!(detail.contains("fallando"), "motivo: {detail}");
             }
             otro => panic!("se esperaba el aviso de rotura, llego {otro:?}"),
         }

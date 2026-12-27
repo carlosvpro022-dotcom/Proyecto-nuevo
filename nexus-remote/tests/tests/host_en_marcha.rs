@@ -278,7 +278,10 @@ async fn un_dispositivo_sin_emparejar_no_entra() {
         RuntimeEvent::SessionDecided { accepted, .. } => assert!(!accepted),
         otro => panic!("se esperaba la decision, llego {otro:?}"),
     }
-    assert!(host.inyector.recorded().is_empty());
+    assert_eq!(
+        host.inyector.recorded(),
+        [] as [nexus_input::ResolvedInput; 0]
+    );
     host.parar().await;
 }
 

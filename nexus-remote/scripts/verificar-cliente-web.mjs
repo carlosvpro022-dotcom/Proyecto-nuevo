@@ -7,10 +7,13 @@
 // Lo unico que no es real son los pixeles del PC: la captura solo funciona en
 // Windows, asi que el host de pruebas usa un capturador sintetico.
 //
-// Uso: node scripts/verificar-cliente-web.mjs [--ver]
-//   --ver  deja las capturas en target/capturas-cliente-web
+// Se comprueba tambien lo que NO tiene que pasar: que un navegador sin emparejar
+// no entra, y que si la identidad del PC no cuadra no sale ni una tecla.
+//
+// Uso: node scripts/verificar-cliente-web.mjs
+//   Las capturas quedan en target/capturas-cliente-web.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
@@ -41,7 +44,7 @@ const chromium = cargarChromium();
 const RAIZ = resolve(import.meta.dirname, '..');
 const DIST = join(RAIZ, 'apps/web-client/dist');
 const CAPTURAS = join(RAIZ, 'target/capturas-cliente-web');
-const TOPE = 60_000;
+const TOPE = 20_000;
 
 const TIPOS = {
   '.html': 'text/html; charset=utf-8',
@@ -69,9 +72,11 @@ async function servirPagina() {
 
 /** Arranca el host de pruebas y espera su linea de presentacion. */
 function arrancarHost(dispositivoId, clavePublicaHex) {
+  // Se compila antes y se arranca el binario directamente: matar a `cargo run`
+  // deja vivo al host que lanzo.
   const proceso = spawn(
-    'cargo',
-    ['run', '-q', '-p', 'nexus-windows-host', '--example', 'host_de_pruebas'],
+    join(RAIZ, 'target/debug/examples/host_de_pruebas'),
+    [],
     {
       cwd: RAIZ,
       env: {
@@ -84,6 +89,8 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
   );
 
   const registro = [];
+  /** Ordenes de raton y teclado que llegaron al host. */
+  const entrada = [];
   proceso.stderr.on('data', (trozo) => registro.push(String(trozo)));
 
   const presentacion = new Promise((resolver, rechazar) => {
@@ -93,10 +100,15 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
     }, 30_000);
     proceso.stdout.on('data', (trozo) => {
       pendiente += String(trozo);
-      const salto = pendiente.indexOf('\n');
-      if (salto >= 0) {
-        clearTimeout(plazo);
-        resolver(JSON.parse(pendiente.slice(0, salto)));
+      const lineas = pendiente.split('\n');
+      pendiente = lineas.pop();
+      for (const linea of lineas) {
+        if (linea.startsWith('ENTRADA ')) {
+          entrada.push(linea.slice('ENTRADA '.length));
+        } else {
+          clearTimeout(plazo);
+          resolver(JSON.parse(linea));
+        }
       }
     });
     proceso.on('exit', (codigo) => {
@@ -105,7 +117,25 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
     });
   });
 
-  return { proceso, presentacion, registro };
+  return { proceso, presentacion, registro, entrada };
+}
+
+/**
+ * Pregunta cada poco hasta que se cumpla o se acabe el plazo.
+ *
+ * No se usa `page.waitForFunction` con una funcion asincrona: Playwright no
+ * espera su promesa, y una promesa siempre es "verdadera", asi que la condicion
+ * se da por cumplida al instante. Este guion estuvo midiendo milisegundos
+ * despues de conectar y culpando al host de lo que aun no habia tenido tiempo
+ * de ocurrir.
+ */
+async function esperarHasta(condicion, tope = TOPE) {
+  const limite = Date.now() + tope;
+  while (Date.now() < limite) {
+    if (await condicion()) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return false;
 }
 
 const fallos = [];
@@ -114,109 +144,179 @@ const comprobar = (condicion, texto) => {
   if (!condicion) fallos.push(texto);
 };
 
+const identidadDe = async (page) => {
+  await page.waitForFunction(() => Boolean(globalThis.nexus?.identidad));
+  return page.evaluate(() => globalThis.nexus.identidad);
+};
+const errorDe = (page) => page.evaluate(() => globalThis.nexus?.error ?? null);
+const enlace = (base, { url, host_id, clave }) =>
+  // El parametro solo sirve para que cada visita sea una carga completa: si solo
+  // cambia lo de detras de la almohadilla, el navegador no recarga.
+  `${base}/?v=${Math.random()}#${new URLSearchParams({ servidor: url, host: host_id, clave })}`;
+
+/** Hace algo en la pagina y espera a que el host reciba lo esperado, en orden. */
+async function comprobarEntrada(nombre, accion, esperado) {
+  const desde = host.entrada.length;
+  await accion();
+  const contiene = () => {
+    let i = 0;
+    for (const linea of host.entrada.slice(desde)) {
+      if (i < esperado.length && esperado[i].test(linea)) i += 1;
+    }
+    return i === esperado.length;
+  };
+  const llego = await esperarHasta(contiene, 3_000);
+  comprobar(llego, llego ? nombre : `${nombre}: llego ${JSON.stringify(host.entrada.slice(desde))}`);
+}
+
+/** Brillo medio de lo que se ve, para saber que hay imagen y que cambia. */
+const brillo = (page) =>
+  page.evaluate(() => {
+    const v = document.querySelector('video');
+    if (!v.videoWidth) return 0;
+    const lienzo = document.createElement('canvas');
+    lienzo.width = 16;
+    lienzo.height = 9;
+    const ctx = lienzo.getContext('2d');
+    ctx.drawImage(v, 0, 0, 16, 9);
+    const d = ctx.getImageData(0, 0, 16, 9).data;
+    return d.reduce((suma, valor, i) => (i % 4 === 3 ? suma : suma + valor), 0) / (16 * 9 * 3);
+  });
+
 let host;
 let paginaServida;
 let browser;
 
 try {
+  execFileSync('cargo', ['build', '-q', '-p', 'nexus-windows-host', '--example', 'host_de_pruebas'], {
+    cwd: RAIZ,
+    stdio: 'inherit',
+  });
   paginaServida = await servirPagina();
-  const argumentos = ['--no-sandbox'];
-  if (process.env.NEXUS_SIN_MDNS === '1') {
-    argumentos.push('--disable-features=WebRtcHideLocalIpsWithMdns');
-  }
-  browser = await chromium.launch({ args: argumentos });
-  console.log(`  ..   ${browser.version()}`);
-  const contexto = await browser.newContext({ viewport: { width: 1024, height: 700 } });
+  browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const { base } = paginaServida;
+  const opciones = { viewport: { width: 1024, height: 700 }, hasTouch: true };
+  const contexto = await browser.newContext(opciones);
   const page = await contexto.newPage();
-  const consola = [];
-  page.on('console', (m) => consola.push(`${m.type()}: ${m.text()}`));
-  page.on('pageerror', (e) => consola.push(`pageerror: ${e.message}`));
+  page.setDefaultTimeout(TOPE);
+  page.on('pageerror', (e) => comprobar(false, `error en la pagina: ${e.message}`));
 
-  // 1. Primera visita: la pagina crea su identidad y la ensena.
-  await page.goto(paginaServida.base, { waitUntil: 'load' });
-  await page.waitForFunction(() => globalThis.nexus?.identidad !== null, null, { timeout: 15_000 });
-  const identidad = await page.evaluate(() => globalThis.nexus.identidad);
+  console.log('Identidad');
+  await page.goto(base);
+  const identidad = await identidadDe(page);
   comprobar(/^[0-9a-f-]{36}$/.test(identidad.dispositivoId), 'el navegador se da un identificador');
-  comprobar(identidad.clavePublicaHex.length === 64, 'y una clave publica Ed25519 de 32 bytes');
-
-  // 2. El host, emparejado con esa clave.
+  comprobar(identidad.clavePublicaHex.length === 64, 'y una clave publica Ed25519');
   host = arrancarHost(identidad.dispositivoId, identidad.clavePublicaHex);
-  const presentacion = await host.presentacion;
-  console.log(`  ..   host en ${presentacion.url}`);
+  const pc = await host.presentacion;
 
-  // 3. Segunda visita con los datos: la misma identidad tiene que volver de
-  //    IndexedDB, o el host veria un dispositivo desconocido.
-  const destino = `${paginaServida.base}/?servidor=${encodeURIComponent(presentacion.url)}&host=${presentacion.host_id}`;
-  await page.goto(destino, { waitUntil: 'load' });
-  await page.waitForFunction(() => globalThis.nexus?.identidad !== null, null, { timeout: 15_000 });
-  const segunda = await page.evaluate(() => globalThis.nexus.identidad);
+  console.log('Pantalla');
+  await page.goto(enlace(base, pc));
   comprobar(
-    segunda.clavePublicaHex === identidad.clavePublicaHex,
+    (await identidadDe(page)).clavePublicaHex === identidad.clavePublicaHex,
     'la identidad sobrevive a recargar la pagina',
   );
-
-  // 4. La pantalla.
-  try {
-    await page.waitForFunction(() => globalThis.nexus?.pantallaViva === true, null, { timeout: TOPE });
-    comprobar(true, 'la pista de video llega al navegador');
-  } catch {
-    const pasos = await page.evaluate(() => globalThis.nexus?.pasos ?? []);
-    comprobar(false, `la pantalla no llego. Pasos: ${JSON.stringify(pasos)}`);
+  const fotogramas = () => page.evaluate(() => globalThis.nexus.fotogramas());
+  const hayImagen = await esperarHasta(async () => (await fotogramas()) > 0);
+  comprobar(hayImagen, 'el navegador decodifica la pantalla del PC');
+  if (!hayImagen) {
+    // Dos fallos que se parecen: que no lleguen bytes (red) y que lleguen y no
+    // se decodifiquen (codec). Esto los separa.
+    console.log(JSON.stringify(await page.evaluate(() => globalThis.nexus.diagnostico()), null, 2));
+    throw new Error('sin imagen no hay nada mas que comprobar');
   }
-
-  if (!fallos.length) {
-    // Que llegue la pista no es que se decodifique: eso lo dice el contador.
-    await page.waitForFunction(async () => (await globalThis.nexus.fotogramas()) > 0, null, {
-      timeout: TOPE,
-    }).catch(() => {});
-    const fotogramas = await page.evaluate(() => globalThis.nexus.fotogramas());
-    comprobar(fotogramas > 0, `el navegador decodifica H.264 (${fotogramas} fotogramas)`);
-    if (fotogramas === 0) {
-      // Dos fallos que se parecen: que no lleguen bytes (red) y que lleguen y
-      // no se decodifiquen (codec). Esto los separa.
-      const diagnostico = await page.evaluate(() => globalThis.nexus.diagnostico());
-      console.log(`  ..   diagnostico de la pista:\n${JSON.stringify(diagnostico, null, 2)}`);
-    }
-
-    const medidas = await page.evaluate(() => {
-      const v = document.querySelector('video');
-      return { ancho: v.videoWidth, alto: v.videoHeight, listo: v.readyState };
-    });
-    comprobar(
-      medidas.ancho > 0 && medidas.alto > 0,
-      `la imagen tiene tamano (${medidas.ancho}x${medidas.alto})`,
-    );
-
-    // Y que no sea un rectangulo negro: se dibuja el fotograma y se mide.
-    // Solo tiene sentido si hay imagen: medir un lienzo de 0x0 es un error.
-    const tinta = medidas.ancho === 0 ? 0 : await page.evaluate(() => {
-      const v = document.querySelector('video');
-      const lienzo = document.createElement('canvas');
-      lienzo.width = Math.min(v.videoWidth, 160);
-      lienzo.height = Math.min(v.videoHeight, 90);
-      const ctx = lienzo.getContext('2d');
-      ctx.drawImage(v, 0, 0, lienzo.width, lienzo.height);
-      const datos = ctx.getImageData(0, 0, lienzo.width, lienzo.height).data;
-      let suma = 0;
-      for (let i = 0; i < datos.length; i += 4) suma += datos[i] + datos[i + 1] + datos[i + 2];
-      return suma / (datos.length / 4) / 3;
-    });
-    if (medidas.ancho > 0) {
-      comprobar(tinta > 8, `la imagen no es un rectangulo negro (brillo medio ${tinta.toFixed(1)})`);
-    }
+  const antes = await fotogramas();
+  const vistos = new Set();
+  const t0 = Date.now();
+  while (Date.now() - t0 < 3_000) {
+    vistos.add(Math.round(await brillo(page)));
+    await new Promise((r) => setTimeout(r, 100));
   }
+  const ritmo = ((await fotogramas()) - antes) / ((Date.now() - t0) / 1000);
+  comprobar(ritmo > 15, `y sigue llegando (${ritmo.toFixed(0)} fotogramas por segundo)`);
+  comprobar(vistos.size > 5, 'la imagen cambia cuando cambia la del PC');
+
+  console.log('Raton, dedo y teclado');
+  const caja = await page.locator('video').boundingBox();
+  const centro = [caja.x + caja.width / 2, caja.y + caja.height / 2];
+  const enElCentro = /^MoveCursor \{ x: (639|640), y: (359|360) \}/;
+  const izquierdo = (estado) => new RegExp(`Button \\{ button: Left, state: ${estado}`);
+  await comprobarEntrada('un clic en el centro es un clic en el centro del PC',
+    () => page.mouse.click(...centro), [enElCentro, izquierdo('Down'), izquierdo('Up')]);
+  await comprobarEntrada('el boton derecho es el derecho',
+    () => page.mouse.click(...centro, { button: 'right' }), [/button: Right, state: Down/, /button: Right, state: Up/]);
+  await comprobarEntrada('soltar fuera de la imagen tambien suelta', async () => {
+    await page.mouse.move(...centro);
+    await page.mouse.down();
+    await page.mouse.move(caja.x + 200, 5, { steps: 5 });
+    await page.mouse.up();
+  }, [izquierdo('Down'), /^MoveCursor .* y: 0 /, izquierdo('Up')]);
+  await comprobarEntrada('la rueda desplaza hacia abajo',
+    async () => {
+      await page.mouse.move(...centro);
+      await page.mouse.wheel(0, 120);
+    }, [/^Scroll .*y: -3 /]);
+  await comprobarEntrada('tocar con el dedo es un clic',
+    () => page.touchscreen.tap(...centro), [enElCentro, izquierdo('Down'), izquierdo('Up')]);
+  const cdp = await contexto.newCDPSession(page);
+  const dedos = (type, ...puntos) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: puntos.map(([x, y], id) => ({ x, y, id })),
+  });
+  await comprobarEntrada('mantener el dedo es el boton derecho', async () => {
+    await dedos('touchStart', centro);
+    await new Promise((r) => setTimeout(r, 700));
+    await dedos('touchEnd');
+  }, [enElCentro, /button: Right, state: Down/, /button: Right, state: Up/]);
+  await comprobarEntrada('dos dedos hacia arriba desplazan hacia abajo', async () => {
+    const [x, y] = centro;
+    await dedos('touchStart', [x, y]);
+    await dedos('touchStart', [x, y], [x + 60, y]);
+    for (let i = 1; i <= 6; i += 1) await dedos('touchMove', [x, y - 20 * i], [x + 60, y - 20 * i]);
+    await dedos('touchEnd');
+  }, [/^Scroll .*y: -\d/]);
+  comprobar(!/button: Left/.test(host.entrada.slice(-6).join()), 'y no hacen clic');
+  await page.mouse.click(...centro);
+  await comprobarEntrada('el texto llega como texto, con su ñ y sus espacios', async () => {
+    await page.keyboard.type(' a');
+    await page.keyboard.insertText('ñ€');
+  }, [/^Text \{ text: " " \}/, /^Text \{ text: "a" \}/, /^Text \{ text: "ñ€" \}/]);
+  await comprobarEntrada('los atajos llegan enteros',
+    () => page.keyboard.press('Control+KeyC'), [/^Chord .*ctrl: true.*KeyCode\("KeyC"\)/]);
+  await comprobarEntrada('y las teclas sin texto, por su nombre', async () => {
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowLeft');
+  }, [/"Backspace"/, /"Enter"/, /"ArrowLeft"/]);
 
   await mkdir(CAPTURAS, { recursive: true });
   await page.screenshot({ path: join(CAPTURAS, 'cliente-web.png') });
-  const pasos = await page.evaluate(() => globalThis.nexus?.pasos ?? []);
-  await writeFile(join(CAPTURAS, 'pasos.txt'), pasos.join('\n') + '\n');
-  if (consola.length) {
-    await writeFile(join(CAPTURAS, 'consola.txt'), consola.join('\n') + '\n');
-  }
+  const pasos = await page.evaluate(() => globalThis.nexus.pasos);
+  await writeFile(join(CAPTURAS, 'pasos.txt'), `${pasos.join('\n')}\n`);
+
+  await page.click('#desconectar');
+  comprobar(await page.locator('#tarjeta').isVisible(), 'desconectar vuelve al principio');
+  const acabo = () => host.registro.filter((l) => l.includes('SessionEnded')).length > 0;
+  comprobar(await esperarHasta(acabo, 5_000), 'y el PC da la sesion por terminada');
+
+  console.log('Lo que no tiene que pasar');
+  const recibidas = host.entrada.length;
+  await page.goto(enlace(base, { ...pc, clave: identidad.clavePublicaHex }));
+  await esperarHasta(async () => (await errorDe(page)) !== null);
+  comprobar(/identidad del PC no cuadra/.test((await errorDe(page)) ?? ''),
+    `si la clave del PC no cuadra, se corta y se dice (${await errorDe(page)})`);
+  await page.mouse.click(...centro);
+  await page.keyboard.type('secreto');
+  await new Promise((r) => setTimeout(r, 1_000));
+  const despues = host.entrada.slice(recibidas).filter((l) => l !== 'soltar todo');
+  comprobar(despues.length === 0, 'y no sale ni una tecla');
+
+  const extrano = await (await browser.newContext(opciones)).newPage();
+  await extrano.goto(enlace(base, pc));
+  await esperarHasta(async () => (await errorDe(extrano)) !== null);
+  comprobar(/rechazo la sesion/.test((await errorDe(extrano)) ?? ''), 'un navegador sin emparejar no entra');
+  comprobar(!(await extrano.evaluate(() => globalThis.nexus.pantallaViva)), 'y no ve nada');
+
   console.log(`\n  capturas en ${CAPTURAS}`);
-  if (fallos.length) {
-    console.log(`\n  registro del host:\n${host.registro.join('')}`);
-  }
+  if (fallos.length) console.log(`\n  registro del host:\n${host.registro.join('')}`);
 } finally {
   await browser?.close();
   paginaServida?.servidor.close();

@@ -30,6 +30,7 @@ entorno real**, y lo que todavía no existe.
 | **Transferencia de archivos** | Listar, descargar y subir, por un canal binario propio. Un archivo subido se escribe aparte y solo aparece en su ruta cuando su contenido coincide con su `SHA-256`: si la sesión se corta, no queda nada a medias. Comprobado moviendo un archivo de varios trozos por un canal WebRTC real y verificando que llega idéntico ([ADR-0012](docs/architecture/ADR-0012-transferencia-de-archivos.md)). |
 | **Servidor de señalización** | `/v1/signaling` completo: autenticación Ed25519 del dispositivo, directorio de identidades con testigo de alta, límite de intentos por dispositivo y por origen, enrutado entre los dos extremos, registro de conexiones. |
 | **Transmitir la pantalla en una sesión** | La cadena entera en una sesión del producto: el host negocia WebRTC, comprueba quién hay al otro lado, atiende la petición de pantalla, escala, codifica en H.264 de perfil base —el que un iPhone decodifica por hardware—, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia de verdad lo que llega. Sin firmar la atadura de sesión **no sale un solo paquete** ([ADR-0014](docs/architecture/ADR-0014-bombeo-de-pantalla.md)). **Lo único que no es real en la prueba son los píxeles**: la captura solo corre en Windows, así que vienen de un capturador sintético. |
+| **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). Falta emparejar y ejecutarlo en un iPhone. |
 | **Escalado para el ancho de banda** | Una pantalla 4K no cabe en una conexión móvil. Al reducir se promedian los píxeles en lugar de descartarlos: lo que se transmite es texto, y descartar píxeles borra los trazos finos de las letras. |
 | **El vídeo no acapara el PC** | El codificador usa la mitad de los núcleos, nunca más de cuatro: sin decírselo, openh264 coge todos. Y un fotograma codificado nunca se tira, porque en H.264 perder uno estropea los siguientes: si la red se atrasa, la captura espera. |
 | **Conexión cifrada entre dispositivos** | WebRTC de verdad: ICE encuentra camino, DTLS cifra y los canales `control` e `input` transportan órdenes. Comprobado de extremo a extremo: un toque enviado por un par llega al otro y se aplica. |
@@ -84,7 +85,7 @@ Hace falta desplegar el servidor.
 
 | Pieza | Etapa | Qué falta |
 | --- | --- | --- |
-| Emparejar desde fuera de la red local | 3 | El servidor lo rechaza a propósito: el código tiene unos 40 bits y viajaría en claro por él. Falta enviar un verificador Argon2id y confirmar la huella en el host ([ADR-0010](docs/architecture/ADR-0010-emparejamiento-por-red.md)). Mientras, se empareja en la red local. |
+| Emparejar desde fuera de la red local | 3 | El servidor lo rechaza a propósito: el código tiene unos 40 bits y viajaría en claro por él. Falta enviar un verificador Argon2id y confirmar la huella en el host ([ADR-0010](docs/architecture/ADR-0010-emparejamiento-por-red.md)). **Tampoco hay todavía otro camino**: el panel genera el código y el QR y la lógica que los canjea está probada, pero nada del producto la llama. Es lo que bloquea el uso real. |
 | Cliente de iPhone y iPad | 4 | El proyecto entero. **Hace falta un Mac con Xcode.** |
 | Ver la pantalla del PC de verdad | 5 | **Falta ejecutarlo en Windows y tener quien la mire.** La cadena completa ya funciona dentro de una sesión del producto, con una salvedad: los píxeles vienen de un capturador sintético, porque la captura real solo corre en Windows. Lo que falta es arrancar el host en un PC —el `diagnostico` lo comprueba en un comando— y el cliente de iPhone que muestre la imagen. |
 | Audio del sistema | 5 | La captura WASAPI en modo bucle. El formato y el control de volumen están listos. |
@@ -106,22 +107,13 @@ de verdad al servidor configurado, y enseña lo que ocurrió.
 ### Verificación
 
 ```
-712 pruebas automatizadas, todas en verde
-  · nexus-security        131    criptografía, emparejamiento, antirreenvío, atadura de sesión
-  · nexus-signaling       129    protocolo del canal, directorio de identidades, enrutado, registro
-  · nexus-windows-host    115    almacén, admisión de sesiones, bucle del host, comandos
-  · nexus-core            108    protocolo, permisos, estados, limpieza de texto
-  · nexus-input            44    tabla de teclas, coordenadas absolutas
-  · nexus-transport        44    códec, ICE, cliente, traducción de configuración
-  · nexus-capture          41    fotogramas, ritmo, enumeración de monitores
-  · nexus-file-transfer    37    restricción de acceso, transferencias
-  · integración            49    recorridos completos, con el host del producto atendiendo
-  · nexus-audio            14    formato, volumen
+967 pruebas automatizadas, todas en verde
 
 cargo fmt            sin diferencias
 clippy::pedantic     sin un solo aviso, con -D warnings, en Linux y en Windows
 panel                8 pantallas verificadas en Chromium con datos reales del backend
-cruce a Windows      clippy --target x86_64-pc-windows-gnu limpio en los 7 crates
+cruce a Windows      clippy --target x86_64-pc-windows-gnu limpio en todo el workspace
+cliente web          sesión completa en Chromium: ver, controlar, y no entrar sin permiso
 sesión completa      servidor real en un puerto local, ICE, DTLS, canal de datos y
                      un evento de entrada que llega al final de la cadena
 host atendiendo      el bucle del producto decide, autentica y sirve a un

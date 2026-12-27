@@ -257,7 +257,18 @@ impl HostDeProducto {
         emparejados: Vec<nexus_security::registry::DeviceRecord>,
         pantalla: nexus_core::monitor::MonitorLayout,
     ) -> Self {
-        Self::arrancar_con(server, emparejados, Vec::new(), Some(pantalla)).await
+        let fuente = Arc::new(PantallaSintetica(pantalla.clone()));
+        Self::arrancar_con_capturador(server, emparejados, pantalla, fuente).await
+    }
+
+    /// Igual, con el capturador que diga la prueba.
+    pub async fn arrancar_con_capturador(
+        server: &TestServer,
+        emparejados: Vec<nexus_security::registry::DeviceRecord>,
+        pantalla: nexus_core::monitor::MonitorLayout,
+        fuente: Arc<dyn nexus_windows_host::screen::CapturerSource>,
+    ) -> Self {
+        Self::arrancar_con(server, emparejados, Vec::new(), Some((pantalla, fuente))).await
     }
 
     /// Una pantalla pequena, para pruebas que no miden la imagen.
@@ -279,7 +290,10 @@ impl HostDeProducto {
         server: &TestServer,
         emparejados: Vec<nexus_security::registry::DeviceRecord>,
         carpetas: Vec<nexus_file_transfer::SharedRoot>,
-        pantalla: Option<nexus_core::monitor::MonitorLayout>,
+        pantalla: Option<(
+            nexus_core::monitor::MonitorLayout,
+            Arc<dyn nexus_windows_host::screen::CapturerSource>,
+        )>,
     ) -> Self {
         let host = Device::host("PC del salon");
         let mut registro = nexus_windows_host::runtime::InMemoryLookup::new();
@@ -296,7 +310,9 @@ impl HostDeProducto {
                 url: server.url.clone(),
                 device: host.info.clone(),
                 enrollment_token: Some(TOKEN.to_owned()),
-                monitors: pantalla.clone().unwrap_or_else(Self::layout),
+                monitors: pantalla
+                    .as_ref()
+                    .map_or_else(Self::layout, |(layout, _)| layout.clone()),
                 udp_port: 0,
                 public_endpoint: None,
                 shared_roots: carpetas,
@@ -308,7 +324,7 @@ impl HostDeProducto {
         );
 
         let runtime = match pantalla {
-            Some(layout) => runtime.with_capturers(Arc::new(PantallaSintetica(layout))),
+            Some((_, fuente)) => runtime.with_capturers(fuente),
             None => runtime,
         };
 

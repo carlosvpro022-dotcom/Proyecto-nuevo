@@ -53,7 +53,7 @@ mod tests {
 
     #[test]
     fn version_is_exposed() {
-        assert!(!VERSION.is_empty());
+        assert_ne!(VERSION, "");
         assert_eq!(PRODUCT_NAME, "NEXUS REMOTE");
     }
 

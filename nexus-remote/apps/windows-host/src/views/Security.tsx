@@ -93,7 +93,9 @@ const IMPLEMENTED = [
 const PENDING = [
   {
     name: "Cifrado de la clave privada del host",
-    detail: "Falta protegerla con DPAPI en Windows. Hoy esta en un archivo sin cifrar.",
+    detail:
+      "Se protege con DPAPI, la boveda de Windows, pero falta ejecutarlo en un Windows " +
+      "de verdad. En otros sistemas la clave queda en un archivo sin cifrar.",
     stage: 6,
   },
   {
@@ -104,10 +106,10 @@ const PENDING = [
     stage: 3,
   },
   {
-    name: "Emparejar desde fuera de la red local",
+    name: "Emparejar dispositivos",
     detail:
       "El servidor lo rechaza a proposito: el codigo tiene unos 40 bits y viajaria en " +
-      "claro por el. Mientras tanto, se empareja en la red local.",
+      "claro por el. Tampoco hay todavia otro camino.",
     stage: 3,
   },
   {

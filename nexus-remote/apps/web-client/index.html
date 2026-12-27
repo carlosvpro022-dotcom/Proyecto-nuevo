@@ -136,6 +136,42 @@
         color: var(--apagado);
         list-style: none;
       }
+      button.accion {
+        margin: 0;
+        padding: 6px 12px;
+        font-size: 13px;
+        background: var(--panel);
+        color: var(--texto);
+        border: 1px solid var(--borde);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      #cursor {
+        display: none;
+        position: fixed;
+        width: 14px;
+        height: 14px;
+        margin: -7px 0 0 -7px;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px #000;
+        pointer-events: none;
+      }
+      /* Invisible pero presente: es lo que abre el teclado del telefono. Con
+         16px, Safari no amplia la pagina al darle el foco. */
+      #teclado {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        font-size: 16px;
+        resize: none;
+      }
       #pasos li.mal {
         color: var(--mal);
       }
@@ -146,9 +182,20 @@
       <header>
         <strong>NEXUS REMOTE</strong>
         <span id="estado">arrancando</span>
+        <button id="ver-teclado" class="accion" type="button" hidden>Teclado</button>
+        <button id="desconectar" class="accion" type="button" hidden>Desconectar</button>
       </header>
       <div id="escenario">
         <video id="pantalla" autoplay playsinline muted></video>
+        <div id="cursor"></div>
+        <textarea
+          id="teclado"
+          aria-label="Teclado del PC"
+          autocapitalize="off"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        ></textarea>
         <div id="tarjeta">
           <h1>Este navegador como dispositivo</h1>
           <p>
@@ -163,6 +210,14 @@
           <input id="servidor" placeholder="wss://su-servidor/v1/signaling" />
           <label for="host">PC al que conectarse</label>
           <input id="host" placeholder="identificador del PC" />
+          <label for="clave-pc">Clave pública del PC</label>
+          <input
+            id="clave-pc"
+            placeholder="64 caracteres, tal como los muestra el PC"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
           <button id="conectar" type="button">Conectar</button>
         </div>
       </div>

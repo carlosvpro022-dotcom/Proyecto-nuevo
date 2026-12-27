@@ -223,13 +223,20 @@ mod tests {
             }
         });
         let salida = prepare(&f, 50).expect("prepara");
-        let visible = salida.data.chunks_exact(4).any(|p| p[0] > 0 && p[0] < 255);
+        let visible = salida
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0] > 0 && p[0] < 255);
         assert!(
             visible,
             "el trazo tiene que quedar como gris, no desaparecer: {:?}",
             salida
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| p[0])
                 .collect::<Vec<_>>()
         );

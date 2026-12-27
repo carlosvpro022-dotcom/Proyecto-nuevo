@@ -7,26 +7,46 @@
 // 2. Llega la oferta, se contesta y con eso quedan las dos huellas DTLS.
 // 3. **Solo entonces** se firma la atadura de sesion: es lo que demuestra que
 //    quien habla por este canal cifrado es el dueno de la clave.
-// 4. Cuando el canal de control esta abierto, se pide la pantalla.
-//
-// ## Lo que este cliente todavia no hace
-//
-// El host envia tambien su propia prueba de atadura. Este cliente la recibe y
-// **no la comprueba**, porque para comprobarla haria falta tener guardada la
-// clave publica del PC, que es lo que deja el emparejamiento. Hasta que eso
-// este, quien verifica es el host; el navegador confia en el servidor para
-// saber con que PC habla. Esta escrito aqui para que no se olvide.
+// 4. El PC firma la suya, y aqui se comprueba contra la clave publica del PC,
+//    que llega fuera de banda y nunca del servidor.
+// 5. Con el PC comprobado **y** el canal de control abierto, se pide la
+//    pantalla. Antes de eso no sale de aqui ni una tecla: si alguien se
+//    hubiera puesto en medio, lo primero que veria seria una contrasena.
 
-import type { Senalizacion } from "./senalizacion.js";
-import { PERMISOS_PEDIDOS } from "./senalizacion.js";
-import type { Identidad } from "./identidad.js";
 import { bytesAHex } from "./bytes.js";
-import { huellaCanonica, huellaDeSdp, transcripcionDeAtadura } from "./transcripciones.js";
+import { type Identidad, verificarFirma } from "./identidad.js";
+import { type MensajeDelServidor, PERMISOS_PEDIDOS, type Senalizacion } from "./senalizacion.js";
+import {
+  type DatosDeAtadura,
+  huellaCanonica,
+  huellaDeSdp,
+  transcripcionDeAtadura,
+  transcripcionDelHost,
+} from "./transcripciones.js";
 
 /** Canal por el que viajan las ordenes. */
 export const CANAL_CONTROL = "control";
 /** Canal por el que viaja el raton y el teclado. */
 export const CANAL_ENTRADA = "input";
+
+/** Veces que se reintenta una pantalla que se rompe. */
+const MAX_REANUDACIONES = 5;
+/** Espera antes de volver a pedir la pantalla. */
+const ESPERA_DE_REANUDACION_MS = 1_000;
+
+/** El PC al que conectarse. */
+export interface Host {
+  /** Identificador del PC. */
+  readonly id: string;
+  /**
+   * Clave publica del PC, en hexadecimal.
+   *
+   * Tiene que venir del propio PC (su pantalla, su codigo QR) y nunca del
+   * servidor: si se la diera el servidor, uno manipulado daria la suya y la
+   * comprobacion no demostraria nada.
+   */
+  readonly clavePublicaHex: string;
+}
 
 /** Lo que una sesion va contando de si misma. */
 export interface Observador {
@@ -34,6 +54,8 @@ export interface Observador {
   paso(texto: string): void;
   /** Llego la pista de video. */
   pantalla(flujo: MediaStream): void;
+  /** La sesion termino, y por que. */
+  fin(motivo: string): void;
   /** El host conto algo por el canal de control. */
   evento?(evento: Record<string, unknown>): void;
 }
@@ -50,8 +72,12 @@ export class Sesion {
   readonly enviados: string[] = [];
   /** Candidatos del host que se han recibido. */
   readonly recibidos: string[] = [];
-  /** A quien avisar cuando aparezca el primer camino propio. */
-  private avisarDelPrimerCamino: (() => void) | null = null;
+  /** Si la firma del PC cuadro con su clave. Hasta entonces no se envia nada. */
+  private hostComprobado = false;
+  /** Si la sesion ya se cerro. */
+  private acabada = false;
+  /** Veces que se ha vuelto a pedir la pantalla tras romperse. */
+  private reanudaciones = 0;
   /** Caminos propios que esperan a que la respuesta este enviada. */
   private readonly encolados: RTCIceCandidate[] = [];
   /** Si la respuesta ya salio. */
@@ -72,7 +98,7 @@ export class Sesion {
   static async abrir(
     sig: Senalizacion,
     identidad: Identidad,
-    hostId: string,
+    host: Host,
     iceServers: RTCIceServer[],
     observador: Observador,
   ): Promise<Sesion> {
@@ -81,7 +107,7 @@ export class Sesion {
 
     sig.enviar({
       type: "request_session",
-      host_id: hostId,
+      host_id: host.id,
       requested_permissions: PERMISOS_PEDIDOS,
     });
     const aceptada = await sig.esperarTipo("session_accepted");
@@ -100,20 +126,21 @@ export class Sesion {
     pc.onicecandidate = (evento) => {
       if (evento.candidate) {
         sesion.enviados.push(evento.candidate.candidate);
-        sesion.soltarEspera();
         // Ni uno antes de la respuesta: hasta que el otro extremo la procesa no
         // tiene con que relacionar un camino, y recibirlo antes es un error
         // para el. Se guardan y salen en cuanto la respuesta esta enviada.
         sesion.encolar(sesionId, evento.candidate);
-      } else {
-        sesion.enviados.push("(fin de candidatos)");
-        // Tambien al terminar: si no hubo ni un camino, contestar sin ellos es
-        // mejor que no contestar.
-        sesion.soltarEspera();
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") {
+        sesion.terminar("se perdio la conexion con el PC");
       }
     };
 
-    void sesion.atender(sesionId, identidad, hostId);
+    sesion.atender(sesionId, identidad, host).catch((error: unknown) => {
+      sesion.terminar(error instanceof Error ? error.message : String(error));
+    });
     return sesion;
   }
 
@@ -139,22 +166,14 @@ export class Sesion {
     }
   }
 
-  /** Suelta a quien estuviera esperando el primer camino. */
-  private soltarEspera(): void {
-    const avisar = this.avisarDelPrimerCamino;
-    this.avisarDelPrimerCamino = null;
-    avisar?.();
-  }
-
   /** Registra un canal de datos que abrio el host. */
   private registrarCanal(canal: RTCDataChannel): void {
     if (canal.label === CANAL_CONTROL) {
       this.control = canal;
       canal.onmessage = (evento) => this.recibirControl(String(evento.data));
       canal.onopen = () => {
-        this.observador.paso("canal de control abierto; se pide la pantalla");
-        // Aqui y no antes: pedirla es tambien decir "ya estoy listo para verla".
-        this.pedir({ op: "start_screen" });
+        this.observador.paso("canal de control abierto");
+        this.empezarSiSePuede();
       };
     } else if (canal.label === CANAL_ENTRADA) {
       this.entrada = canal;
@@ -162,12 +181,12 @@ export class Sesion {
   }
 
   /** Atiende la senalizacion de la sesion hasta que se cierre. */
-  private async atender(sesionId: string, identidad: Identidad, hostId: string): Promise<void> {
+  private async atender(sesionId: string, identidad: Identidad, host: Host): Promise<void> {
     for (;;) {
-      let mensaje;
-      try {
-        mensaje = await this.sig.siguiente();
-      } catch {
+      const mensaje = await this.sig.siguiente();
+      // Cerrar la sesion cierra tambien el socket: lo que quedase en la cola ya
+      // no es de nadie.
+      if (this.acabada) {
         return;
       }
 
@@ -176,23 +195,14 @@ export class Sesion {
           await this.pc.setRemoteDescription({ type: "offer", sdp: String(mensaje["sdp"]) });
           const respuesta = await this.pc.createAnswer();
           await this.pc.setLocalDescription(respuesta);
-
-          // Se espera a reunir los caminos antes de contestar, de modo que la
-          // respuesta los lleve dentro. El otro extremo los espera ahi: los que
-          // se envian despues, uno a uno, no le llegan al agente ICE, y sin
-          // camino no hay canal cifrado ni imagen. Comprobado midiendolo.
-          await this.esperarPrimerCamino();
-
           this.sig.enviar({
             type: "answer",
             session_id: sesionId,
             sdp: this.pc.localDescription?.sdp ?? respuesta.sdp ?? "",
           });
           this.soltarCaminos(sesionId);
-          this.observador.paso(
-            `conexion cifrada negociada con ${this.enviados.length} camino(s)`,
-          );
-          await this.atar(sesionId, identidad, hostId);
+          this.observador.paso("oferta contestada");
+          await this.atar(sesionId, identidad, host);
           break;
         }
         case "ice_candidate": {
@@ -205,8 +215,11 @@ export class Sesion {
           });
           break;
         }
+        case "peer_auth":
+          await this.comprobarAlHost(mensaje, sesionId, identidad, host);
+          break;
         case "peer_gone":
-          this.observador.paso("el PC se desconecto");
+          this.terminar("el PC se desconecto");
           return;
         // El servidor explica por que rechaza algo. Ignorarlo deja fallos
         // invisibles: la sesion parece seguir y en realidad le falta una pieza.
@@ -222,50 +235,82 @@ export class Sesion {
     }
   }
 
-  /**
-   * Espera a tener al menos un camino antes de contestar.
-   *
-   * No se espera a reunirlos todos: con un servidor TURN que no contesta, la
-   * reunion puede no terminar nunca. Con uno basta, porque lo que importa es
-   * que la respuesta no salga vacia de caminos: el otro extremo los lee de
-   * ahi.
-   */
-  private esperarPrimerCamino(): Promise<void> {
-    if (this.enviados.length > 0) {
-      return Promise.resolve();
-    }
-    return new Promise((resolver) => {
-      this.avisarDelPrimerCamino = resolver;
+  /** Firma la atadura de sesion y la envia. */
+  private async atar(sesionId: string, identidad: Identidad, host: Host): Promise<void> {
+    const datos = this.datosDeAtadura(sesionId, identidad, host);
+    const firma = await identidad.firmar(transcripcionDeAtadura(datos));
+
+    this.sig.enviar({
+      type: "peer_auth",
+      session_id: sesionId,
+      fingerprint: huellaCanonica(datos.miHuella),
+      signature_hex: bytesAHex(firma),
     });
+    this.observador.paso("atadura de sesion firmada y enviada");
   }
 
-  /** Firma la atadura de sesion y la envia. */
-  private async atar(sesionId: string, identidad: Identidad, hostId: string): Promise<void> {
+  /** Lo que ata esta sesion a este canal cifrado, tal como se ve desde aqui. */
+  private datosDeAtadura(sesionId: string, identidad: Identidad, host: Host): DatosDeAtadura {
     const miSdp = this.pc.localDescription?.sdp;
     const suSdp = this.pc.remoteDescription?.sdp;
     if (!miSdp || !suSdp) {
       throw new Error("no hay descripciones con las que atar la sesion");
     }
+    return {
+      sesionId,
+      miId: identidad.dispositivoId,
+      hostId: host.id,
+      miHuella: huellaDeSdp(miSdp),
+      huellaDelHost: huellaDeSdp(suSdp),
+    };
+  }
 
-    const miHuella = huellaDeSdp(miSdp);
-    const huellaDelHost = huellaDeSdp(suSdp);
-    const firma = await identidad.firmar(
-      transcripcionDeAtadura({
-        sesionId,
-        miId: identidad.dispositivoId,
-        hostId,
-        miHuella,
-        huellaDelHost,
-      }),
-    );
+  /** Comprueba que quien esta al otro lado es el PC y no alguien en medio. */
+  private async comprobarAlHost(
+    prueba: MensajeDelServidor,
+    sesionId: string,
+    identidad: Identidad,
+    host: Host,
+  ): Promise<void> {
+    const datos = this.datosDeAtadura(sesionId, identidad, host);
+    // La huella que declara no hace falta compararla aparte: la transcripcion se
+    // construye con la que negocio este navegador, y la firma cubre esa.
+    const cuadra = await verificarFirma(
+      host.clavePublicaHex,
+      transcripcionDelHost(datos),
+      String(prueba["signature_hex"]),
+    ).catch(() => false);
+    if (!cuadra) {
+      this.terminar(
+        "la identidad del PC no cuadra: o la clave del PC esta mal copiada, o alguien " +
+          "se ha puesto en medio. No se ha enviado nada",
+      );
+      return;
+    }
+    this.hostComprobado = true;
+    this.observador.paso("identidad del PC comprobada");
+    this.empezarSiSePuede();
+  }
 
-    this.sig.enviar({
-      type: "peer_auth",
-      session_id: sesionId,
-      fingerprint: huellaCanonica(miHuella),
-      signature_hex: bytesAHex(firma),
-    });
-    this.observador.paso("atadura de sesion firmada y enviada");
+  /** Pide la pantalla cuando se cumplen las dos condiciones, en cualquier orden. */
+  private empezarSiSePuede(): void {
+    if (this.lista()) {
+      this.observador.paso("se pide la pantalla");
+      this.pedir({ op: "start_screen" });
+    }
+  }
+
+  /** Si ya se puede hablar con el PC: comprobado y con canal. */
+  lista(): boolean {
+    return this.hostComprobado && this.control?.readyState === "open";
+  }
+
+  /** Acaba la sesion por algo que paso, y lo cuenta. */
+  private terminar(motivo: string): void {
+    if (!this.acabada) {
+      this.cerrar();
+      this.observador.fin(motivo);
+    }
   }
 
   /** Atiende lo que llega por el canal de control. */
@@ -277,14 +322,34 @@ export class Sesion {
       return;
     }
     const carga = sobre.payload;
-    if (carga && carga["channel"] === "event") {
-      this.observador.evento?.(carga);
+    if (carga?.["channel"] !== "event") {
+      return;
     }
+    if (carga["event"] === "screen_stopped") {
+      this.reanudar(String(carga["reason"]));
+    }
+    this.observador.evento?.(carga);
+  }
+
+  /**
+   * El PC dejo de capturar: se vuelve a pedir la pantalla, sin insistir de mas.
+   *
+   * Suele ser pasajero —un cambio de resolucion, un monitor que se
+   * desenchufa—, y obligar a reconectar por eso seria peor que esperar.
+   */
+  private reanudar(motivo: string): void {
+    this.reanudaciones += 1;
+    if (this.reanudaciones > MAX_REANUDACIONES) {
+      this.observador.paso(`el PC no consigue capturar la pantalla: ${motivo}`);
+      return;
+    }
+    this.observador.paso(`el PC dejo de enviar la pantalla (${motivo}); se vuelve a pedir`);
+    setTimeout(() => this.pedir({ op: "start_screen" }), ESPERA_DE_REANUDACION_MS);
   }
 
   /** Envia una peticion por el canal de control. */
   pedir(peticion: Record<string, unknown>): void {
-    if (!this.control || this.control.readyState !== "open") {
+    if (!this.control || !this.lista()) {
       return;
     }
     const id = this.siguienteId;
@@ -300,7 +365,7 @@ export class Sesion {
 
   /** Envia un evento de raton o teclado por su canal. */
   enviarEntrada(evento: Record<string, unknown>): void {
-    if (!this.entrada || this.entrada.readyState !== "open") {
+    if (!this.hostComprobado || this.entrada?.readyState !== "open") {
       return;
     }
     const id = this.siguienteId;
@@ -367,6 +432,8 @@ export class Sesion {
 
   /** Cierra la sesion. */
   cerrar(): void {
+    this.acabada = true;
+    this.sig.cerrar();
     this.pc.close();
   }
 }
