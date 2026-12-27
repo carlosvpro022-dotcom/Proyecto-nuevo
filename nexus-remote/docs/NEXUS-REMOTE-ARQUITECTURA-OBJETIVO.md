@@ -1,6 +1,6 @@
 # NEXUS REMOTE · Arquitectura objetivo
 
-**Fecha:** 27 de diciembre de 2026 · **Estado:** propuesta, pendiente de autorización del propietario ·
+**Fecha:** 27 de diciembre de 2026 · **Estado:** aprobada como referencia. Autorizada solo la **fase 1**, ya terminada; las demás esperan autorización ·
 **Base:** rama `feat/nexus-remote`, commit `767f355`
 
 Este documento compara lo que hay con los requisitos nuevos, propone la arquitectura
@@ -35,18 +35,22 @@ archivos (`commands.rs` y `lib.rs`). Se puede llevar a un servicio sin reescribi
 supervisor con privilegios que no habla con Internet, y un agente en cada escritorio
 que captura y maneja.
 
-**Decisiones que necesito de usted**
+**Decisiones del propietario** (27 de diciembre de 2026). Son requisitos del proyecto.
 
-| | Pregunta | Recomiendo |
-| --- | --- | --- |
-| **D1** | ¿Autoriza la **fase 1** (sesión firme) tal como se detalla en el apartado 11? | Sí. Todo lo demás se apoya en ella |
-| **D2** | ¿Acepta separar **dos servicios** (uno con privilegios y otro con red) en vez de uno solo? | Sí. Es más trabajo, pero un fallo en la parte expuesta a Internet no entrega el control total de Windows |
-| **D3** | ¿Guardar la contraseña de Windows para entrar solo, o **teclearla desde el teléfono** en cada inicio de sesión? | Teclearla. No se guarda en ningún sitio |
-| **D4** | Reiniciar o apagar a distancia: ¿vale **Face ID en el iPhone** como confirmación, en lugar de pulsar en el PC? | Sí, solo desde la app nativa |
-| **D5** | ¿Puede disponer de un **Mac con Xcode**? ¿Pagaría 99 USD al año a Apple? | El Mac es necesario para probar de verdad. Sin pagar, hay que reinstalar la app cada 7 días |
+| | Decisión |
+| --- | --- |
+| **D1** | Fase 1 autorizada. **Cada fase siguiente necesita su propia autorización expresa** |
+| **D2** | Dos servicios separados: **sin decidir**. Hace falta antes de la fase 2 |
+| **D3** | El PIN o la contraseña de Windows **se teclea desde el iPhone** en la pantalla de inicio de sesión. Nunca se guarda, se registra ni pasa por archivos temporales |
+| **D4** | Reiniciar y apagar a distancia: **excluidos por completo**. No se implementan en ninguna fase sin una nueva autorización expresa |
+| **D5** | Habrá un Mac prestado con Xcode para compilar y probar el cliente nativo. La cuota anual de Apple está sin decidir |
+| **D6** | Face ID **obligatorio cada vez** que se abre la aplicación móvil |
+| **D7** | Privado: un único propietario y sus dispositivos personales |
+| **D8** | Primero P2P directo. Lo demás, solo cuando haga falta |
 
-D1 es la única que bloquea el siguiente paso. D2 a D5 hacen falta antes de las fases
-2, 4 y 6.
+**Por decidir:** el programa ya tenía escrito reiniciar y apagar, con aprobación en el PC
+([ADR-0013](architecture/ADR-0013-confirmacion-en-el-host.md)). En la fase 1 no se ha
+tocado, porque se pidió no quitar funciones. Falta saber si se retira.
 
 ---
 
@@ -62,8 +66,9 @@ D1 es la única que bloquea el siguiente paso. D2 a D5 hacen falta antes de las 
 | **R6** | Revocación remota inmediata | Sesión cortada en menos de 1 segundo |
 | **R7** | Mínimos privilegios y registro de lo administrativo | Los permisos de cada proceso se comprueban en una prueba automática |
 | **R8** | No reconstruir, no quitar funciones, cambios pequeños | Las pruebas que hay hoy (948 en Windows) siguen pasando en cada paso |
+| **R9** | El PIN o la contraseña de Windows no se conserva en ningún sitio | Tras A1, no aparece en la base, los registros ni los archivos temporales |
 
-Fuera de alcance, por decisión suya: varias personas, cuentas de cliente, facturación y
+Fuera de alcance, por decisión suya: reiniciar y apagar a distancia, varias personas, cuentas de cliente, facturación y
 panel web de administración.
 
 ---
@@ -89,12 +94,12 @@ flowchart LR
 | Protocolo y permisos (`core`) | Hecho y probado | Campos nuevos, sin romper los actuales |
 | Identidad y atadura de sesión (`security`) | Ed25519, desafío y firma mutua | Admitir también P-256, la única clave que acepta el Secure Enclave |
 | Transporte (`transport`) | WebRTC directo, probado en CI con dos redes simuladas. **TURN está escrito, pero nunca probado** | IPv6; probar TURN; mostrar el camino usado |
-| Señalización (`server/signaling`) | Hecha y probada | Arrancar como servicio; admitir solo a los emparejados (P-14) |
+| Señalización (`server/signaling`) | Hecha y probada. Solo deja pasar a los conocidos (P-14) | Arrancar como servicio |
 | Captura (`capture`) | Windows Graphics Capture, 29 fps en Windows real | Otro capturador para el escritorio seguro |
 | Vídeo (`video`) | H.264 por software | Más rápido (P-08) y adaptable a la red (P-09) |
 | Entrada (`input`) | `SendInput` en el escritorio normal | Seguir el cambio de escritorio |
 | Archivos, portapapeles | Hechos en el PC | Ejecutarse con la cuenta del usuario, no con la del servicio |
-| Energía (`power`) | Bloquear, reiniciar y apagar | Son llamadas de escritorio: desde un servicio hay que usar otras |
+| Energía (`power`) | Bloquear. Reiniciar y apagar están escritos y **excluidos** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |
 | Claves en disco (`keyvault`) | DPAPI de su usuario | Pasarlas a la cuenta del servicio sin perder los emparejamientos |
 | Panel (`apps/windows-host`) | Tauri y React | Dejar de ser "el programa" y pasar a ser una ventana sobre el servicio |
 | Cliente web | Funciona en Chromium. **Nunca probado en un iPhone** | Se conserva |
@@ -114,7 +119,7 @@ con el agente en lugar de hacerlo en el mismo proceso.
 | `CapturerSource` | Captura en el mismo proceso | El agente, por canal local |
 | `InjectorSource`, `InputInjector` | `SendInput` en el mismo proceso | El agente del escritorio activo |
 | `Clipboard` | Portapapeles del usuario | El agente de usuario |
-| `PowerControl` | `ExitWindowsEx`, `LockWorkStation` | El supervisor y el agente |
+| `PowerControl` | `LockWorkStation` | El agente de usuario |
 | `Vault` | DPAPI del usuario | DPAPI de la cuenta del servicio |
 | `DeviceLookup`, `PairingDesk`, `SessionDoor` | Base de datos y ventana | Los mismos, con el panel al otro lado de un canal |
 
@@ -211,7 +216,7 @@ flowchart TB
 | Componente | Cuenta | Hace | **No** hace |
 | --- | --- | --- | --- |
 | **Núcleo** | Virtual, sin privilegios | Red, identidad, emparejar, decidir permisos, sesión WebRTC, historial | Capturar, tocar archivos del usuario, lanzar procesos |
-| **Supervisor** | `LocalSystem` | Lanzar agentes, seguir los cambios de sesión, reiniciar, apagar, Ctrl+Alt+Supr | Abrir red ni interpretar nada que venga de fuera. Solo acepta una lista cerrada de órdenes |
+| **Supervisor** | `LocalSystem` | Lanzar agentes, seguir los cambios de sesión, Ctrl+Alt+Supr | Abrir red ni interpretar nada que venga de fuera. Solo acepta una lista cerrada de órdenes |
 | **Agente de usuario** | La persona, sin elevar | Capturar, comprimir, ratón, teclado, archivos, portapapeles y **aviso visible de sesión en curso** | Decidir permisos, guardar claves |
 | **Agente seguro** | `LocalSystem`, en la sesión con pantalla | Capturar y manejar `Winlogon` y UAC | Archivos, portapapeles. No está en marcha fuera de esos momentos |
 | **Entrada** | Virtual, una por programa | Caddy, señalización y aviso de IP a DuckDNS | Conocer permisos ni ver contenido |
@@ -305,7 +310,7 @@ firmar y el PC no abre sesión. Esa es la diferencia con ocultar una página web
 | Face ID falla | Interfaz bloqueada. **Sin alternativa con código** |
 | Alguien añade otra cara al iPhone | La clave queda inservible. Hay que emparejar otra vez |
 | iPad con Touch ID | Mismo mecanismo, con la huella |
-| Operación delicada (reiniciar, apagar, revocar) | Face ID nuevo y firma sobre esa orden concreta |
+| Operación delicada (revocar, cambiar permisos) | Face ID nuevo y firma sobre esa orden concreta |
 
 **Impacto en el protocolo.** El Secure Enclave solo admite claves P-256, y NEXUS usa
 Ed25519. Se propone añadir un campo opcional con el tipo de clave; si falta, es Ed25519.
@@ -444,11 +449,11 @@ Ni la caída de la señalización ni un cambio de escritorio sacan a la sesión 
 
 | Regla | Hoy | Objetivo |
 | --- | --- | --- |
-| Cae la señalización con la sesión abierta | La sesión se corta | Sigue, y el PC reconecta por detrás |
-| Se revoca el dispositivo | Sigue hasta que cuelgue | Fuera en menos de 1 s |
-| Cambian sus permisos | Se aplican a la siguiente | Se aplican al momento, sin pasar nunca de lo que pidió |
-| Llega otra petición durante una sesión | El servidor contesta "ocupado", también al mismo dispositivo si su sesión anterior aún no se ha dado por muerta | Mismo dispositivo: sustituye a la anterior. Otro: "ocupado" |
-| Error interno | Puede quedar abierta en el historial | Siempre se cierra y se anota el motivo |
+| Cae la señalización con la sesión abierta | **Cumplido** (fase 1) | Sigue, y el PC reconecta por detrás |
+| Se revoca el dispositivo | **Cumplido** | Fuera en menos de 1 s |
+| Cambian sus permisos | **Cumplido** | Se aplican al momento, sin pasar nunca de lo que pidió |
+| Llega otra petición durante una sesión | **Cumplido** | Mismo dispositivo: sustituye a la anterior. Otro: "ocupado" |
+| Error interno | **Cumplido** | Siempre se cierra y se anota el motivo |
 | Pasa de inicio de sesión a escritorio | No existe | Cambia de agente sin cortar la conexión |
 | El agente falla | No existe | El Supervisor lo relanza; la imagen vuelve sola |
 
@@ -456,7 +461,7 @@ Ni la caída de la señalización ni un cambio de escritorio sacan a la sesión 
 uno falla muchas veces seguidas se deja parado y anotado, en vez de girar sin fin.
 
 **Registro.** Quedan anotados: accesos aceptados y rechazados, emparejar, revocar,
-cambiar permisos, usar el escritorio seguro, reiniciar, apagar y los cambios de
+cambiar permisos, usar el escritorio seguro y los cambios de
 configuración. Nunca lo tecleado, el portapapeles ni el contenido de archivos.
 
 **Nada oculto.** Los servicios aparecen con su nombre en Windows, hay un aviso visible
@@ -490,11 +495,9 @@ flowchart LR
   F0["Fase 0<br/>Comprobar red y PC"] --> F5
   F1["Fase 1<br/>Sesión firme"] --> F2["Fase 2<br/>Pruebas mínimas<br/>y separar el núcleo"]
   F2 --> F3["Fase 3<br/>Servicio y<br/>agente de usuario"]
-  F3 --> F4["Fase 4<br/>Bloqueo, inicio de<br/>sesión, UAC, energía"]
+  F3 --> F4["Fase 4<br/>Bloqueo, inicio de<br/>sesión y UAC"]
   F1 --> F5["Fase 5<br/>Conectividad<br/>y reconexión"]
   F1 --> F6["Fase 6<br/>Cliente iOS"]
-  F6 --> F4b["Reinicio con Face ID"]
-  F4 --> F4b
   F4 --> F7["Fase 7<br/>Fluidez, audio<br/>y monitores"]
   F5 --> F7
 ```
@@ -506,10 +509,10 @@ usted prefiere.
 | Fase | Qué incluye | Qué necesita de usted | Problemas que cierra |
 | --- | --- | --- | --- |
 | **0. Comprobar** | IP pública o CGNAT, IPv6, BitLocker, cable, monitor, suspensión, versión de Windows | 15 minutos delante del PC y el router | — |
-| **1. Sesión firme** | Detalle abajo | Autorización (D1) | P-03, 04, 05, 12, 14, 16, 17, 18, 20, 22 |
+| **1. Sesión firme** — terminada | Detalle abajo | — | P-03, 04, 05, 12, 14, 16, 17, 18, 20, 22 |
 | **2. Preparar** | Prueba mínima en Windows de lo dudoso; núcleo a crate propio; canal local. **Sin cambios visibles** | D2 | — |
 | **3. Servicio** | Núcleo, Supervisor, agente de usuario, Entrada como servicio, instalador, migración, desinstalador | Su PC para la prueba final | P-06 en parte, P-19 |
-| **4. Sin nadie delante** | Agente seguro: bloqueo, después inicio de sesión, después UAC, **por separado**. Energía a distancia | D3, D4 y reiniciar su PC de verdad | P-06, P-07 |
+| **4. Sin nadie delante** | Agente seguro: bloqueo, después inicio de sesión, después UAC, **por separado** | Reiniciar su PC de verdad | P-06. P-07 deja de aplicar: energía excluida |
 | **5. Conectividad** | IPv6, diagnóstico de CGNAT, camino visible, reconexión al cambiar de red | Probar con datos móviles | P-10 |
 | **6. iOS nativo** | Clave P-256, Face ID, conectar, pantalla, ratón y teclado; después archivos, portapapeles y revocar | D5, iPhone y iPad | P-15 |
 | **7. Fluidez y audio** | Vídeo rápido, calidad adaptable, ratón sin esperas, monitores, audio | Medir en su PC | P-08, 09, 11, 13 |
@@ -549,12 +552,12 @@ abierto, y se repite cuando cambia.
 
 | ADR nuevo | Fase | Afecta a |
 | --- | --- | --- |
-| 0015 Lista de admitidos en el servidor | 1 | Revisa 0011 |
-| 0016 Sesión independiente de la señalización | 1 | — |
+| [0015](architecture/ADR-0015-lista-de-conocidos.md) Lista de conocidos en el servidor (escrito) | 1 | Revisa 0011 |
+| [0016](architecture/ADR-0016-sesion-independiente-del-servidor.md) Sesión independiente de la señalización (escrito) | 1 | — |
 | 0017 Dos servicios y agentes | 2 | Completa 0002 |
 | 0018 Canal local autenticado | 2 | — |
 | 0019 Captura en el escritorio seguro | 4 | — |
-| 0020 Confirmación con Face ID | 4 y 6 | Revisa 0013, que hoy exige a una persona en el PC |
+| ~~0020 Confirmación con Face ID~~ | — | Retirado: era para reiniciar y apagar |
 | 0021 Claves P-256 | 6 | Amplía 0004 |
 | 0022 IPv6, STUN y CGNAT | 5 | Revisa 0006 |
 

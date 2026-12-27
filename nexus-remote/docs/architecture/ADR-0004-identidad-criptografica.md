@@ -56,11 +56,9 @@ comparaciones en tiempo constante. **No se implementa ninguna primitiva criptogr
 
 ## Consecuencias
 
-- **Pendiente para producción:** la clave privada del host se guarda en un
-  archivo con permisos restringidos. En Windows eso no protege de otro proceso
-  del mismo usuario. Hay que cifrarla con DPAPI (`CryptProtectData` con ámbito
-  de usuario) antes de considerar el host listo. Está recogido como tarea de la
-  etapa 6 y avisado en la pantalla de Configuración del panel.
+- La clave privada del host se guarda cifrada con DPAPI, con ámbito de usuario
+  (`crates/keyvault`). Comprobado en Windows Server. No protege de otro programa
+  que corra con esa misma cuenta, y fuera de Windows queda sin cifrar.
 - Si se pierde el archivo de clave del host, todos los emparejamientos quedan
   inservibles y hay que repetirlos. Por eso, si el archivo existe pero está
   corrupto, el host **falla al arrancar** en lugar de generar una identidad

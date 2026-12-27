@@ -56,10 +56,10 @@ y se aplica, pasando por la comprobación de permisos del host.
 
 Dos matices que importan y que esta decisión no anticipaba:
 
-- **Lo comprobado es el bucle local**, donde los dos extremos están en la misma
-  máquina y hay camino directo. El relay TURN y el atravesamiento de NAT entre
-  dos redes distintas están escritos pero sin ejecutar contra un despliegue
-  real. En el panel figuran como *Sin probar*, no como terminados.
+- **Lo comprobado es el camino directo**: en la misma máquina y entre dos redes
+  simuladas con sus routers. El relay TURN está escrito y nunca se ha ejecutado,
+  y nadie ha probado desde una red móvil real. En el panel, la conexión entre
+  redes figura como *Sin probar*.
 - **Que el TURN no pueda descifrar no basta**, porque el servidor de
   señalización reenvía la huella DTLS y podría sustituirla. Eso lo cierra
   [ADR-0009](ADR-0009-atadura-de-sesion.md), que es consecuencia directa de

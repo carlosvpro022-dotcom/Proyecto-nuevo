@@ -11,6 +11,10 @@ Significado de cada estado:
 - **Sin probar**: escrito y compilado; nadie lo ha visto funcionar.
 - **Pendiente**: no existe.
 
+> **Al terminar la fase 1** (27 de diciembre de 2026) quedan resueltos P-03, P-04, P-05,
+> P-12, P-14, P-16, P-17, P-18, P-20 y P-22. El resto de este documento describe el
+> estado **anterior** y se conserva como punto de comparación.
+
 ## 1. Diagnóstico general
 
 La base es buena y no hace falta rehacer nada. La identidad, el emparejamiento, el
@@ -156,8 +160,9 @@ ningún servidor de pago**. La excepción es que el operador comparta la IP (CGN
 que una red concreta bloquee UDP. En ese orden:
 
 1. Pedir al operador una IP pública. A menudo es gratis o cuesta poco.
-2. Un TURN gestionado. Cloudflare regala 1.000 GB al mes; retransmite cifrado, sin
-   ver el contenido. La señalización también tendría que salir del PC.
+2. Un TURN gestionado, que retransmite cifrado, sin ver el contenido. (Aquí decía que
+   Cloudflare regala 1.000 GB al mes. Sus páginas no coinciden: hay que verlo en la
+   cuenta antes de contar con ello.) La señalización también tendría que salir del PC.
 3. Un servidor pequeño propio con señalización y Coturn.
 
 Límite de tener el servidor en el propio PC: si se apaga, no se puede encender desde

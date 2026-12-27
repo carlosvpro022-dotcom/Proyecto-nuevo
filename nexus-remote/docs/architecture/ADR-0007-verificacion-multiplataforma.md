@@ -69,11 +69,13 @@ Un booleano «funciona / no funciona» no basta para describir esto, así que
 | `unverified` | Escrito y compilado, **nunca ejecutado en su entorno real** | 2 |
 | `pending` | Todavía no implementado | — |
 
-El panel los muestra con colores distintos y el aviso correspondiente. Cuatro
+El panel los muestra con colores distintos y el aviso correspondiente. Varias
 pruebas lo sostienen:
 
-- `nada_de_la_etapa_2_se_declara_probado` impide marcar como probado código de
-  Windows que nadie ha ejecutado en Windows.
+- `lo_probado_en_windows_dice_donde_y_que_falta` obliga a decir que lo de Windows
+  se ha visto en Windows Server, y qué falta por ver en el PC del propietario.
+- `lo_que_nadie_ha_visto_funcionar_entero_no_se_declara_probado` impide dar por
+  probados el vídeo en un iPhone, el portapapeles y la energía.
 - `lo_que_depende_de_un_despliegue_no_se_declara_probado` hace lo mismo con la
   conexión entre redes distintas.
 - `lo_que_el_servidor_rechaza_figura_como_pendiente` evita anunciar como

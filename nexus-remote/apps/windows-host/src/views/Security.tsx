@@ -85,25 +85,48 @@ const IMPLEMENTED = [
   },
   {
     name: "Historial de conexiones",
-    detail: "Cada sesion queda registrada con su dispositivo, su duracion y su motivo de cierre.",
+    detail:
+      "Cada sesion queda registrada con su dispositivo, su duracion y su motivo de cierre, " +
+      "y tambien los intentos que no entran. Borrar un dispositivo no borra lo que hizo.",
     module: "host::store",
+  },
+  {
+    name: "Revocacion inmediata",
+    detail:
+      "Revocar un dispositivo corta la sesion que tenga abierta. Quitarle un permiso " +
+      "detiene en el momento lo que dependia de el.",
+    module: "host::runtime",
+  },
+  {
+    name: "Los desconocidos no llegan a este PC",
+    detail:
+      "El servidor solo deja pasar a los dispositivos que este PC conoce, y al que trae el " +
+      "enlace de un emparejamiento abierto. Este PC lo vuelve a comprobar todo.",
+    module: "nexus-signaling::enrollment",
+  },
+  {
+    name: "Clave privada cifrada en el disco",
+    detail:
+      "Con DPAPI, la boveda de Windows, atada a su cuenta. Fuera de Windows la clave queda " +
+      "en un archivo sin cifrar.",
+    module: "nexus-keyvault",
   },
 ];
 
 /** Lo que falta, dicho sin rodeos. */
 const PENDING = [
   {
-    name: "Cifrado de la clave privada del host",
+    name: "Face ID al abrir la aplicacion del telefono",
     detail:
-      "Se protege con DPAPI, la boveda de Windows, pero falta ejecutarlo en un Windows " +
-      "de verdad. En otros sistemas la clave queda en un archivo sin cifrar.",
-    stage: 6,
+      "Necesita el cliente nativo. Con el cliente web, quien tenga un telefono emparejado y " +
+      "desbloqueado puede entrar: si lo pierde, revoquelo en Mis dispositivos.",
+    stage: 4,
   },
   {
     name: "TLS en la senalizacion, comprobado en un despliegue",
     detail:
-      "El servidor delega el TLS en un proxy inverso. La configuracion esta escrita, " +
-      "pero nadie la ha desplegado todavia: hace falta un dominio y un certificado.",
+      "Funciona en las pruebas con un certificado propio. Falta verlo con su dominio y un " +
+      "certificado de Let's Encrypt.",
     stage: 3,
   },
   {
@@ -156,7 +179,7 @@ export function Security({
         <div className="stat">
           <span className="stat__label">Intentos fallidos</span>
           <span className="stat__value">—</span>
-          <span className="stat__note">El servidor los cuenta; falta traerlos aqui</span>
+          <span className="stat__note">Los de sus dispositivos, en Historial</span>
         </div>
       </div>
 

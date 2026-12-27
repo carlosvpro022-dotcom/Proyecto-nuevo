@@ -200,6 +200,9 @@ impl From<PermissionProfile> for PermissionSet {
 #[serde(rename_all = "snake_case")]
 pub enum FeatureState {
     /// Implementada y probada ejecutandola. Nivel 1.
+    ///
+    /// Lo de Windows se prueba en maquinas con Windows Server; no es lo mismo
+    /// que el PC del propietario, y el detalle de cada funcion lo dice.
     Working,
     /// Implementada y compilada para Windows, pero **nunca ejecutada alli**.
     /// Nivel 2: el compilador verifico tipos y firmas, no el comportamiento.
@@ -457,7 +460,7 @@ fn fundacion() -> Vec<FeatureStatus> {
             label: "Identidad criptografica del host",
             state: Working,
             stage: 1,
-            detail: "Par Ed25519 propio, persistente entre arranques. El formato cifrado y la migracion de una clave antigua estan probados; la llamada a DPAPI que cifra en Windows esta compilada pero sin ejecutar alli (ver «Bloquear, reiniciar y apagar»).",
+            detail: "Par Ed25519 propio, persistente entre arranques. En Windows se guarda cifrada con DPAPI, comprobado en Windows Server.",
         },
         FeatureStatus {
             key: "pairing",
@@ -471,7 +474,7 @@ fn fundacion() -> Vec<FeatureStatus> {
             label: "Dispositivos autorizados y revocacion",
             state: Working,
             stage: 1,
-            detail: "Lista blanca en SQLite con permisos por dispositivo.",
+            detail: "Lista blanca en SQLite con permisos por dispositivo. Revocar corta la sesion abierta en menos de un segundo, y cambiar los permisos le afecta al momento.",
         },
         FeatureStatus {
             key: "system_info",
@@ -485,29 +488,29 @@ fn fundacion() -> Vec<FeatureStatus> {
 
 /// Etapa 2: el motor de captura y control de Windows.
 fn motor_de_windows() -> Vec<FeatureStatus> {
-    use FeatureState::Unverified;
+    use FeatureState::Working;
 
     vec![
         FeatureStatus {
             key: "monitors",
             label: "Deteccion de monitores",
-            state: Unverified,
+            state: Working,
             stage: 2,
-            detail: "Implementada con EnumDisplayMonitors, GetDpiForMonitor y                      EnumDisplaySettingsW. Compila para Windows; falta ejecutarla en un PC real.",
+            detail: "Resolucion, posicion y escala, leidas en Windows Server con una pantalla. Falta verla con varias y en este PC.",
         },
         FeatureStatus {
             key: "capture",
             label: "Captura de pantalla",
-            state: Unverified,
+            state: Working,
             stage: 2,
-            detail: "Implementada con Windows Graphics Capture y Direct3D 11. Compila para                      Windows; falta comprobar los fotogramas en un PC real.",
+            detail: "Windows Graphics Capture y Direct3D 11, a 29 imagenes por segundo en Windows Server. Falta medirla en este PC y con pantallas grandes.",
         },
         FeatureStatus {
             key: "input",
             label: "Control de raton y teclado",
-            state: Unverified,
+            state: Working,
             stage: 2,
-            detail: "Implementada con SendInput, con tabla de teclas y coordenadas absolutas                      probadas aparte. Compila para Windows; falta comprobarla en un PC real.",
+            detail: "SendInput. En Windows Server el cursor va al punto pedido, y un clic y un texto con acentos llegan a otra ventana. Falta comprobarlo en este PC. No llega a las ventanas abiertas como administrador.",
         },
     ]
 }
@@ -536,9 +539,7 @@ fn comunicacion() -> Vec<FeatureStatus> {
             label: "Atender sesiones",
             state: Working,
             stage: 3,
-            detail: "El host se conecta solo, decide cada peticion contra su registro de \
-                     dispositivos, comprueba quien hay al otro lado y sirve el canal de \
-                     control. Probado con un controlador real contra el bucle del producto.",
+            detail: "El host decide cada peticion contra su registro, comprueba quien hay al otro lado y sirve la sesion. Una sesion abierta sigue aunque se caiga el servidor, y se puede cortar desde el Panel.",
         },
         FeatureStatus {
             key: "session_binding",
@@ -561,16 +562,15 @@ fn comunicacion() -> Vec<FeatureStatus> {
             label: "Conexion entre redes distintas con relay",
             state: Unverified,
             stage: 3,
-            detail: "El codigo esta escrito y probado en bucle local, donde ICE encuentra camino                      directo. Falta desplegar el servidor con dominio y certificado, y un Coturn                      en marcha, para comprobarlo entre dos redes de verdad.",
+            detail: "Comprobada entre dos redes simuladas, por camino directo y con el puerto abierto. Falta hacerlo desde una red movil de verdad, con su router y su dominio. El relay TURN nunca se ha ejecutado.",
         },
     ]
 }
 
 /// Etapa 5: las funciones de la sesion mas alla del escritorio.
 ///
-/// Ya no estan todas pendientes: la transferencia de archivos funciona y se
-/// prueba moviendo archivos de verdad por el canal cifrado. Las demas siguen
-/// esperando.
+/// El estado es el de la funcion entera, con alguien usandola desde un
+/// dispositivo: por eso el portapapeles sigue sin darse por probado.
 fn funciones_avanzadas() -> Vec<FeatureStatus> {
     use FeatureState::{Pending, Unverified, Working};
 
@@ -582,7 +582,7 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
             // es el de un iPhone.
             state: Unverified,
             stage: 5,
-            detail: "Un navegador ve la pantalla y la controla con raton, dedo y teclado, comprobado en Chromium contra este mismo programa. Falta ejecutarlo en un PC con Windows, donde los pixeles vienen de la pantalla de verdad, y en un iPhone.",
+            detail: "Un navegador ve la pantalla de un Windows Server y la controla con raton y teclado. Falta un iPhone de verdad, y este PC.",
         },
         FeatureStatus {
             key: "audio",
@@ -610,7 +610,7 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
             // se han compilado en cruce, nunca ejecutado en Windows.
             state: Unverified,
             stage: 5,
-            detail: "Leer y escribir el portapapeles funciona; un texto que no quepa se rechaza en lugar de recortarse. Falta ejecutarlo en Windows.",
+            detail: "Escribirlo se ha comprobado en Windows Server; un texto que no quepa se rechaza en lugar de recortarse. Falta un cliente que lo use.",
         },
         FeatureStatus {
             key: "power",
@@ -622,7 +622,7 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
             // apaga nada.
             state: Unverified,
             stage: 5,
-            detail: "Reiniciar y apagar exigen que alguien lo apruebe en este PC: el token que recibe quien lo pide no vale hasta entonces. Faltan ejecutar las llamadas al sistema en Windows.",
+            detail: "Bloquear se ha comprobado en Windows Server. Reiniciar y apagar estan excluidos por decision del propietario: no se van a ampliar. Falta decidir si se retira lo que ya habia, que exige aprobarlo en este PC y nunca se ha ejecutado.",
         },
     ]
 }
@@ -1175,11 +1175,11 @@ mod tests {
 
             match feature.state {
                 // "Probado" solo vale para lo que se puede ejecutar y comprobar
-                // donde se escribe. El codigo de Windows (etapa 2) y el de
-                // Apple (etapa 4) necesitan hardware que no esta aqui, de modo
-                // que nunca pueden declararse probados por esta via.
+                // alguna vez. El codigo de Windows se ejecuta en cada cambio en
+                // maquinas con Windows Server; el de Apple (etapa 4) necesita
+                // hardware que no hay.
                 FeatureState::Working => assert!(
-                    feature.stage != 2 && feature.stage != 4,
+                    feature.stage != 4,
                     "{} dice estar probado, pero la etapa {} necesita hardware                      que no esta en el entorno de desarrollo",
                     feature.key,
                     feature.stage
@@ -1196,22 +1196,30 @@ mod tests {
     }
 
     #[test]
-    fn nada_de_la_etapa_2_se_declara_probado() {
-        // Es la salvaguarda contra el error mas facil de cometer: marcar como
-        // terminado codigo de Windows que nunca se ha ejecutado en Windows.
+    fn lo_probado_en_windows_dice_donde_y_que_falta() {
+        // Que funcione en una maquina de GitHub no es que funcione en el PC del
+        // propietario, y quien lo lee tiene que poder distinguirlo.
         for feature in feature_matrix().iter().filter(|f| f.stage == 2) {
-            assert_eq!(
-                feature.state,
-                FeatureState::Unverified,
-                "{} no puede declararse probado sin ejecutarlo en Windows",
-                feature.key
-            );
             assert!(
-                feature.detail.contains("falta") || feature.detail.contains("Falta"),
-                "{} deberia decir que falta comprobarlo: {}",
+                feature.detail.contains("Windows Server")
+                    && feature.detail.contains("Falta")
+                    && feature.detail.contains("este PC"),
+                "{} debe decir donde se probo y que falta: {}",
                 feature.key,
                 feature.detail
             );
+        }
+    }
+
+    #[test]
+    fn lo_que_nadie_ha_visto_funcionar_entero_no_se_declara_probado() {
+        // Imagen en un iPhone, y energia: nunca se han ejecutado enteras.
+        for key in ["video", "clipboard", "power"] {
+            let feature = feature_matrix()
+                .into_iter()
+                .find(|f| f.key == key)
+                .expect("debe figurar");
+            assert_eq!(feature.state, FeatureState::Unverified, "{key}");
         }
     }
 

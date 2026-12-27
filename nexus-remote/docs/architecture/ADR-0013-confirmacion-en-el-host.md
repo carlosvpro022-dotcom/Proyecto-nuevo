@@ -2,6 +2,10 @@
 
 **Estado:** aceptada · **Fecha:** 2026-11-04
 
+> **27 de diciembre de 2026.** El propietario ha excluido del proyecto reiniciar y
+> apagar a distancia. Este mecanismo no se ampliará. Lo que ya estaba escrito sigue
+> exigiendo una aprobación en el PC, y queda por decidir si se retira.
+
 ## Contexto
 
 Reiniciar y apagar son las dos operaciones más destructivas del protocolo. Un

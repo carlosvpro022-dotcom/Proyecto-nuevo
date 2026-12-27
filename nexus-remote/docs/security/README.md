@@ -7,6 +7,7 @@
 | Qué protege el sistema y por qué así | [ADR-0004](../architecture/ADR-0004-identidad-criptografica.md) |
 | Qué ve y qué no ve el servidor | [ADR-0003](../architecture/ADR-0003-transporte-webrtc.md) |
 | A qué parte del disco puede llegar un dispositivo | [ADR-0012](../architecture/ADR-0012-transferencia-de-archivos.md) |
+| Por qué una sesión abierta no depende del servidor | [ADR-0016](../architecture/ADR-0016-sesion-independiente-del-servidor.md) |
 | Por qué apagar el PC exige que alguien esté delante | [ADR-0013](../architecture/ADR-0013-confirmacion-en-el-host.md) |
 | Cómo se endurece el despliegue | [guía de despliegue, §10](../deployment/despliegue.md) |
 | Estado actual, medida a medida | Pantalla **Seguridad** del panel del host |
@@ -19,11 +20,26 @@ código.
 
 Está en la misma pantalla del panel, y aquí por escrito:
 
-| Pendiente | Etapa | Riesgo mientras tanto |
-| --- | --- | --- |
-| Medios cifrados extremo a extremo en marcha | 3 | DTLS-SRTP está elegido pero no hay sesión todavía |
-| TLS de la señalización probado de extremo a extremo | 3 | El despliegue está escrito pero no ejecutado |
-| Revisión de seguridad del sistema en marcha | 6 | Nada se ha probado contra un sistema funcionando |
+| Pendiente | Riesgo mientras tanto |
+| --- | --- |
+| Face ID al abrir la aplicación, con la clave en el Secure Enclave | Quien tenga un teléfono emparejado y desbloqueado puede entrar. Se remedia revocándolo en el PC, que corta también la sesión abierta |
+| TLS con un dominio y un certificado reales | Se ha comprobado con un certificado propio, no con Let's Encrypt |
+| TURN | Escrito y nunca ejecutado. No es obligatorio |
+| Revisión de seguridad por alguien ajeno | Nadie de fuera ha mirado el sistema |
+
+### Quién llega hasta el PC
+
+El servidor para a los dispositivos que el PC no conoce antes de que lleguen
+([ADR-0015](../architecture/ADR-0015-lista-de-conocidos.md)). No sustituye a
+ninguna comprobación del PC. Los intentos de un dispositivo **revocado** sí llegan,
+se rechazan y quedan en el historial; los de desconocidos quedan en el registro del
+servidor.
+
+### Qué pasa al revocar
+
+La sesión abierta se corta en menos de un segundo y se sueltan las teclas y los
+botones que estuvieran pulsados. Funciona aunque el servidor esté caído. Quitar un
+solo permiso detiene lo que dependía de él y deja lo demás.
 
 ### Sobre la clave privada del host
 

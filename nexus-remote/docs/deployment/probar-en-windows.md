@@ -1,9 +1,9 @@
 # Probar en Windows: qué comprobar y en qué orden
 
-Hay una cantidad importante de código escrito para Windows que **nadie ha
-ejecutado en Windows**: el compilador verificó tipos, nombres de API y firmas
-mediante compilación en cruce, pero no el comportamiento. Eso es lo que esta
-sesión convierte en verificado.
+El programa se ejecuta en cada cambio en máquinas con **Windows Server**: captura,
+ratón, teclado, cifrado de la clave y el recorrido completo. Lo que nadie ha visto
+todavía es **su PC**, con su tarjeta gráfica, sus monitores y su escala. Eso es lo
+que se comprueba aquí.
 
 El orden importa: cada paso depende del anterior. Si uno falla, los siguientes
 no dicen nada útil.
@@ -18,8 +18,8 @@ no dicen nada útil.
 > carpeta con la aplicación, el servidor y la página. Se descomprime en el PC, se
 > abre `iniciar.bat` y se siguen los pasos de `LEAME.txt`: el navegador del propio
 > PC hace de teléfono, sin dominio ni puertos abiertos. Comprueba la captura, el
-> ratón y el teclado de verdad. El servidor y la página se han probado con Wine;
-> la ventana de la aplicación, no.
+> ratón y el teclado de verdad. Ese mismo paquete se usa en un Windows Server antes de
+> entregarlo.
 
 ## Sin instalar nada: el `.exe`
 

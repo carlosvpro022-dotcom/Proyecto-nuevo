@@ -114,10 +114,9 @@ export function Dashboard({
 
       {sinProbar > 0 && (
         <Notice tone="warn">
-          <strong>{sinProbar} funciones estan escritas pero sin comprobar.</strong> El
-          codigo de captura y control de Windows compila para su plataforma, pero
-          todavia no se ha ejecutado en un PC con Windows. Hasta entonces no se debe
-          dar por bueno.
+          <strong>{sinProbar} funciones estan escritas pero sin comprobar enteras.</strong>{" "}
+          Abajo dice que falta en cada una. Hasta entonces no se deben dar por
+          buenas.
         </Notice>
       )}
 
@@ -126,7 +125,7 @@ export function Dashboard({
         hint={
           `${probadas} de ${features.length} probadas ejecutandolas` +
           (sinProbar > 0
-            ? `, ${sinProbar} escritas para Windows pero sin ejecutar alli todavia.`
+            ? `, ${sinProbar} escritas y sin comprobar enteras.`
             : ".")
         }
       >

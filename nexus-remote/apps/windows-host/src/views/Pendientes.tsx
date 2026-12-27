@@ -115,9 +115,9 @@ export function Files({
 
       <Card title="Lo que todavia no hay">
         <Notice tone="warn">
-          Falta el cliente de iPhone y iPad desde el que explorar estas
-          carpetas, que es la etapa 4 y necesita un Mac con Xcode. El motor del
-          lado del host ya esta, pero sin cliente no hay nada que lo use.
+          Falta desde donde explorar estas carpetas: el cliente web todavia no
+          tiene esa pantalla y el de iPhone y iPad no existe. El motor de este
+          lado ya esta, pero sin cliente no hay nada que lo use.
         </Notice>
         <ul style={{ marginTop: "var(--space-4)", color: "var(--text-secondary)" }}>
           <li>Sobrescribir un archivo, pidiendo confirmacion en este PC.</li>
