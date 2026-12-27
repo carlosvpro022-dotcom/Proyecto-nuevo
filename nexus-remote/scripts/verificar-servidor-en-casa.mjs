@@ -34,7 +34,9 @@ const { chromium } = cargar('playwright');
 const [pwsh, caddy] = process.argv.slice(2).map((r) => resolve(r));
 if (!pwsh || !caddy) throw new Error('uso: verificar-servidor-en-casa.mjs <pwsh> <caddy>');
 const RAIZ = resolve(import.meta.dirname, '..');
-const NOMBRE = 'prueba.localhost';
+// `verificar-dos-redes.sh` ejecuta esto con el navegador detras de otro router.
+const DOS_REDES = Boolean(process.env.NEXUS_NAVEGADOR);
+const NOMBRE = DOS_REDES ? 'casa.test' : 'prueba.localhost';
 await lookup(NOMBRE).catch(() => {
   throw new Error(`falta la linea "127.0.0.1 ${NOMBRE}" en /etc/hosts`);
 });
@@ -83,10 +85,10 @@ const parar = async (p, senal = 'SIGTERM') => {
 };
 const ps = (guion, ...args) => ['-NoProfile', '-File', join(carpeta, guion), ...args];
 const iniciar = () => lanzar(pwsh, ps('iniciar-servidor.ps1', '-SinAplicacion'));
-const host = (testigo) => lanzar(join(RAIZ, 'target/debug/examples/host_de_pruebas'), [], {
+const host = (testigo, nombre = NOMBRE) => lanzar(join(RAIZ, 'target/debug/examples/host_de_pruebas'), [], {
   NEXUS_PRUEBAS_SERVIDOR: 'ws://127.0.0.1:8443/v1/signaling',
   NEXUS_PRUEBAS_DATOS: join(carpeta, 'datos-del-host'),
-  NEXUS_PRUEBAS_NOMBRE: NOMBRE,
+  ...(nombre ? { NEXUS_PRUEBAS_NOMBRE: nombre } : {}),
   ...(testigo ? { NEXUS_PRUEBAS_TESTIGO: testigo } : {}),
 });
 /** Los procesos de esta carpeta, para tirar uno como si se hubiera caido. */
@@ -118,14 +120,14 @@ try {
   comprobar(!enDisco.some((t) => t.includes(testigo)), 'que no queda en claro en ningun archivo');
   // Sin esto Caddy instalaria su autoridad de pruebas en esta maquina.
   const archivoCaddy = join(carpeta, 'datos/Caddyfile');
-  writeFileSync(archivoCaddy, readFileSync(archivoCaddy, 'utf8').replace('admin off', 'admin off\n\tskip_install_trust'));
+  writeFileSync(archivoCaddy, readFileSync(archivoCaddy, 'utf8').replace('admin off', 'admin off\n\tskip_install_trust\n\tlocal_certs'));
 
   console.log('Primera vez');
   let servidor = iniciar();
   comprobar(await hasta(salud), 'el servidor se pone en marcha');
   let pc = host(testigo);
   await pc.espera('{');
-  navegador = await chromium.launch({ args: ['--no-sandbox'] });
+  navegador = await chromium.launch({ args: ['--no-sandbox'], executablePath: process.env.NEXUS_NAVEGADOR });
   const contexto = await navegador.newContext({ ignoreHTTPSErrors: true });
   const page = await contexto.newPage();
   page.on('pageerror', (e) => comprobar(false, `error en la pagina: ${e.message}`));
@@ -145,7 +147,32 @@ try {
   const fotogramas = () => page.evaluate(() => globalThis.nexus?.fotogramas() ?? 0);
   const hayImagen = await hasta(async () => (await fotogramas()) > 0);
   comprobar(hayImagen, 'el telefono ve la pantalla entrando por el nombre publico');
-  if (!hayImagen) console.log(pc.lineas.join('\n'), await page.evaluate(() => globalThis.nexus?.error));
+  if (!hayImagen) console.log(pc.lineas.filter((l) => !/rtc_/.test(l)).join('\n'), await page.evaluate(() => globalThis.nexus?.error));
+
+  if (!DOS_REDES) {
+    console.log('La prueba en el propio PC, sin nombre publico (iniciar.bat)');
+    await parar(pc, 'SIGKILL');
+    pc = host(null, null);
+    await pc.espera('{');
+    await pc.espera('! [host] Available');
+    pc.ordenar('emparejar');
+    const local = await contexto.newPage();
+    await local.goto(await pc.espera('ENLACE '));
+    comprobar(local.url().startsWith('http://127.0.0.1:8443/'), 'el enlace es el de este PC');
+    pc.ordenar(`autorizar ${(await pc.espera('PIDE ')).split(' ')[1]}`);
+    await pc.espera('LLAMA ');
+    pc.ordenar('aceptar');
+    const seVe = await hasta(async () => (await local.evaluate(() => globalThis.nexus?.fotogramas() ?? 0)) > 0, 10_000);
+    comprobar(seVe, 'el navegador de este PC ve la pantalla');
+    if (!seVe) {
+      console.log(pc.lineas.join('\n'));
+      console.log(await local.evaluate(async () => [globalThis.nexus.error, globalThis.nexus.pasos, JSON.stringify(await globalThis.nexus.diagnostico?.())]));
+    }
+    await local.close();
+    await parar(pc, 'SIGKILL');
+    pc = host(null);
+    await pc.espera('! [host] Available');
+  }
 
   console.log('Se cae el servidor');
   const [antes] = pidDe('nexus-signaling.exe');

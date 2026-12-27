@@ -34,7 +34,7 @@
 //! `nexus_security::binding`. Sin ese paso, un servidor de senalizacion
 //! comprometido podria sustituir una huella y colocarse en medio.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bytes::BytesMut;
@@ -55,10 +55,9 @@ use webrtc::media_stream::track_local::static_sample::TrackLocalStaticSample;
 use webrtc::media_stream::track_remote::{TrackRemote, TrackRemoteEvent};
 use webrtc::peer_connection::{
     MediaEngine, PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler,
-    RTCConfiguration, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceCandidateType,
-    RTCIceGatheringState, RTCIceServer, RTCIceTransportPolicy, RTCPeerConnectionIceEvent,
-    RTCPeerConnectionState, RTCSessionDescription, Registry, SettingEngineBuilder,
-    register_default_interceptors,
+    RTCConfiguration, RTCConfigurationBuilder, RTCIceCandidateInit, RTCIceGatheringState,
+    RTCIceServer, RTCIceTransportPolicy, RTCPeerConnectionIceEvent, RTCPeerConnectionState,
+    RTCSessionDescription, Registry, register_default_interceptors,
 };
 
 use crate::error::{TransportError, TransportResult};
@@ -138,7 +137,7 @@ pub struct NetworkOptions {
     /// el host admite de todos modos: un escritorio, una sesion.
     pub udp_port: u16,
 
-    /// Direccion publica que anunciar en lugar de la local.
+    /// Direccion publica que anunciar ademas de las locales.
     ///
     /// Cuando el equipo esta detras de un router con el puerto abierto, la
     /// direccion que ve de si mismo es privada y no le sirve de nada al otro
@@ -148,13 +147,19 @@ pub struct NetworkOptions {
     /// Si la direccion cambia (una IP domestica cambia), hay que volver a
     /// abrir la conexion con la nueva.
     pub public_ip: Option<String>,
+
+    /// Si el otro extremo esta en esta misma maquina.
+    ///
+    /// Solo entonces se admite una conexion que no podria llegar a otra red. Es
+    /// la prueba que se hace en un PC antes de abrir ningun puerto.
+    pub same_machine: bool,
 }
 
 impl NetworkOptions {
     /// Indica si hay algo que configurar mas alla de lo normal.
     #[must_use]
     pub const fn is_default(&self) -> bool {
-        self.udp_port == 0 && self.public_ip.is_none()
+        self.udp_port == 0 && self.public_ip.is_none() && !self.same_machine
     }
 
     /// Direccion de escucha que corresponde a estas opciones.
@@ -206,6 +211,51 @@ pub async fn resolve_public_ip(endpoint: &str) -> TransportResult<String> {
                 "{endpoint} no resuelve a ninguna direccion IPv4"
             ))
         })
+}
+
+/// El mismo candidato, visto desde fuera del router.
+///
+/// La biblioteca tiene un ajuste para esto (`with_nat_1to1_ips`), pero la
+/// version que se usa lo guarda y no lo aplica: el otro extremo solo recibia
+/// direcciones privadas y desde otra red no conectaba nunca. Lo comprueba
+/// `scripts/verificar-dos-redes.sh`.
+///
+/// Se anade al candidato local, no lo sustituye: dentro de casa el camino corto
+/// sigue siendo el primero que se prueba.
+///
+/// `None` si el candidato no es de una interfaz propia por UDP e IPv4, que es lo
+/// que reenvia un router.
+fn seen_from_outside(candidate: &str, public_ip: std::net::Ipv4Addr) -> Option<(u16, String)> {
+    let mut fields: Vec<&str> = candidate.split_whitespace().collect();
+    let [
+        foundation,
+        _,
+        transport,
+        priority,
+        address,
+        port,
+        "typ",
+        "host",
+        ..,
+    ] = fields[..]
+    else {
+        return None;
+    };
+    if !transport.eq_ignore_ascii_case("udp") || address.parse::<std::net::Ipv4Addr>().is_err() {
+        return None;
+    }
+    let port = port.parse().ok()?;
+    let foundation = format!("{foundation}9");
+    let priority = priority
+        .parse::<u32>()
+        .ok()?
+        .saturating_sub(1 << 8)
+        .to_string();
+    let public_ip = public_ip.to_string();
+    fields[0] = &foundation;
+    fields[3] = &priority;
+    fields[4] = &public_ip;
+    Some((port, fields.join(" ")))
 }
 
 /// Papel del extremo en la negociacion.
@@ -414,11 +464,14 @@ fn reliable_channel() -> RTCDataChannelInit {
 }
 
 /// Recibe los eventos de la biblioteca y los pasa a nuestra cola.
-#[derive(Clone)]
 struct Bridge {
     events: mpsc::Sender<PeerEvent>,
     channels: ChannelMap,
     remote_screen: RemoteScreen,
+    /// Direccion con la que se ve este equipo desde fuera, si la hay.
+    public_ip: Option<std::net::Ipv4Addr>,
+    /// Puertos ya anunciados con esa direccion.
+    announced: Mutex<HashSet<u16>>,
 }
 
 #[async_trait::async_trait]
@@ -428,13 +481,23 @@ impl PeerConnectionEventHandler for Bridge {
             tracing::warn!("un candidato ICE propio no se pudo serializar");
             return;
         };
-        let _ = self
-            .events
-            .send(PeerEvent::LocalCandidate {
-                candidate: init.candidate,
-                sdp_mid: init.sdp_mid,
-            })
-            .await;
+        let mut candidates = vec![init.candidate];
+        if let Some(ip) = self.public_ip
+            && let Some((port, line)) = seen_from_outside(&candidates[0], ip)
+            // Con un puerto fijo, todas las interfaces se ven igual desde fuera.
+            && self.announced.lock().await.insert(port)
+        {
+            candidates.push(line);
+        }
+        for candidate in candidates {
+            let _ = self
+                .events
+                .send(PeerEvent::LocalCandidate {
+                    candidate,
+                    sdp_mid: init.sdp_mid.clone(),
+                })
+                .await;
+        }
     }
 
     async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
@@ -728,13 +791,24 @@ impl PeerSession {
         // direccion publica propia porque tiene un puerto abierto. Sin
         // ninguna de las dos cosas solo funcionaria dentro de la misma red, y
         // eso es justo el fallo que este proyecto no debe tener.
-        if !ice.supports_remote_networks() && network.public_ip.is_none() {
+        if !ice.supports_remote_networks() && network.public_ip.is_none() && !network.same_machine {
             return Err(TransportError::InvalidIceConfiguration(
                 "sin servidores STUN o TURN, y sin una direccion publica propia, \
                  la conexion solo funcionaria dentro de la misma red"
                     .to_owned(),
             ));
         }
+
+        let public_ip = network
+            .public_ip
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| {
+                TransportError::InvalidIceConfiguration(
+                    "la direccion publica tiene que ser una IPv4".to_owned(),
+                )
+            })?;
 
         let (sender, events) = mpsc::channel(EVENT_QUEUE_DEPTH);
         let channels: ChannelMap = Arc::new(Mutex::new(HashMap::new()));
@@ -743,6 +817,8 @@ impl PeerSession {
             events: sender.clone(),
             channels: Arc::clone(&channels),
             remote_screen: Arc::clone(&remote_screen),
+            public_ip,
+            announced: Mutex::default(),
         };
 
         // El motor de medios no hace falta para los canales de datos, pero se
@@ -759,20 +835,11 @@ impl PeerSession {
                 KeyframeRequests::new(sender.clone()),
             );
 
-        let mut settings = SettingEngineBuilder::new();
-        if let Some(ip) = &network.public_ip {
-            // Se anuncia como candidato "host" y no "srflx" porque desde fuera
-            // esa direccion es alcanzable directamente: hay un puerto abierto
-            // que lleva hasta aqui.
-            settings = settings.with_nat_1to1_ips(vec![ip.clone()], RTCIceCandidateType::Host);
-        }
-
         let builder = PeerConnectionBuilder::new()
             .with_configuration(rtc_configuration(ice))
             .with_media_engine(media_engine)
             .with_interceptor_registry(registry)
             .with_handler(Arc::new(bridge))
-            .with_setting_engine(settings.build())
             // Sin esto el envio no espera nunca y un archivo grande se
             // acumularia entero en memoria. Ver SEND_BUFFER_LIMIT_BYTES.
             .with_data_channel_send_buffer_limit(SEND_BUFFER_LIMIT_BYTES)
@@ -1126,7 +1193,7 @@ mod tests {
         // puede reenviar porque no se sabe cual sera.
         let opciones = NetworkOptions {
             udp_port: 51_820,
-            public_ip: None,
+            ..NetworkOptions::default()
         };
         assert_eq!(opciones.bind_address(), "0.0.0.0:51820");
         assert!(!opciones.is_default());
@@ -1135,8 +1202,8 @@ mod tests {
     #[test]
     fn declarar_una_ip_publica_no_es_la_configuracion_normal() {
         let opciones = NetworkOptions {
-            udp_port: 0,
             public_ip: Some("198.51.100.7".to_owned()),
+            ..NetworkOptions::default()
         };
         assert!(!opciones.is_default());
     }
@@ -1148,7 +1215,7 @@ mod tests {
         // que quede comprobada para que nadie la descubra en produccion.
         let opciones = NetworkOptions {
             udp_port: 45_671,
-            public_ip: None,
+            ..NetworkOptions::default()
         };
         let primera = PeerSession::open_with(
             &IceConfiguration::new(vec![stun()]),
@@ -1225,6 +1292,77 @@ mod tests {
         );
     }
 
+    #[test]
+    fn desde_fuera_solo_se_ve_lo_que_reenvia_el_router() {
+        let ip = std::net::Ipv4Addr::new(198, 51, 100, 7);
+        assert_eq!(
+            seen_from_outside(
+                "candidate:607854466 1 udp 2130706431 192.168.1.50 51820 typ host",
+                ip
+            ),
+            Some((
+                51_820,
+                "candidate:6078544669 1 udp 2130706175 198.51.100.7 51820 typ host".to_owned()
+            ))
+        );
+        for otro in [
+            "candidate:1 1 udp 2130706431 fe80::1 51820 typ host",
+            "candidate:1 1 tcp 2130706431 192.168.1.50 9 typ host tcptype active",
+            "candidate:1 1 udp 1694498815 203.0.113.9 5000 typ srflx raddr 0.0.0.0 rport 0",
+            "",
+        ] {
+            assert_eq!(seen_from_outside(otro, ip), None, "{otro}");
+        }
+    }
+
+    #[tokio::test]
+    async fn la_direccion_publica_se_anuncia_de_verdad_y_una_vez() {
+        // Guardarla no basta: durante un tiempo se guardaba y no salia de aqui.
+        let mut sesion = PeerSession::open_with(
+            &IceConfiguration::new(vec![]),
+            PeerRole::Offerer,
+            &NetworkOptions {
+                udp_port: 45_672,
+                public_ip: Some("198.51.100.7".to_owned()),
+                same_machine: false,
+            },
+        )
+        .await
+        .expect("abre");
+        sesion.create_offer().await.expect("oferta");
+        let mut publicos = Vec::new();
+        while let Ok(Some(evento)) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), sesion.next_event()).await
+        {
+            match evento {
+                PeerEvent::LocalCandidate { candidate, .. }
+                    if candidate.contains(" 198.51.100.7 45672 ") =>
+                {
+                    publicos.push(candidate);
+                }
+                PeerEvent::GatheringComplete => break,
+                _ => {}
+            }
+        }
+        assert_eq!(publicos.len(), 1, "{publicos:?}");
+        let _ = sesion.close().await;
+    }
+
+    #[tokio::test]
+    async fn en_la_misma_maquina_no_hace_falta_llegar_a_otra_red() {
+        let sesion = PeerSession::open_with(
+            &IceConfiguration::new(vec![]),
+            PeerRole::Offerer,
+            &NetworkOptions {
+                same_machine: true,
+                ..NetworkOptions::default()
+            },
+        )
+        .await
+        .expect("deberia abrir");
+        let _ = sesion.close().await;
+    }
+
     #[tokio::test]
     async fn sin_servidores_ni_direccion_publica_se_rechaza() {
         let error = PeerSession::open(&IceConfiguration::new(vec![]), PeerRole::Offerer)
@@ -1246,8 +1384,8 @@ mod tests {
             &IceConfiguration::new(vec![]),
             PeerRole::Offerer,
             &NetworkOptions {
-                udp_port: 0,
                 public_ip: Some("198.51.100.7".to_owned()),
+                ..NetworkOptions::default()
             },
         )
         .await
@@ -1276,8 +1414,8 @@ mod candidatos_de_navegador {
 
     fn opciones() -> NetworkOptions {
         NetworkOptions {
-            udp_port: 0,
             public_ip: Some("127.0.0.1".to_owned()),
+            ..NetworkOptions::default()
         }
     }
 

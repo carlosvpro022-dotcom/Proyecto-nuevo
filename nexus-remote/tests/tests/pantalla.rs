@@ -38,6 +38,7 @@ fn opciones() -> NetworkOptions {
     NetworkOptions {
         udp_port: 0,
         public_ip: Some("127.0.0.1".to_owned()),
+        ..NetworkOptions::default()
     }
 }
 

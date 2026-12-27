@@ -1,12 +1,20 @@
-name: CI
+name: NEXUS REMOTE
 
 # Se ejecuta en cada cambio sobre el código de NEXUS REMOTE.
 on:
   push:
-    paths: ["nexus-remote/**", ".github/workflows/ci.yml"]
+    paths: ["nexus-remote/**", ".github/workflows/nexus-remote.yml"]
   pull_request:
-    paths: ["nexus-remote/**", ".github/workflows/ci.yml"]
+    paths: ["nexus-remote/**", ".github/workflows/nexus-remote.yml"]
   workflow_dispatch:
+
+# Solo lee el codigo: nada de lo que se ejecuta aqui puede cambiar el repositorio.
+permissions:
+  contents: read
+
+concurrency:
+  group: nexus-remote-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,13 +40,17 @@ jobs:
             libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev \
             libayatana-appindicator3-dev libasound2-dev
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: nexus-remote
+
+      # El panel va dentro del programa: sin compilarlo antes, el host no compila.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Panel
+        working-directory: nexus-remote/apps/windows-host
+        run: npm ci && npx vite build
 
       - name: Formato
         run: cargo fmt --all --check
@@ -62,7 +74,6 @@ jobs:
             libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev \
             libayatana-appindicator3-dev libasound2-dev
 
-      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: nexus-remote
@@ -112,10 +123,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
-          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: nexus-remote
@@ -140,7 +147,6 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: nexus-remote
@@ -179,6 +185,7 @@ jobs:
           NEXUS_PUBLIC_URL: wss://ejemplo.com/signaling
           NEXUS_TURN_SHARED_SECRET: "0123456789012345678901234567890123456789"
           NEXUS_TURN_URLS: turn:ejemplo.com:3478
+          NEXUS_HOST_ENROLLMENT_TOKEN: "abcdefghijklmnopqrstuvwxyzabcdefghijklmn"
         run: docker compose -f compose.yaml config --quiet
 
       - name: Validar el Caddyfile
@@ -188,7 +195,7 @@ jobs:
             -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
             -e NEXUS_DOMAIN=ejemplo.com \
             -e NEXUS_ACME_EMAIL=ci@ejemplo.com \
-            caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
+            caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile
 
       - name: Comprobar la sintaxis de los guiones
         working-directory: nexus-remote
@@ -197,3 +204,101 @@ jobs:
           bash -n scripts/preparar-entorno.sh
           bash -n scripts/verificar.sh
           bash -n scripts/servidor-local.sh
+
+  paquete:
+    name: Paquete para Windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nexus-remote
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Instalar mingw-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64
+      - name: Empaquetar
+        run: |
+          (cd apps/windows-host && npm ci)
+          (cd apps/web-client && npm ci)
+          ./scripts/empaquetar-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete-windows
+          path: nexus-remote/target/NexusRemote-prueba/
+
+  # El mismo paquete que recibe la persona, usado como lo usaria ella.
+  paquete-en-windows:
+    name: Usar el paquete en Windows
+    needs: paquete
+    runs-on: ${{ matrix.sistema }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [windows-2022, windows-2025]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: paquete-windows
+          path: paquete
+      - name: Diagnostico del equipo
+        shell: powershell
+        run: |
+          $informe = & ..\paquete\nexus-diagnostico.exe | Out-String
+          $informe
+          New-Item -ItemType Directory -Force capturas | Out-Null
+          Set-Content -Encoding UTF8 capturas\diagnostico.txt $informe
+      - name: Seguir LEAME.txt pulsando los botones
+        if: always()
+        shell: pwsh
+        run: |
+          $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
+          npm install --no-save --no-package-lock playwright
+          node scripts/verificar-en-windows.mjs ..\paquete capturas
+      - name: Los guiones del servidor en casa
+        if: always()
+        shell: powershell
+        run: ./scripts/verificar-guiones-windows.ps1 ..\paquete capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-${{ matrix.sistema }}
+          path: nexus-remote/capturas/
+
+  dos-redes:
+    name: Servidor en casa y telefono en otra red
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libssl-dev librsvg2-dev libxdo-dev \
+            libayatana-appindicator3-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nexus-remote
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Preparar
+        run: |
+          (cd apps/windows-host && npm ci && npx vite build)
+          (cd apps/web-client && npm ci && npm run build)
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+          cargo build -p nexus-signaling
+          cargo build -p nexus-windows-host --example host_de_pruebas
+          curl -fsSL https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz | tar xz -C "$RUNNER_TEMP" caddy
+      - name: Cliente web contra un host real
+        run: node scripts/verificar-cliente-web.mjs
+      - name: Dos redes con sus routers
+        run: |
+          navegador=$(node -p "require('playwright').chromium.executablePath()")
+          sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-dos-redes.sh "$(command -v pwsh)" "$RUNNER_TEMP/caddy" "$navegador"

@@ -458,14 +458,26 @@ impl HostRuntime {
     ///
     /// Se resuelve en cada sesion y no una vez al arrancar: una IP domestica
     /// cambia, y lo que no cambia es el nombre del DNS dinamico.
-    async fn network(&self) -> Result<NetworkOptions, TransportError> {
+    ///
+    /// Con el servidor en este mismo PC y nada que lleve a otra red, solo puede
+    /// llamar un navegador de este PC: es la prueba que se hace antes de abrir
+    /// ningun puerto.
+    async fn network(
+        &self,
+        ice: &nexus_transport::IceConfiguration,
+    ) -> Result<NetworkOptions, TransportError> {
         let public_ip = match &self.config.public_endpoint {
             Some(endpoint) => Some(resolve_public_ip(endpoint).await?),
             None => None,
         };
+        // `ws://` solo se admite contra la propia maquina.
+        let same_machine = self.config.url.starts_with("ws://")
+            && public_ip.is_none()
+            && !ice.supports_remote_networks();
         Ok(NetworkOptions {
             udp_port: self.config.udp_port,
             public_ip,
+            same_machine,
         })
     }
 
@@ -676,7 +688,7 @@ impl HostRuntime {
         peer_key: &DevicePublicKey,
     ) -> Result<(), TransportError> {
         let mut peer =
-            PeerSession::open_with(ice, PeerRole::Offerer, &self.network().await?).await?;
+            PeerSession::open_with(ice, PeerRole::Offerer, &self.network(ice).await?).await?;
         let offer = peer.create_offer().await?;
         sig.send(ClientToServer::Offer {
             session_id,

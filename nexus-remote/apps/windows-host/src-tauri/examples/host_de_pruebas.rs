@@ -180,8 +180,8 @@ async fn main() {
         let service = HostService::open(std::path::Path::new(&datos)).expect("el servicio se abre");
         let nombre = std::env::var("NEXUS_PRUEBAS_NOMBRE").ok();
         service
-            .set_network_exposure(51820, nombre.as_deref())
-            .expect("guarda el nombre publico");
+            .set_network_exposure(if nombre.is_some() { 51820 } else { 0 }, nombre.as_deref())
+            .expect("guarda como se expone");
         (url, service, std::env::var("NEXUS_PRUEBAS_TESTIGO").ok())
     } else {
         // El servicio del host tal como lo abre el producto, con la base de
