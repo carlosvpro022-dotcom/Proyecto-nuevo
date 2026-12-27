@@ -352,6 +352,13 @@ pub enum ServerToClient {
     PeerGone {
         /// Sesion afectada.
         session_id: SessionId,
+        /// Si lo unico que se sabe es que perdio **su enlace con el servidor**.
+        ///
+        /// No es lo mismo que irse: dos equipos que ya hablan entre ellos no
+        /// necesitan al servidor. Con `true`, quien tenga la conexion cifrada
+        /// en pie puede seguir. Ausente significa lo de siempre: se fue.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        link_lost: bool,
     },
     /// Un dispositivo pide que este host lo autorice (mensaje hacia el host).
     PairingRequested {
@@ -412,6 +419,23 @@ mod tests {
         let raw = serde_json::to_string(message).expect("serializa");
         let back: ServerToClient = serde_json::from_str(&raw).expect("deserializa");
         assert_eq!(message, &back, "fallo con {raw}");
+    }
+
+    #[test]
+    fn un_aviso_antiguo_de_que_el_otro_se_fue_se_entiende_igual() {
+        // Un servidor sin actualizar no dice por que se fue: vale lo de siempre.
+        let session_id = SessionId::new();
+        let antiguo = format!(r#"{{"type":"peer_gone","session_id":"{session_id}"}}"#);
+        let leido: ServerToClient = serde_json::from_str(&antiguo).expect("se entiende");
+        assert_eq!(
+            leido,
+            ServerToClient::PeerGone {
+                session_id,
+                link_lost: false,
+            }
+        );
+        // Y lo que ya se decia se sigue escribiendo igual.
+        assert_eq!(serde_json::to_string(&leido).expect("codifica"), antiguo);
     }
 
     #[test]
@@ -530,7 +554,10 @@ mod tests {
                 session_id,
                 reason: "ocupado".to_owned(),
             },
-            ServerToClient::PeerGone { session_id },
+            ServerToClient::PeerGone {
+                session_id,
+                link_lost: false,
+            },
             ServerToClient::PairingRequested {
                 pairing_id: PairingId::new(),
                 controller: device(),

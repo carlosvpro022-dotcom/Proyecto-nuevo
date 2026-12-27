@@ -363,6 +363,7 @@ impl Hub {
                     other,
                     ServerToClient::PeerGone {
                         session_id: *session_id,
+                        link_lost: true,
                     },
                 );
             }
@@ -967,6 +968,7 @@ mod tests {
         let session_id = SessionId::new();
         let result = hub.relay(session_id, controller.id(), |_| ServerToClient::PeerGone {
             session_id,
+            link_lost: false,
         });
         assert_eq!(result, Err(HubError::UnknownSession));
     }
@@ -985,7 +987,10 @@ mod tests {
         assert_eq!(hub.session_count(), 0);
         assert!(matches!(
             controller.next(),
-            Some(ServerToClient::PeerGone { .. })
+            Some(ServerToClient::PeerGone {
+                link_lost: true,
+                ..
+            })
         ));
     }
 
@@ -1065,7 +1070,10 @@ mod tests {
         assert!(!hub.is_connected(host.id()));
         assert!(matches!(
             controller.next(),
-            Some(ServerToClient::PeerGone { .. })
+            Some(ServerToClient::PeerGone {
+                link_lost: true,
+                ..
+            })
         ));
     }
 

@@ -81,6 +81,60 @@ impl TestServer {
     }
 }
 
+/// El cable entre los equipos y el servidor, que se puede cortar.
+///
+/// Lo que se corta son conexiones TCP de verdad: ninguno de los dos extremos
+/// sabe que hay alguien en medio.
+pub struct Cable {
+    puesto: tokio::sync::watch::Sender<bool>,
+}
+
+impl Cable {
+    /// Pone un cable delante de un servidor y devuelve el servidor visto por el.
+    pub async fn delante_de(server: &TestServer) -> (Self, TestServer) {
+        let oido = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("un puerto libre");
+        let address = oido.local_addr().expect("direccion");
+        let puesto = tokio::sync::watch::Sender::new(true);
+        let destino = server.address;
+        let vigilar = puesto.clone();
+        tokio::spawn(async move {
+            while let Ok((mut cliente, _)) = oido.accept().await {
+                let mut puesto = vigilar.subscribe();
+                if !*puesto.borrow() {
+                    continue;
+                }
+                tokio::spawn(async move {
+                    let Ok(mut servidor) = tokio::net::TcpStream::connect(destino).await else {
+                        return;
+                    };
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut cliente, &mut servidor) => {}
+                        _ = puesto.wait_for(|puesto| !puesto) => {}
+                    }
+                });
+            }
+        });
+        let visto = TestServer {
+            url: format!("ws://{address}/v1/signaling"),
+            state: Arc::clone(&server.state),
+            address,
+        };
+        (Self { puesto }, visto)
+    }
+
+    /// Corta todo lo que pasa por el cable y no deja pasar nada mas.
+    pub fn cortar(&self) {
+        self.puesto.send_replace(false);
+    }
+
+    /// Lo vuelve a poner.
+    pub fn poner(&self) {
+        self.puesto.send_replace(true);
+    }
+}
+
 /// Un dispositivo de prueba: su identidad y los datos que declara.
 pub struct Device {
     /// Identidad criptografica.

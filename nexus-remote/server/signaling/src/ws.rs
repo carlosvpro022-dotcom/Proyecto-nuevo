@@ -852,9 +852,13 @@ impl Connection {
         match shared.hub.close_session(session_id, device_id) {
             Ok(entry) => {
                 if let Some(other) = entry.counterpart(device_id) {
-                    let _ = shared
-                        .hub
-                        .send(other, ServerToClient::PeerGone { session_id });
+                    let _ = shared.hub.send(
+                        other,
+                        ServerToClient::PeerGone {
+                            session_id,
+                            link_lost: false,
+                        },
+                    );
                 }
                 shared.audit.record(
                     now,
@@ -1780,7 +1784,13 @@ mod tests {
             controller.send(ClientToServer::Bye { session_id }),
             Flow::Continue
         );
-        assert!(matches!(host.next(), Some(ServerToClient::PeerGone { .. })));
+        assert!(matches!(
+            host.next(),
+            Some(ServerToClient::PeerGone {
+                link_lost: false,
+                ..
+            })
+        ));
         assert_eq!(state.shared().hub.session_count(), 0);
     }
 
@@ -2046,7 +2056,10 @@ mod tests {
         host.connection.close("prueba", NOW);
         assert!(matches!(
             controller.next(),
-            Some(ServerToClient::PeerGone { .. })
+            Some(ServerToClient::PeerGone {
+                link_lost: true,
+                ..
+            })
         ));
         assert_eq!(state.shared().hub.session_count(), 0);
         assert!(!state.shared().hub.is_connected(host.id()));

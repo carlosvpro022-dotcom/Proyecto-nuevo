@@ -196,7 +196,10 @@ fn apply(
         } => {
             estado.available = true;
             estado.has_relay = *has_relay;
-            estado.detail = if *has_relay {
+            estado.detail = if estado.active_session.is_some() {
+                // Volvio el enlace en mitad de una sesion, que ni se entero.
+                "Sesion en curso.".to_owned()
+            } else if *has_relay {
                 format!("Disponible. {ice_servers} servidores de red, con relay.")
             } else {
                 format!(
@@ -207,7 +210,8 @@ fn apply(
         }
         RuntimeEvent::LinkLost { detail, retry_in } => {
             estado.available = false;
-            estado.active_session = None;
+            // La sesion abierta no se toca: no depende del servidor, y si
+            // terminara llegaria su propio aviso.
             estado.detail = match retry_in {
                 Some(espera) => format!(
                     "Sin conexion con el servidor ({detail}). Reintentando en {} s.",
@@ -498,6 +502,33 @@ mod tests {
         );
         assert!(!estado.available);
         assert!(estado.detail.contains("4 s"), "{}", estado.detail);
+    }
+
+    #[test]
+    fn perder_el_enlace_no_borra_la_sesion_en_curso() {
+        let compartido = estado_compartido();
+        let controller = DeviceId::new();
+        let servicio = servicio_con_dispositivo(controller);
+        for event in [
+            RuntimeEvent::SessionStarted {
+                session_id: SessionId::new(),
+                controller,
+                permissions: PermissionSet::full(),
+            },
+            RuntimeEvent::LinkLost {
+                detail: "se reinicio".to_owned(),
+                retry_in: Some(std::time::Duration::from_secs(1)),
+            },
+        ] {
+            aplicar_con(&event, &compartido, &servicio);
+        }
+        assert!(
+            compartido
+                .lock()
+                .expect("sin envenenar")
+                .active_session
+                .is_some()
+        );
     }
 
     #[test]

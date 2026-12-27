@@ -45,6 +45,7 @@ pub mod signaling;
 pub mod store;
 pub mod supervisor;
 pub mod system;
+mod uplink;
 
 pub use error::{HostError, HostResult, UiError};
 pub use host::HostService;

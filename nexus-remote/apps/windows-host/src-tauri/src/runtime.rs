@@ -4,7 +4,10 @@
 //! atiende sesiones": se conecta al servidor propio, se declara disponible,
 //! decide que hacer con cada peticion, levanta la conexion cifrada, comprueba
 //! quien hay al otro lado y sirve el canal de control hasta que la sesion
-//! termina. Si el enlace se cae, vuelve a intentarlo con espera creciente.
+//! termina.
+//!
+//! El enlace con el servidor se recupera solo ([`crate::uplink`]) y una sesion
+//! ya abierta no se entera de que se cayo.
 //!
 //! # Lo que no se hace hasta estar seguro de con quien se habla
 //!
@@ -40,12 +43,11 @@ use nexus_file_transfer::{AccessPolicy, Frame, SharedRoot};
 use nexus_input::InputInjector;
 use nexus_security::registry::DeviceRecord;
 use nexus_security::{AuthRole, BindingProof, DeviceIdentity, DevicePublicKey, SessionBinding};
-use nexus_transport::client::{ConnectRequest, SignalingClient};
 use nexus_transport::peer::{
     CONTROL_CHANNEL, FILES_CHANNEL, INPUT_CHANNEL, LinkPhase, NetworkOptions, PeerEvent, PeerRole,
     PeerSender, PeerSession, ScreenSender, resolve_public_ip,
 };
-use nexus_transport::{LinkEvent, LinkState, SignalingLink, TransportError};
+use nexus_transport::{IceConfiguration, TransportError};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
@@ -57,6 +59,7 @@ use crate::files::{Download, TransferOutcome, TransferReport};
 use crate::host::PairingAnswer;
 use crate::screen::{CapturerSource, PlatformCapturers, ScreenCommand, ScreenOutput};
 use crate::session::SessionHandler;
+use crate::uplink::{News, Presentation, Uplink};
 
 /// Datos con los que arranca el bucle.
 #[derive(Debug, Clone)]
@@ -268,7 +271,7 @@ const RECONNECT: ReconnectPolicy = ReconnectPolicy {
 /// El bucle del host.
 pub struct HostRuntime {
     config: RuntimeConfig,
-    identity: DeviceIdentity,
+    identity: Arc<DeviceIdentity>,
     lookup: Arc<dyn DeviceLookup>,
     injectors: Arc<dyn InjectorSource>,
     events: mpsc::Sender<RuntimeEvent>,
@@ -290,7 +293,10 @@ pub struct HostRuntime {
     /// Vive fuera de la conexion y de la sesion porque las dos cosas pasan
     /// mientras se espera: se puede emparejar un iPad con el iPhone conectado.
     pairings: JoinSet<PairingReply>,
-    link: SignalingLink,
+    /// Por donde se puede buscar camino, segun la ultima conexion al servidor.
+    ice: Option<IceConfiguration>,
+    /// Una sesion pedida mientras se servia otra a la que sustituye.
+    siguiente: Option<Peticion>,
     /// Se pone a `true` al dejar de atender.
     ///
     /// La sesion en curso no se abandona sin mas: se entera por aqui y se
@@ -302,7 +308,6 @@ impl std::fmt::Debug for HostRuntime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HostRuntime")
             .field("url", &self.config.url)
-            .field("link", &self.link.state())
             .finish_non_exhaustive()
     }
 }
@@ -319,7 +324,7 @@ impl HostRuntime {
     ) -> Self {
         Self {
             config,
-            identity,
+            identity: Arc::new(identity),
             lookup,
             injectors,
             events,
@@ -329,7 +334,8 @@ impl HostRuntime {
             door: SessionDoor::new(),
             cut: SessionCut::new(),
             pairings: JoinSet::new(),
-            link: SignalingLink::with_policy(RECONNECT),
+            ice: None,
+            siguiente: None,
             stopping: watch::Sender::new(false),
         }
     }
@@ -376,12 +382,6 @@ impl HostRuntime {
         self
     }
 
-    /// Estado del enlace con el servidor.
-    #[must_use]
-    pub const fn link_state(&self) -> LinkState {
-        self.link.state()
-    }
-
     /// Atiende sesiones hasta que `shutdown` termine o se agoten los intentos.
     ///
     /// Si hay una sesion abierta al parar, se cierra en orden antes de volver.
@@ -391,101 +391,56 @@ impl HostRuntime {
     {
         tokio::pin!(shutdown);
         let stopping = self.stopping.clone();
+        let mut sig = Uplink::new(
+            Presentation {
+                url: self.config.url.clone(),
+                device: self.config.device.clone(),
+                enrollment_token: self.config.enrollment_token.clone(),
+                monitors: u8::try_from(self.config.monitors.0.len())
+                    .unwrap_or(u8::MAX)
+                    .max(1),
+                identity: Arc::clone(&self.identity),
+            },
+            RECONNECT,
+        );
 
-        loop {
-            let _ = self.link.apply(LinkEvent::ConnectRequested);
-
-            let resultado = {
-                let conexion = self.one_connection();
-                tokio::pin!(conexion);
-                tokio::select! {
-                    () = &mut shutdown => {
-                        stopping.send_replace(true);
-                        if tokio::time::timeout(STOP_LIMIT, conexion).await.is_err() {
-                            tracing::error!("la sesion no termino de cerrarse a tiempo");
-                        }
-                        return RuntimeOutcome::Stopped;
-                    }
-                    resultado = &mut conexion => resultado,
+        let atender = self.atender(&mut sig);
+        tokio::pin!(atender);
+        tokio::select! {
+            () = &mut shutdown => {
+                stopping.send_replace(true);
+                if tokio::time::timeout(STOP_LIMIT, atender).await.is_err() {
+                    tracing::error!("la sesion no termino de cerrarse a tiempo");
                 }
-            };
-
-            let detalle = match resultado {
-                Ok(()) => "el servidor cerro el enlace".to_owned(),
-                Err(error) => error.to_string(),
-            };
-
-            match self.link.apply(LinkEvent::SocketClosed) {
-                Ok(_) => {
-                    let espera = self.link.current_backoff();
-                    self.emit(RuntimeEvent::LinkLost {
-                        detail: detalle,
-                        retry_in: Some(espera),
-                    })
-                    .await;
-
-                    tokio::select! {
-                        () = &mut shutdown => return RuntimeOutcome::Stopped,
-                        () = tokio::time::sleep(espera) => {}
-                    }
-                    let _ = self.link.apply(LinkEvent::RetryDue);
-                }
-                Err(TransportError::ReconnectExhausted { attempts }) => {
-                    self.emit(RuntimeEvent::LinkLost {
-                        detail: detalle,
-                        retry_in: None,
-                    })
-                    .await;
-                    self.emit(RuntimeEvent::GaveUp { attempts }).await;
-                    return RuntimeOutcome::GaveUp;
-                }
-                Err(_) => return RuntimeOutcome::Stopped,
+                RuntimeOutcome::Stopped
             }
+            fin = &mut atender => fin,
         }
     }
 
-    /// Una conexion completa: autenticarse, declararse y atender sesiones.
-    async fn one_connection(&mut self) -> Result<(), TransportError> {
+    /// Atiende lo que vaya llegando hasta que se pida parar.
+    async fn atender(&mut self, sig: &mut Uplink) -> RuntimeOutcome {
         let mut parar = self.stopping.subscribe();
-        let capacidades = admission::host_capabilities();
-        let conectar = SignalingClient::connect(
-            ConnectRequest {
-                url: &self.config.url,
-                device: &self.config.device,
-                capabilities: &capacidades,
-                enrollment_token: self.config.enrollment_token.as_deref(),
-            },
-            &self.identity,
-        );
-        let (mut sig, accepted) = tokio::select! {
-            () = avisado(&mut parar) => return Ok(()),
-            conectado = conectar => conectado?,
-        };
-        let _ = self.link.apply(LinkEvent::SocketOpened);
-        // Las respuestas pendientes eran para peticiones de la conexion
-        // anterior, que el servidor ya olvido. Quien siga queriendo entrar lo
-        // vuelve a pedir.
-        self.pairings = JoinSet::new();
-
-        let monitores = u8::try_from(self.config.monitors.0.len())
-            .unwrap_or(u8::MAX)
-            .max(1);
-        sig.register_host(monitores).await?;
-        let _ = self.link.apply(LinkEvent::Authenticated);
-
-        self.emit(RuntimeEvent::Available {
-            ice_servers: accepted.ice.servers.len(),
-            has_relay: accepted.ice.has_relay(),
-        })
-        .await;
-
         loop {
-            let mensaje = tokio::select! {
-                () = avisado(&mut parar) => return Ok(()),
-                mensaje = sig.recv() => mensaje?,
+            if let Some(peticion) = self.siguiente.take() {
+                self.on_session_requested(sig, peticion).await;
+                continue;
+            }
+            let noticia = tokio::select! {
+                biased;
+                () = avisado(&mut parar) => return RuntimeOutcome::Stopped,
+                noticia = sig.next() => noticia,
                 Some(respuesta) = self.pairings.join_next() => {
-                    answer_pairing(&mut sig, respuesta).await?;
+                    answer_pairing(sig, respuesta).await;
                     continue;
+                }
+            };
+            let mensaje = match self.anotar_enlace(noticia).await {
+                Oido::Mensaje(mensaje) => *mensaje,
+                Oido::Enlazado | Oido::SinEnlace => continue,
+                Oido::Rendido { attempts } => {
+                    self.emit(RuntimeEvent::GaveUp { attempts }).await;
+                    return RuntimeOutcome::GaveUp;
                 }
             };
             match mensaje {
@@ -495,15 +450,12 @@ impl HostRuntime {
                     controller_capabilities,
                     requested_permissions,
                 } => {
-                    self.on_session_requested(
-                        &mut sig,
-                        &accepted.ice,
+                    self.siguiente = Some(Peticion {
                         session_id,
                         controller,
-                        &controller_capabilities,
-                        &requested_permissions,
-                    )
-                    .await?;
+                        capabilities: controller_capabilities,
+                        permissions: requested_permissions,
+                    });
                 }
                 ServerToClient::PairingRequested {
                     pairing_id,
@@ -521,6 +473,45 @@ impl HostRuntime {
         }
     }
 
+    /// Anota y cuenta lo que le pase al enlace con el servidor.
+    ///
+    /// Pasa por aqui se este haciendo lo que se este haciendo: el panel tiene
+    /// que decir la verdad sobre el enlace tambien durante una sesion.
+    async fn anotar_enlace(&mut self, noticia: News) -> Oido {
+        match noticia {
+            News::Message(mensaje) => Oido::Mensaje(mensaje),
+            News::Up(ice) => {
+                // Las respuestas pendientes eran para peticiones de la conexion
+                // anterior, que el servidor ya olvido. Quien siga queriendo
+                // entrar lo vuelve a pedir.
+                self.pairings = JoinSet::new();
+                self.emit(RuntimeEvent::Available {
+                    ice_servers: ice.servers.len(),
+                    has_relay: ice.has_relay(),
+                })
+                .await;
+                self.ice = Some(ice);
+                Oido::Enlazado
+            }
+            News::Down { detail, retry_in } => {
+                self.emit(RuntimeEvent::LinkLost {
+                    detail,
+                    retry_in: Some(retry_in),
+                })
+                .await;
+                Oido::SinEnlace
+            }
+            News::GaveUp { detail, attempts } => {
+                self.emit(RuntimeEvent::LinkLost {
+                    detail,
+                    retry_in: None,
+                })
+                .await;
+                Oido::Rendido { attempts }
+            }
+        }
+    }
+
     /// Como se expone este equipo, con la direccion publica ya resuelta.
     ///
     /// Se resuelve en cada sesion y no una vez al arrancar: una IP domestica
@@ -529,10 +520,7 @@ impl HostRuntime {
     /// Con el servidor en este mismo PC y nada que lleve a otra red, solo puede
     /// llamar un navegador de este PC: es la prueba que se hace antes de abrir
     /// ningun puerto.
-    async fn network(
-        &self,
-        ice: &nexus_transport::IceConfiguration,
-    ) -> Result<NetworkOptions, TransportError> {
+    async fn network(&self, ice: &IceConfiguration) -> Result<NetworkOptions, TransportError> {
         let public_ip = match &self.config.public_endpoint {
             Some(endpoint) => Some(resolve_public_ip(endpoint).await?),
             None => None,
@@ -580,11 +568,7 @@ impl HostRuntime {
     ///
     /// Mientras, la senalizacion se sigue atendiendo: si quien llama se va, la
     /// pregunta tiene que desaparecer de la pantalla.
-    async fn ask_at_the_door(
-        &mut self,
-        sig: &mut SignalingClient,
-        caller: Caller,
-    ) -> Result<Puerta, TransportError> {
+    async fn ask_at_the_door(&mut self, sig: &mut Uplink, caller: Caller) -> Puerta {
         let session_id = caller.session_id;
         let mut respuesta = self.door.ring(caller);
         let limite = tokio::time::sleep(ANSWER_TIMEOUT);
@@ -594,24 +578,32 @@ impl HostRuntime {
         loop {
             tokio::select! {
                 () = avisado(&mut parar) => {
-                    return Ok(Puerta::Cerrada("el PC dejo de atender sesiones"));
+                    return Puerta::Cerrada("el PC dejo de atender sesiones");
                 }
                 dicho = &mut respuesta => {
-                    return Ok(if dicho.unwrap_or(false) {
+                    return if dicho.unwrap_or(false) {
                         Puerta::Abierta
                     } else {
                         Puerta::Cerrada("en el PC no se acepto la sesion")
-                    });
+                    };
                 }
                 () = &mut limite => {
-                    return Ok(Puerta::Cerrada("nadie acepto la sesion en el PC a tiempo"));
+                    return Puerta::Cerrada("nadie acepto la sesion en el PC a tiempo");
                 }
                 Some(respuesta) = self.pairings.join_next() => {
-                    answer_pairing(sig, respuesta).await?;
+                    answer_pairing(sig, respuesta).await;
                 }
-                mensaje = sig.recv() => match mensaje? {
-                    ServerToClient::PeerGone { session_id: ida } if ida == session_id => {
-                        return Ok(Puerta::SeFue);
+                noticia = sig.next() => match self.anotar_enlace(noticia).await {
+                    // Todavia no hay nada entre los dos equipos: sin servidor
+                    // no queda por donde contestar.
+                    Oido::Enlazado | Oido::SinEnlace | Oido::Rendido { .. } => {
+                        return Puerta::SeFue("se perdio el enlace con el servidor");
+                    }
+                    Oido::Mensaje(mensaje) => match *mensaje {
+                    ServerToClient::PeerGone { session_id: ida, .. } if ida == session_id => {
+                        return Puerta::SeFue(
+                            "el dispositivo se marcho antes de que nadie contestara",
+                        );
                     }
                     ServerToClient::PairingRequested {
                         pairing_id,
@@ -619,21 +611,20 @@ impl HostRuntime {
                         public_key_hex,
                     } => self.on_pairing_requested(pairing_id, controller, &public_key_hex),
                     otro => tracing::debug!("mensaje no esperado en la puerta: {otro:?}"),
+                    }
                 },
             }
         }
     }
 
     /// Decide la peticion y, si procede, sirve la sesion.
-    async fn on_session_requested(
-        &mut self,
-        sig: &mut SignalingClient,
-        ice: &nexus_transport::IceConfiguration,
-        session_id: SessionId,
-        controller: DeviceInfo,
-        controller_capabilities: &CapabilitySet,
-        requested_permissions: &PermissionSet,
-    ) -> Result<(), TransportError> {
+    async fn on_session_requested(&mut self, sig: &mut Uplink, peticion: Peticion) {
+        let Peticion {
+            session_id,
+            controller,
+            capabilities: controller_capabilities,
+            permissions: requested_permissions,
+        } = peticion;
         // Antes de leer el registro, para que ningun cambio se cuele entre
         // decidir la sesion y empezar a vigilarla.
         let cambios = self.lookup.changes();
@@ -641,8 +632,8 @@ impl HostRuntime {
         let decision = admission::decide(
             record.as_ref(),
             &controller,
-            requested_permissions,
-            controller_capabilities,
+            &requested_permissions,
+            &controller_capabilities,
             &admission::host_capabilities(),
         );
 
@@ -675,21 +666,15 @@ impl HostRuntime {
                     permissions: permissions.clone(),
                     expires_at: Timestamp::now().saturating_add(ANSWER_TIMEOUT),
                 };
-                match self.ask_at_the_door(sig, caller).await? {
+                match self.ask_at_the_door(sig, caller).await {
                     Puerta::Abierta => {}
                     Puerta::Cerrada(motivo) => {
-                        self.reject(sig, session_id, controller.id, motivo).await?;
-                        return Ok(());
+                        self.reject(sig, session_id, controller.id, motivo).await;
+                        return;
                     }
-                    Puerta::SeFue => {
-                        self.emit(RuntimeEvent::SessionDecided {
-                            controller: controller.id,
-                            accepted: false,
-                            detail: "el dispositivo se marcho antes de que nadie contestara"
-                                .to_owned(),
-                        })
-                        .await;
-                        return Ok(());
+                    Puerta::SeFue(motivo) => {
+                        self.anotar_rechazo(controller.id, motivo).await;
+                        return;
                     }
                 }
                 // Ha pasado hasta un minuto: el registro pudo cambiar. Si se
@@ -702,8 +687,8 @@ impl HostRuntime {
                         controller.id,
                         "la autorizacion de este dispositivo cambio; vuelva a intentarlo",
                     )
-                    .await?;
-                    return Ok(());
+                    .await;
+                    return;
                 }
                 self.emit(RuntimeEvent::SessionDecided {
                     controller: controller.id,
@@ -715,46 +700,54 @@ impl HostRuntime {
             }
             Decision::Reject { reason, detail } => {
                 tracing::warn!(%detail, "sesion rechazada");
-                self.reject(sig, session_id, controller.id, reason).await?;
-                return Ok(());
+                self.reject(sig, session_id, controller.id, reason).await;
+                return;
             }
         };
 
-        sig.send(ClientToServer::AcceptSession {
-            session_id,
-            negotiated_capabilities: capabilities,
-            effective_permissions: permissions.clone(),
-        })
-        .await?;
+        // Si el enlace se cayera justo aqui, la sesion se abre y se cierra
+        // enseguida por ese motivo: asi queda anotado lo que paso.
+        let _ = sig
+            .send(ClientToServer::AcceptSession {
+                session_id,
+                negotiated_capabilities: capabilities,
+                effective_permissions: permissions.clone(),
+            })
+            .await;
 
         let trato = Trato {
             controller,
-            capabilities: controller_capabilities.clone(),
-            requested: requested_permissions.clone(),
+            capabilities: controller_capabilities,
+            requested: requested_permissions,
             peer_key,
         };
-        self.serve_session(sig, ice, session_id, &trato, permissions, cambios)
-            .await
+        self.serve_session(sig, session_id, &trato, permissions, cambios)
+            .await;
     }
 
     async fn reject(
         &mut self,
-        sig: &mut SignalingClient,
+        sig: &mut Uplink,
         session_id: SessionId,
         controller: DeviceId,
         motivo: &str,
-    ) -> Result<(), TransportError> {
+    ) {
+        self.anotar_rechazo(controller, motivo).await;
+        let _ = sig
+            .send(ClientToServer::RejectSession {
+                session_id,
+                reason: motivo.to_owned(),
+            })
+            .await;
+    }
+
+    async fn anotar_rechazo(&self, controller: DeviceId, motivo: &str) {
         self.emit(RuntimeEvent::SessionDecided {
             controller,
             accepted: false,
             detail: motivo.to_owned(),
         })
         .await;
-        sig.send(ClientToServer::RejectSession {
-            session_id,
-            reason: motivo.to_owned(),
-        })
-        .await
     }
 
     /// Sirve la sesion hasta que termina y la cierra entera, acabe como acabe.
@@ -765,13 +758,12 @@ impl HostRuntime {
     /// sesion del servidor y la linea del historial.
     async fn serve_session(
         &mut self,
-        sig: &mut SignalingClient,
-        ice: &nexus_transport::IceConfiguration,
+        sig: &mut Uplink,
         session_id: SessionId,
         trato: &Trato,
         permissions: PermissionSet,
         cambios: watch::Receiver<u64>,
-    ) -> Result<(), TransportError> {
+    ) {
         let mut viva = Viva {
             estado: SessionState::new(session_id, trato.controller.id, self.identity.device_id()),
             permissions,
@@ -797,34 +789,21 @@ impl HostRuntime {
             () = corte.requested(session_id) => {
                 Ok((CloseReason::HostPolicy, "la corto una persona en este equipo"))
             }
-            resultado = self.conducir(sig, ice, &mut viva, trato, cambios) => resultado,
+            resultado = self.conducir(sig, &mut viva, trato, cambios) => resultado,
         };
 
-        let (motivo, enlace) = match resultado {
-            Ok(motivo) => (motivo, Ok(())),
-            Err(Fallo::Sesion(error)) => {
-                tracing::error!(%error, "la sesion se cierra por un fallo");
-                (
-                    (CloseReason::InternalError, "fallo la conexion cifrada"),
-                    Ok(()),
-                )
-            }
-            // El enlace con el servidor se cayo: la sesion no puede continuar
-            // porque no habria por donde cerrarla ni renegociarla.
-            Err(Fallo::Enlace(error)) => (
-                (CloseReason::NetworkLost, "se perdio el enlace"),
-                Err(error),
-            ),
-        };
+        let motivo = resultado.unwrap_or_else(|error| {
+            tracing::error!(%error, "la sesion se cierra por un fallo");
+            (CloseReason::InternalError, "fallo la conexion cifrada")
+        });
         self.cerrar(sig, viva, motivo).await;
-        enlace
     }
 
     /// Suelta todo lo que tenia una sesion y lo anota.
     ///
     /// Ningun paso puede dejar sin hacer los siguientes, ni por fallar ni por
     /// tardar. Lo primero es siempre lo que toca este equipo.
-    async fn cerrar(&self, sig: &mut SignalingClient, viva: Viva, motivo: Motivo) {
+    async fn cerrar(&self, sig: &mut Uplink, viva: Viva, motivo: Motivo) {
         let Viva {
             estado,
             peer,
@@ -849,10 +828,13 @@ impl HostRuntime {
             despedir(peer, motivo.1).await;
         }
 
-        let adios = sig.send(ClientToServer::Bye {
-            session_id: estado.session_id,
-        });
-        let _ = tokio::time::timeout(CLOSE_STEP, adios).await;
+        // Si el enlace se cayo por el camino, el servidor ya olvido la sesion.
+        if estado.en_el_servidor {
+            let adios = sig.send(ClientToServer::Bye {
+                session_id: estado.session_id,
+            });
+            let _ = tokio::time::timeout(CLOSE_STEP, adios).await;
+        }
         if let Some(peer) = peer
             && tokio::time::timeout(CLOSE_STEP, peer.close())
                 .await
@@ -869,12 +851,11 @@ impl HostRuntime {
     /// termina. No cierra nada: de eso se encarga [`Self::cerrar`].
     async fn conducir(
         &mut self,
-        sig: &mut SignalingClient,
-        ice: &nexus_transport::IceConfiguration,
+        sig: &mut Uplink,
         viva: &mut Viva,
         trato: &Trato,
         mut cambios: watch::Receiver<u64>,
-    ) -> Result<Motivo, Fallo> {
+    ) -> Result<Motivo, TransportError> {
         let Viva {
             estado,
             permissions,
@@ -884,18 +865,21 @@ impl HostRuntime {
             bombeo,
         } = viva;
 
-        let red = self.network(ice).await.map_err(Fallo::Sesion)?;
-        let abierta = PeerSession::open_with(ice, PeerRole::Offerer, &red)
-            .await
-            .map_err(Fallo::Sesion)?;
+        let ice = self.ice.clone().ok_or_else(|| {
+            TransportError::Network("todavia no se ha hablado con el servidor".to_owned())
+        })?;
+        let red = self.network(&ice).await?;
+        let abierta = PeerSession::open_with(&ice, PeerRole::Offerer, &red).await?;
         let peer = peer.insert(abierta);
-        let sdp = peer.create_offer().await.map_err(Fallo::Sesion)?;
-        sig.send(ClientToServer::Offer {
-            session_id: estado.session_id,
-            sdp,
-        })
-        .await
-        .map_err(Fallo::Enlace)?;
+        let sdp = peer.create_offer().await?;
+        // Aqui y en adelante, un envio que falla no se mira: la caida del
+        // enlace llega por `sig.next()`, y es alli donde se decide que hacer.
+        let _ = sig
+            .send(ClientToServer::Offer {
+                session_id: estado.session_id,
+                sdp,
+            })
+            .await;
 
         // Por aqui cuentan las tareas de envio lo que van sacando. Tiene cola
         // porque son varias y el bucle puede estar ocupado; si se llenara, el
@@ -913,9 +897,23 @@ impl HostRuntime {
                         "el otro extremo no se autentico a tiempo",
                     ));
                 }
-                mensaje = sig.recv() => {
-                    let mensaje = mensaje.map_err(Fallo::Enlace)?;
-                    if let Some(fin) = self.on_signaling(sig, peer, estado, mensaje).await? {
+                noticia = sig.next() => {
+                    let autenticada = handler.is_some();
+                    let fin = match self.anotar_enlace(noticia).await {
+                        Oido::Mensaje(mensaje) => {
+                            self.on_signaling(sig, peer, estado, *mensaje, trato, autenticada)
+                                .await?
+                        }
+                        Oido::Enlazado => None,
+                        Oido::SinEnlace | Oido::Rendido { .. } => {
+                            estado.en_el_servidor = false;
+                            (!autenticada).then_some((
+                                CloseReason::NetworkLost,
+                                "se perdio el enlace con el servidor antes de abrirse la sesion",
+                            ))
+                        }
+                    };
+                    if let Some(fin) = fin {
                         return Ok(fin);
                     }
                 }
@@ -923,7 +921,7 @@ impl HostRuntime {
                     let Some(evento) = evento else {
                         return Ok((CloseReason::PeerClosed, "la conexion cifrada se cerro"));
                     };
-                    if let Some(fin) = self.on_peer(sig, peer, estado, evento, handler).await? {
+                    if let Some(fin) = self.on_peer(sig, peer, estado, evento, handler).await {
                         return Ok(fin);
                     }
                 }
@@ -939,7 +937,7 @@ impl HostRuntime {
                     }
                 }
                 Some(respuesta) = self.pairings.join_next() => {
-                    answer_pairing(sig, respuesta).await.map_err(Fallo::Enlace)?;
+                    answer_pairing(sig, respuesta).await;
                 }
                 Some(reporte) = recibe_reportes.recv() => {
                     anunciar_progreso(peer, handler.as_mut(), &reporte).await;
@@ -1109,30 +1107,35 @@ impl HostRuntime {
     /// Un mensaje de senalizacion dentro de una sesion.
     async fn on_signaling(
         &mut self,
-        sig: &mut SignalingClient,
+        sig: &mut Uplink,
         peer: &mut PeerSession,
         estado: &mut SessionState,
         mensaje: ServerToClient,
-    ) -> Result<Option<Motivo>, Fallo> {
+        trato: &Trato,
+        autenticada: bool,
+    ) -> Result<Option<Motivo>, TransportError> {
+        let esta = estado.session_id;
         match mensaje {
-            ServerToClient::Answer { sdp, .. } => {
-                peer.accept_answer(&sdp).await.map_err(Fallo::Sesion)?;
-                estado.local = Some(peer.local_fingerprint().await.map_err(Fallo::Sesion)?);
-                estado.remote = Some(peer.remote_fingerprint().await.map_err(Fallo::Sesion)?);
+            ServerToClient::Answer { session_id, sdp } if session_id == esta => {
+                peer.accept_answer(&sdp).await?;
+                estado.local = Some(peer.local_fingerprint().await?);
+                estado.remote = Some(peer.remote_fingerprint().await?);
                 if let Some(vista) = estado.binding() {
                     let prueba = vista.prove(&self.identity);
-                    sig.send(ClientToServer::PeerAuth {
-                        session_id: estado.session_id,
-                        fingerprint: prueba.fingerprint,
-                        signature_hex: prueba.signature_hex,
-                    })
-                    .await
-                    .map_err(Fallo::Enlace)?;
+                    let _ = sig
+                        .send(ClientToServer::PeerAuth {
+                            session_id: esta,
+                            fingerprint: prueba.fingerprint,
+                            signature_hex: prueba.signature_hex,
+                        })
+                        .await;
                 }
             }
             ServerToClient::IceCandidate {
-                candidate, sdp_mid, ..
-            } => {
+                session_id,
+                candidate,
+                sdp_mid,
+            } if session_id == esta => {
                 // Un camino que no se puede anadir **no** tumba la sesion. El
                 // otro extremo puede mandar caminos antes de que su respuesta
                 // llegue —los navegadores lo hacen— y entonces aqui todavia no
@@ -1144,21 +1147,63 @@ impl HostRuntime {
                 }
             }
             ServerToClient::PeerAuth {
+                session_id,
                 device_id,
                 fingerprint,
                 signature_hex,
-                ..
-            } => {
+            } if session_id == esta => {
                 estado.proof = Some(BindingProof {
                     device_id,
                     fingerprint,
                     signature_hex,
                 });
             }
-            ServerToClient::PeerGone { .. } => {
+            ServerToClient::PeerGone {
+                session_id,
+                link_lost,
+            } if session_id == esta => {
+                estado.en_el_servidor = false;
+                if link_lost && autenticada {
+                    // Perdio al servidor, no a este equipo. Si ademas se
+                    // hubiera ido, la conexion cifrada lo dira.
+                    tracing::info!("el otro extremo perdio el enlace; la sesion sigue");
+                } else {
+                    return Ok(Some((
+                        CloseReason::PeerClosed,
+                        "el otro extremo se desconecto",
+                    )));
+                }
+            }
+            ServerToClient::SessionRequested {
+                session_id,
+                controller,
+                controller_capabilities,
+                requested_permissions,
+            } => {
+                // El servidor da por libre este equipo en cuanto se corta
+                // cualquiera de los dos enlaces, aunque la sesion siga.
+                if controller.id != trato.controller.id {
+                    self.reject(
+                        sig,
+                        session_id,
+                        controller.id,
+                        "este equipo ya esta atendiendo otra sesion",
+                    )
+                    .await;
+                    return Ok(None);
+                }
+                // El mismo dispositivo que vuelve: perdio la anterior, o ya no
+                // la quiere. Hacerle esperar a que caduque seria dejarlo fuera
+                // de su propio equipo.
+                self.siguiente = Some(Peticion {
+                    session_id,
+                    controller,
+                    capabilities: controller_capabilities,
+                    permissions: requested_permissions,
+                });
                 return Ok(Some((
                     CloseReason::PeerClosed,
-                    "el otro extremo se desconecto",
+                    "el mismo dispositivo abrio otra sesion",
                 )));
             }
             ServerToClient::PairingRequested {
@@ -1174,21 +1219,21 @@ impl HostRuntime {
     /// Un evento de la conexion cifrada.
     async fn on_peer(
         &mut self,
-        sig: &mut SignalingClient,
+        sig: &mut Uplink,
         peer: &PeerSession,
         estado: &mut SessionState,
         evento: PeerEvent,
         handler: &mut Option<SessionHandler>,
-    ) -> Result<Option<Motivo>, Fallo> {
+    ) -> Option<Motivo> {
         match evento {
-            PeerEvent::LocalCandidate { candidate, sdp_mid } => {
-                sig.send(ClientToServer::IceCandidate {
-                    session_id: estado.session_id,
-                    candidate,
-                    sdp_mid,
-                })
-                .await
-                .map_err(Fallo::Enlace)?;
+            PeerEvent::LocalCandidate { candidate, sdp_mid } if estado.en_el_servidor => {
+                let _ = sig
+                    .send(ClientToServer::IceCandidate {
+                        session_id: estado.session_id,
+                        candidate,
+                        sdp_mid,
+                    })
+                    .await;
             }
             PeerEvent::Message { label, data } => {
                 let Some(handler) = handler.as_mut() else {
@@ -1199,7 +1244,7 @@ impl HostRuntime {
                         canal = %label,
                         "mensaje descartado: la sesion aun no esta autenticada"
                     );
-                    return Ok(None);
+                    return None;
                 };
 
                 // El canal de archivos lleva binario, no texto: se atiende
@@ -1214,17 +1259,17 @@ impl HostRuntime {
                             tracing::error!(%error, "fallo al atender un marco de archivo");
                         }
                     }
-                    return Ok(None);
+                    return None;
                 }
 
                 if label != INPUT_CHANNEL && label != CONTROL_CHANNEL {
                     tracing::warn!(canal = %label, "canal desconocido");
-                    return Ok(None);
+                    return None;
                 }
 
                 let Ok(texto) = std::str::from_utf8(&data) else {
                     tracing::warn!("el canal de control recibio algo que no es texto");
-                    return Ok(None);
+                    return None;
                 };
 
                 match handler.handle(texto) {
@@ -1238,21 +1283,35 @@ impl HostRuntime {
                 }
             }
             PeerEvent::KeyframeWanted => estado.keyframe_wanted = true,
+            // Es por donde se nota que el otro extremo se fue por las buenas.
+            // La conexion por si sola tardaria medio minuto en darse por
+            // perdida, y sin este canal ya no hay sesion que valga.
+            PeerEvent::ChannelClosed { label } if label == CONTROL_CHANNEL => {
+                return Some((CloseReason::PeerClosed, "el otro extremo cerro la sesion"));
+            }
+            // Puede volver sola. Mientras tanto, una tecla que se quedo pulsada
+            // seguiria escribiendo sin nadie que la suelte.
+            PeerEvent::Phase(LinkPhase::Disconnected) => {
+                if let Some(handler) = handler.as_mut() {
+                    handler.release_inputs();
+                }
+            }
             PeerEvent::Phase(LinkPhase::Failed) => {
-                return Ok(Some((
+                return Some((
                     CloseReason::NetworkLost,
-                    "no se encontro ningun camino entre los dos extremos",
-                )));
+                    if handler.is_some() {
+                        "se perdio la conexion entre los dos extremos"
+                    } else {
+                        "no se encontro ningun camino entre los dos extremos"
+                    },
+                ));
             }
             PeerEvent::Phase(LinkPhase::Closed) => {
-                return Ok(Some((
-                    CloseReason::PeerClosed,
-                    "la conexion cifrada se cerro",
-                )));
+                return Some((CloseReason::PeerClosed, "la conexion cifrada se cerro"));
             }
             _ => {}
         }
-        Ok(None)
+        None
     }
 
     /// Anota el fin de la sesion.
@@ -1291,34 +1350,47 @@ impl HostRuntime {
     }
 }
 
+/// Una sesion que pide un dispositivo.
+struct Peticion {
+    session_id: SessionId,
+    controller: DeviceInfo,
+    capabilities: CapabilitySet,
+    permissions: PermissionSet,
+}
+
+/// Lo que queda por atender de una noticia del enlace, ya anotada.
+enum Oido {
+    Mensaje(Box<ServerToClient>),
+    Enlazado,
+    SinEnlace,
+    Rendido { attempts: u32 },
+}
+
 /// Lo que paso al llamar al timbre.
 enum Puerta {
     /// Alguien acepto.
     Abierta,
     /// Nadie acepto, con el motivo.
     Cerrada(&'static str),
-    /// Quien llamaba se fue.
-    SeFue,
+    /// Ya no hay a quien contestar, con el motivo.
+    SeFue(&'static str),
 }
 
 /// Manda al servidor lo que se decidio sobre un emparejamiento.
-async fn answer_pairing(
-    sig: &mut SignalingClient,
-    reply: Result<PairingReply, tokio::task::JoinError>,
-) -> Result<(), TransportError> {
+async fn answer_pairing(sig: &mut Uplink, reply: Result<PairingReply, tokio::task::JoinError>) {
     match reply {
         Ok((pairing_id, controller_id, Some(outcome))) => {
-            sig.send(ClientToServer::ResolvePairing {
-                pairing_id,
-                controller_id,
-                outcome,
-            })
-            .await
+            let _ = sig
+                .send(ClientToServer::ResolvePairing {
+                    pairing_id,
+                    controller_id,
+                    outcome,
+                })
+                .await;
         }
-        Ok((_, _, None)) => Ok(()),
+        Ok((_, _, None)) => {}
         Err(error) => {
             tracing::error!(%error, "se perdio la respuesta a un emparejamiento");
-            Ok(())
         }
     }
 }
@@ -1426,17 +1498,6 @@ async fn avisado(parar: &mut watch::Receiver<bool>) {
         // Quien avisa ya no existe: no hay nada que esperar.
         std::future::pending::<()>().await;
     }
-}
-
-/// Que se rompio durante una sesion.
-///
-/// Se distinguen porque no se arreglan igual: si lo que fallo es la conexion
-/// cifrada, el servidor sigue ahi y el equipo puede atender a otro.
-enum Fallo {
-    /// El enlace con el servidor.
-    Enlace(TransportError),
-    /// La sesion, y nada mas.
-    Sesion(TransportError),
 }
 
 /// Todo lo que tiene una sesion en marcha y hay que soltar al cerrarla.
@@ -1790,6 +1851,11 @@ struct SessionState {
     dropped: u64,
     /// El decodificador del otro extremo pide un fotograma completo.
     keyframe_wanted: bool,
+    /// Si el servidor todavia sabe de esta sesion.
+    ///
+    /// Deja de saberlo en cuanto se corta cualquiera de los dos enlaces. La
+    /// sesion puede seguir, pero hablarle de ella ya no tiene sentido.
+    en_el_servidor: bool,
 }
 
 impl SessionState {
@@ -1803,6 +1869,7 @@ impl SessionState {
             proof: None,
             dropped: 0,
             keyframe_wanted: false,
+            en_el_servidor: true,
         }
     }
 

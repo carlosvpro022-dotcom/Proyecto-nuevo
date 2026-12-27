@@ -34,6 +34,8 @@
 
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use futures_util::{SinkExt, StreamExt};
 use nexus_core::device::DeviceRole;
 use nexus_core::protocol::Envelope;
@@ -51,6 +53,14 @@ use crate::ice::IceConfiguration;
 
 /// Tiempo maximo que se espera una respuesta del servidor durante el saludo.
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Lo mas que puede callar el servidor antes de darlo por perdido.
+///
+/// Un router que se reinicia o un PC que vuelve de dormir dejan la conexion
+/// abierta solo por este lado: nadie la cierra, y sin este plazo el equipo
+/// estaria ilocalizable para siempre creyendo que esta disponible. El servidor
+/// manda un latido cada 25 segundos, asi que tienen que perderse tres.
+pub const SERVER_SILENCE: Duration = Duration::from_secs(80);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -79,6 +89,8 @@ pub struct Accepted {
 /// Conexion autenticada con el servidor de senalizacion.
 pub struct SignalingClient {
     socket: Socket,
+    /// Cuando se supo algo del servidor por ultima vez.
+    last_heard: Instant,
 }
 
 impl std::fmt::Debug for SignalingClient {
@@ -109,7 +121,7 @@ impl SignalingClient {
         let (socket, _response) = connect_async(request.url)
             .await
             .map_err(|e| TransportError::Network(e.to_string()))?;
-        let mut client = Self { socket };
+        let mut client = Self::over(socket);
 
         client
             .send(ClientToServer::Hello {
@@ -216,7 +228,16 @@ impl SignalingClient {
             .map_err(|e| TransportError::Network(e.to_string()))
     }
 
+    fn over(socket: Socket) -> Self {
+        Self {
+            socket,
+            last_heard: Instant::now(),
+        }
+    }
+
     /// Espera el siguiente mensaje del servidor.
+    ///
+    /// Un servidor que calla mas de [`SERVER_SILENCE`] cuenta como perdido.
     ///
     /// Los marcos de control del WebSocket (`ping`, `pong`) se atienden sin
     /// llegar al llamante.
@@ -227,12 +248,17 @@ impl SignalingClient {
     /// - [`TransportError::Malformed`] si el mensaje no cumple el protocolo.
     pub async fn recv(&mut self) -> TransportResult<ServerToClient> {
         loop {
-            let frame = self
-                .socket
-                .next()
+            // El plazo cuenta desde lo ultimo que se oyo y no desde esta
+            // llamada: quien escucha abandona y repite la espera sin parar.
+            let limit = self.last_heard + SERVER_SILENCE;
+            let frame = tokio::time::timeout_at(limit, self.socket.next())
                 .await
+                .map_err(|_| {
+                    TransportError::Network("el servidor dejo de dar senales de vida".to_owned())
+                })?
                 .ok_or_else(|| TransportError::Network("el servidor cerro el canal".to_owned()))?
                 .map_err(|e| TransportError::Network(e.to_string()))?;
+            self.last_heard = Instant::now();
 
             match frame {
                 WsMessage::Text(text) => {
@@ -514,5 +540,44 @@ mod tests {
             }),
         ];
         assert_eq!(names, ["pong", "auth_rejected", "error"]);
+    }
+
+    /// Un servidor que acepta y no vuelve a decir nada, sin cerrar.
+    async fn servidor_mudo() -> (SignalingClient, tokio::task::JoinHandle<()>) {
+        let oido = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("un puerto");
+        let url = format!("ws://{}", oido.local_addr().expect("direccion"));
+        let mudo = tokio::spawn(async move {
+            let (tcp, _) = oido.accept().await.expect("llega");
+            let _socket = tokio_tungstenite::accept_async(tcp).await.expect("saluda");
+            std::future::pending::<()>().await;
+        });
+        let (socket, _) = connect_async(url).await.expect("conecta");
+        (SignalingClient::over(socket), mudo)
+    }
+
+    #[tokio::test]
+    async fn un_servidor_que_calla_sin_cerrar_se_da_por_perdido() {
+        let (mut client, mudo) = servidor_mudo().await;
+        // Con el reloj parado, el tiempo salta al siguiente plazo pendiente.
+        tokio::time::pause();
+        let empezo = Instant::now();
+
+        // La espera se abandona y se repite, como hace el bucle del host.
+        let error = loop {
+            let intento = tokio::time::timeout(Duration::from_secs(1), client.recv());
+            if let Ok(resultado) = intento.await {
+                break resultado.expect_err("no hay nada que recibir");
+            }
+            assert!(
+                empezo.elapsed() < SERVER_SILENCE * 2,
+                "deberia haberse dado cuenta"
+            );
+        };
+
+        assert!(matches!(error, TransportError::Network(_)), "{error}");
+        assert!(empezo.elapsed() + Duration::from_secs(1) >= SERVER_SILENCE);
+        mudo.abort();
     }
 }

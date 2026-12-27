@@ -218,6 +218,16 @@ try {
   const { base } = paginaServida;
   const opciones = { viewport: { width: 1024, height: 700 }, hasTouch: true };
   const contexto = await browser.newContext(opciones);
+  // Para poder cortar desde aqui el enlace con el servidor, como lo cortaria la
+  // red: la pagina no sabe que se mira.
+  await contexto.addInitScript(() => {
+    globalThis.WebSocket = class extends WebSocket {
+      constructor(...datos) {
+        super(...datos);
+        globalThis.ultimoSocket = this;
+      }
+    };
+  });
   const page = await contexto.newPage();
   page.setDefaultTimeout(TOPE);
   page.on('pageerror', (e) => comprobar(false, `error en la pagina: ${e.message}`));
@@ -332,10 +342,31 @@ try {
   const pasos = await page.evaluate(() => globalThis.nexus.pasos);
   await writeFile(join(CAPTURAS, 'pasos.txt'), `${pasos.join('\n')}\n`);
 
+  console.log('Sin servidor');
+  await page.evaluate(() => globalThis.ultimoSocket.close());
+  comprobar(
+    await esperarHasta(() => page.evaluate(() => globalThis.nexus.pasos.some((p) => /la sesion sigue/.test(p))), 5_000),
+    'si se cae el servidor, el navegador lo cuenta y no cierra',
+  );
+  const alCaer = await fotogramas();
+  await new Promise((r) => setTimeout(r, 2_000));
+  const desdeLaCaida = (await fotogramas()) - alCaer;
+  comprobar(desdeLaCaida > 20, `la pantalla sigue llegando (${desdeLaCaida} fotogramas en 2 s)`);
+  await comprobarEntrada('y el raton sigue obedeciendo',
+    () => page.mouse.click(...centro), [enElCentro, izquierdo('Down'), izquierdo('Up')]);
+
   await page.click('#desconectar');
   comprobar(await page.locator('#tarjeta').isVisible(), 'desconectar vuelve al principio');
-  const acabo = () => host.registro.filter((l) => l.includes('SessionEnded')).length > 0;
-  comprobar(await esperarHasta(acabo, 5_000), 'y el PC da la sesion por terminada');
+  const acabadas = () => host.registro.join('').split('SessionEnded').length - 1;
+  comprobar(await esperarHasta(() => acabadas() === 1, 2_000),
+    'y el PC da la sesion por terminada, aunque no haya servidor que se lo diga');
+
+  await page.goto(enlace(base, pc));
+  await host.aviso('LLAMA');
+  host.ordenar('aceptar');
+  comprobar(await esperarHasta(async () => (await fotogramas()) > 0), 'se puede volver a entrar');
+  await page.goto('about:blank');
+  comprobar(await esperarHasta(() => acabadas() === 2, 2_000), 'cerrar la pagina acaba la sesion enseguida');
 
   console.log('Lo que no tiene que pasar');
   const recibidas = host.entrada.length;

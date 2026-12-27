@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use comun::{
-    Device, HostDeProducto, LadoControlador, STEP_TIMEOUT, TestServer, atender_senalizacion,
+    Cable, Device, HostDeProducto, LadoControlador, STEP_TIMEOUT, TestServer, atender_senalizacion,
     enviar_candidato,
 };
 use nexus_core::protocol::Envelope;
@@ -563,5 +563,181 @@ async fn cortar_desde_el_panel_acaba_la_sesion_y_deja_volver_a_entrar() {
         .abrir(host.id(), PermissionSet::standard())
         .await;
     otra.peer.close().await.expect("cierra");
+    host.parar().await;
+}
+
+/// Salta los avisos que no interesan hasta uno que si.
+async fn hasta(host: &mut HostDeProducto, mut es: impl FnMut(&RuntimeEvent) -> bool) {
+    loop {
+        let evento = host.siguiente_evento().await;
+        assert!(
+            !matches!(evento, RuntimeEvent::SessionEnded { .. }),
+            "la sesion no deberia acabar: {evento:?}"
+        );
+        if es(&evento) {
+            return;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn la_sesion_sobrevive_a_que_se_caiga_el_servidor() {
+    let server = TestServer::start().await;
+    let (cable, visto) = Cable::delante_de(&server).await;
+    let ipad = Device::controller("iPad");
+    let iphone = Device::controller("iPhone");
+    let mut host = HostDeProducto::arrancar(
+        &visto,
+        vec![
+            emparejado(&ipad, PermissionSet::standard()),
+            emparejado(&iphone, PermissionSet::standard()),
+        ],
+    )
+    .await;
+    let mut abierta = Cliente::conectar(&visto, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    // Se caen los dos enlaces a la vez, como al reiniciar el servidor.
+    cable.cortar();
+    hasta(&mut host, |e| matches!(e, RuntimeEvent::LinkLost { .. })).await;
+    assert!(abierta.sigue_viva().await, "sin servidor");
+    abierta
+        .mandar(ControlRequest::Input {
+            event: InputEvent::PointerButton {
+                button: PointerButton::Left,
+                state: KeyState::Down,
+            },
+        })
+        .await;
+    comun::esperar("el raton obedece sin servidor", || {
+        (host.inyector.recorded().len() == 1).then_some(())
+    })
+    .await;
+
+    // Vuelve el servidor: el equipo se vuelve a declarar solo, sin tocar nada.
+    cable.poner();
+    hasta(&mut host, |e| matches!(e, RuntimeEvent::Available { .. })).await;
+    assert!(abierta.sigue_viva().await, "con el servidor de vuelta");
+
+    // El servidor cree libre este equipo. No lo esta.
+    let mut vecino = Cliente::conectar(&visto, iphone).await;
+    vecino
+        .sig
+        .send(ClientToServer::RequestSession {
+            host_id: host.id(),
+            requested_permissions: PermissionSet::standard(),
+        })
+        .await
+        .expect("pide");
+    match vecino
+        .sig
+        .recv_timeout(STEP_TIMEOUT)
+        .await
+        .expect("contesta")
+    {
+        ServerToClient::SessionRejected { reason, .. } => {
+            assert!(reason.contains("otra sesion"), "{reason}");
+        }
+        otro => panic!("deberia rechazarse, llego {otro:?}"),
+    }
+    assert!(abierta.sigue_viva().await, "tras rechazar a otro");
+
+    // Y sin servidor que lo cuente, el final se nota por la propia conexion.
+    let empezo = Instant::now();
+    abierta.peer.close().await.expect("cierra");
+    assert_eq!(
+        fin_de(&mut host, abierta.session_id).await,
+        CloseReason::PeerClosed
+    );
+    assert!(empezo.elapsed() < CORTE, "tardo {:?}", empezo.elapsed());
+    let otra = vecino.abrir(host.id(), PermissionSet::standard()).await;
+    otra.peer.close().await.expect("cierra");
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sin_servidor_tambien_se_puede_revocar_y_cortar() {
+    let server = TestServer::start().await;
+    let (cable, visto) = Cable::delante_de(&server).await;
+    let ipad = Device::controller("iPad");
+    let servicio = servicio_con(&[emparejado(&ipad, PermissionSet::standard())]);
+    let mut host = HostDeProducto::arrancar_con_servicio(&visto, &servicio).await;
+    let quien = ipad.id();
+    let mut abierta = Cliente::conectar(&visto, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+    cable.cortar();
+    hasta(&mut host, |e| matches!(e, RuntimeEvent::LinkLost { .. })).await;
+
+    let empezo = Instant::now();
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .revoke_device(quien, Timestamp::now())
+        .expect("revoca");
+    match abierta.aviso().await {
+        HostEvent::Closing { reason } => assert!(reason.contains("autorizacion"), "{reason}"),
+        otro => panic!("deberia despedirse, llego {otro:?}"),
+    }
+    assert!(empezo.elapsed() < CORTE, "tardo {:?}", empezo.elapsed());
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn el_mismo_dispositivo_que_vuelve_sustituye_a_su_sesion() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let mut host =
+        HostDeProducto::arrancar(&server, vec![emparejado(&ipad, PermissionSet::standard())]).await;
+    let otra_vez = Device {
+        identity: ipad.duplicate_identity(),
+        info: ipad.info.clone(),
+        capabilities: ipad.capabilities.clone(),
+    };
+    let mut primera = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    // Entrar otra vez desplaza el enlace viejo, pero no la sesion...
+    let cliente = Cliente::conectar(&server, otra_vez).await;
+    assert!(primera.sigue_viva().await);
+
+    // ...hasta que pide otra.
+    let mut segunda = cliente.abrir(host.id(), PermissionSet::standard()).await;
+    assert_eq!(
+        fin_de(&mut host, primera.session_id).await,
+        CloseReason::PeerClosed
+    );
+    assert!(segunda.sigue_viva().await);
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sin_abrirse_todavia_perder_el_servidor_si_la_cierra() {
+    let server = TestServer::start().await;
+    let (cable, visto) = Cable::delante_de(&server).await;
+    let ipad = Device::controller("iPad");
+    let mut host =
+        HostDeProducto::arrancar(&visto, vec![emparejado(&ipad, PermissionSet::standard())]).await;
+    let mut cliente = Cliente::conectar(&visto, ipad).await;
+    let session_id = cliente.pedir(host.id(), PermissionSet::standard()).await;
+
+    cable.cortar();
+
+    loop {
+        if let RuntimeEvent::SessionEnded {
+            session_id: cual, ..
+        } = host.siguiente_evento().await
+        {
+            assert_eq!(cual, session_id);
+            break;
+        }
+    }
+    cable.poner();
+    hasta(&mut host, |e| matches!(e, RuntimeEvent::Available { .. })).await;
     host.parar().await;
 }

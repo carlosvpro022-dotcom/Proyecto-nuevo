@@ -472,23 +472,32 @@ impl SessionHandler {
         let perdido = |p: Permission| antes.has(p) && !ahora.has(p);
         let now = Timestamp::now();
 
-        if (perdido(Permission::ControlPointer) || perdido(Permission::ControlKeyboard))
-            && let Err(error) = self.injector.release_all()
-        {
-            tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
+        let entrada = perdido(Permission::ControlPointer) || perdido(Permission::ControlKeyboard);
+        let leer = perdido(Permission::FileRead);
+        let escribir = perdido(Permission::FileWrite);
+
+        if entrada {
+            self.release_inputs();
         }
         let mut avisos = Vec::new();
-        if perdido(Permission::FileRead) {
+        if leer {
             self.pending_downloads.clear();
             avisos.extend(self.files.cancel_downloads(now));
         }
-        if perdido(Permission::FileWrite) {
+        if escribir {
             avisos.extend(self.files.cancel_uploads(now));
         }
         avisos.push(HostEvent::PermissionsChanged {
             permissions: self.permissions.clone(),
         });
         avisos.into_iter().map(Self::event).collect()
+    }
+
+    /// Suelta las teclas y los botones que hayan quedado pulsados.
+    pub fn release_inputs(&mut self) {
+        if let Err(error) = self.injector.release_all() {
+            tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
+        }
     }
 
     /// Cierra las transferencias al terminar la sesion.

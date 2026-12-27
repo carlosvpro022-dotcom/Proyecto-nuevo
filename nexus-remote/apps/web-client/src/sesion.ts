@@ -76,6 +76,8 @@ export class Sesion {
   private hostComprobado = false;
   /** Si la sesion ya se cerro. */
   private acabada = false;
+  /** Con que nombre la conoce el servidor, mientras la conozca. */
+  private enElServidor: string | null = null;
   /** Veces que se ha vuelto a pedir la pantalla tras romperse. */
   private reanudaciones = 0;
   /** Caminos propios que esperan a que la respuesta este enviada. */
@@ -113,6 +115,7 @@ export class Sesion {
     observador.paso("esperando al PC; si pide aceptar la sesion, hagalo alli");
     const aceptada = await sig.esperarTipo("session_accepted");
     const sesionId = String(aceptada["session_id"]);
+    sesion.enElServidor = sesionId;
     observador.paso(`el PC acepto la sesion ${sesionId.slice(0, 8)}`);
 
     pc.ontrack = (evento) => {
@@ -134,8 +137,10 @@ export class Sesion {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") {
+      if (pc.connectionState === "failed" || pc.connectionState === "closed") {
         sesion.terminar("se perdio la conexion con el PC");
+      } else if (pc.connectionState === "disconnected") {
+        observador.paso("la conexion con el PC se interrumpio; puede volver sola");
       }
     };
 
@@ -176,6 +181,9 @@ export class Sesion {
         this.observador.paso("canal de control abierto");
         this.empezarSiSePuede();
       };
+      // Es por donde se nota enseguida que el PC cerro, aunque no haya servidor
+      // que lo cuente.
+      canal.onclose = () => this.terminar("el PC cerro la sesion");
     } else if (canal.label === CANAL_ENTRADA) {
       this.entrada = canal;
     }
@@ -184,7 +192,18 @@ export class Sesion {
   /** Atiende la senalizacion de la sesion hasta que se cierre. */
   private async atender(sesionId: string, identidad: Identidad, host: Host): Promise<void> {
     for (;;) {
-      const mensaje = await this.sig.siguiente();
+      let mensaje: MensajeDelServidor;
+      try {
+        mensaje = await this.sig.siguiente();
+      } catch (error) {
+        this.enElServidor = null;
+        if (this.acabada || !this.enPie()) {
+          throw error;
+        }
+        // El servidor sirve para encontrarse. Ya encontrados, no hace falta.
+        this.observador.paso("se perdio el servidor; la sesion sigue, va directa al PC");
+        return;
+      }
       // Cerrar la sesion cierra tambien el socket: lo que quedase en la cola ya
       // no es de nadie.
       if (this.acabada) {
@@ -220,6 +239,11 @@ export class Sesion {
           await this.comprobarAlHost(mensaje, sesionId, identidad, host);
           break;
         case "peer_gone":
+          this.enElServidor = null;
+          if (mensaje["link_lost"] === true && this.enPie()) {
+            this.observador.paso("el PC perdio el servidor; la sesion sigue");
+            break;
+          }
           this.terminar("el PC se desconecto");
           return;
         // El servidor explica por que rechaza algo. Ignorarlo deja fallos
@@ -306,8 +330,13 @@ export class Sesion {
     return this.hostComprobado && this.control?.readyState === "open";
   }
 
+  /** Si se habla con el PC directamente, sin necesitar ya al servidor. */
+  private enPie(): boolean {
+    return this.lista() && this.pc.connectionState === "connected";
+  }
+
   /** Acaba la sesion por algo que paso, y lo cuenta. */
-  private terminar(motivo: string): void {
+  terminar(motivo: string): void {
     if (!this.acabada) {
       this.cerrar();
       this.observador.fin(motivo);
@@ -437,6 +466,11 @@ export class Sesion {
   /** Cierra la sesion. */
   cerrar(): void {
     this.acabada = true;
+    if (this.enElServidor) {
+      // Cortar el enlace sin mas ya no significa irse: hay que decirlo.
+      this.sig.enviar({ type: "bye", session_id: this.enElServidor });
+      this.enElServidor = null;
+    }
     this.sig.cerrar();
     this.pc.close();
   }

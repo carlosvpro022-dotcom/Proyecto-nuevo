@@ -81,6 +81,12 @@ const recordado = (clave: string): string => {
 /** Deja la pagina como cuando no hay sesion. */
 let limpiar: (() => void) | null = null;
 
+/** Cierra la sesion porque la pagina se va. */
+let alIrse: (() => void) | null = null;
+// Cambiar de aplicacion no pasa por aqui; cerrar la pestana o irse a otra
+// pagina, si. Sin despedirse, el PC tardaria medio minuto en darse cuenta.
+addEventListener("pagehide", () => alIrse?.());
+
 async function conectar(identidad: Identidad, servidor: string, host: Host): Promise<void> {
   limpiar?.();
   if (!/^[0-9a-f]{64}$/.test(host.clavePublicaHex)) {
@@ -117,6 +123,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     },
   });
 
+  alIrse = () => sesion.terminar("se dejo la pagina");
   expuesto.fotogramas = () => sesion.fotogramasDecodificados();
   expuesto.diagnostico = () => sesion.diagnostico();
   const soltarEntrada = conectarEntrada(video, elemento("cursor"), teclado, (evento) =>
@@ -127,6 +134,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   }
   limpiar = () => {
     limpiar = null;
+    alIrse = null;
     soltarEntrada();
     sesion.cerrar();
     video.srcObject = null;
