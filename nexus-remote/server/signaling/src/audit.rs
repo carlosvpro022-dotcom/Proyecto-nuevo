@@ -78,6 +78,17 @@ pub enum AuditEvent {
         device_id: DeviceId,
         /// Monitores que anuncio.
         monitor_count: u8,
+        /// Cuantos dispositivos conoce, si es de los que lo dicen.
+        guests: Option<usize>,
+    },
+    /// No se dejo que una peticion llegara al host, porque no lo conoce.
+    Blocked {
+        /// Host al que iba.
+        host: DeviceId,
+        /// Dispositivo que lo pidio.
+        controller: DeviceId,
+        /// Que pedia, texto fijo.
+        what: &'static str,
     },
     /// Un controlador pidio sesion contra un host.
     SessionRequested {
@@ -146,6 +157,23 @@ pub enum AuditEvent {
     },
 }
 
+fn write_host(
+    f: &mut fmt::Formatter<'_>,
+    host: DeviceId,
+    monitors: u8,
+    guests: Option<usize>,
+) -> fmt::Result {
+    write!(
+        f,
+        "host {} disponible con {monitors} monitores",
+        host.short()
+    )?;
+    match guests {
+        Some(n) => write!(f, "; conoce {n} dispositivos"),
+        None => write!(f, "; no dice a quien conoce, asi que se le pasa todo"),
+    }
+}
+
 impl fmt::Display for AuditEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -170,10 +198,17 @@ impl fmt::Display for AuditEvent {
             Self::HostRegistered {
                 device_id,
                 monitor_count,
+                guests,
+            } => write_host(f, *device_id, *monitor_count, *guests),
+            Self::Blocked {
+                host,
+                controller,
+                what,
             } => write!(
                 f,
-                "host {} disponible con {monitor_count} monitores",
-                device_id.short()
+                "{what} de {} contra {} sin pasar: no lo conoce",
+                controller.short(),
+                host.short()
             ),
             Self::SessionRequested {
                 session_id,
@@ -403,6 +438,7 @@ mod tests {
             AuditEvent::HostRegistered {
                 device_id,
                 monitor_count: 2,
+                guests: Some(1),
             },
         );
         let line = log.entries().next().expect("hay entrada").to_string();
@@ -434,6 +470,12 @@ mod tests {
             AuditEvent::HostRegistered {
                 device_id,
                 monitor_count: 1,
+                guests: None,
+            },
+            AuditEvent::Blocked {
+                host: device_id,
+                controller: DeviceId::new(),
+                what: "sesion",
             },
             AuditEvent::SessionRequested {
                 session_id,

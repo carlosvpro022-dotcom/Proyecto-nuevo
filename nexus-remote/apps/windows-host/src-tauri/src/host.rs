@@ -16,7 +16,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use nexus_core::protocol::signaling::PairingOutcome;
+use nexus_core::protocol::signaling::{Guest, GuestList, PairingOutcome};
 use nexus_core::{
     Capability, CapabilitySet, DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PairingId,
     PermissionSet, Timestamp,
@@ -303,6 +303,7 @@ impl HostService {
             window: window.clone(),
             candidate: None,
         });
+        self.registry_changed();
         tracing::info!(pairing_id = %window.id, "emparejamiento abierto");
         Ok(window)
     }
@@ -375,6 +376,7 @@ impl HostService {
             return false;
         };
         tracing::info!(pairing_id = %open.window.id, motivo = reason, "emparejamiento cerrado");
+        self.registry_changed();
         if let Some(candidate) = open.candidate {
             candidate.reply(PairingOutcome::Refused {
                 reason: reason.to_owned(),
@@ -530,7 +532,31 @@ impl HostService {
         self.close_pairing("en el PC no se autorizo este dispositivo")
     }
 
-    /// Avisa cada vez que cambia el registro de dispositivos.
+    /// A quien conoce este equipo, para decirselo al servidor.
+    ///
+    /// Los revocados van tambien, a proposito: siguen sin poder entrar, pero si
+    /// alguien lo intenta con un telefono robado tiene que quedar en el
+    /// historial, y para eso el intento tiene que llegar hasta aqui.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Database`] si la lectura falla.
+    pub fn guest_list(&self) -> HostResult<GuestList> {
+        Ok(GuestList {
+            devices: self
+                .list_devices()?
+                .into_iter()
+                .map(|record| Guest {
+                    device_id: record.info.id,
+                    key_fingerprint: record.public_key.fingerprint(),
+                })
+                .collect(),
+            pairing: self.pairing.as_ref().map(|open| open.window.id),
+        })
+    }
+
+    /// Avisa cada vez que cambia el registro de dispositivos o el
+    /// emparejamiento abierto.
     ///
     /// Es lo que permite que una revocacion corte la sesion que ya estaba
     /// abierta, y no solo la siguiente.

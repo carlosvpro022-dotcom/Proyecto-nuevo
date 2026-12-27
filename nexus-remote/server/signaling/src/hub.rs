@@ -32,7 +32,7 @@ use tokio::sync::mpsc;
 pub const PEER_QUEUE_DEPTH: usize = 64;
 
 /// Sesiones simultaneas que admite el servidor.
-pub const DEFAULT_MAX_SESSIONS: usize = 256;
+pub const DEFAULT_MAX_SESSIONS: usize = 16;
 
 /// Fallos de enrutado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,6 +252,22 @@ impl Hub {
     #[must_use]
     pub fn is_connected(&self, device_id: DeviceId) -> bool {
         self.peers.contains_key(&device_id)
+    }
+
+    /// Si esta conexion sigue siendo la vigente de su dispositivo.
+    #[must_use]
+    pub fn is_current(&self, device_id: DeviceId, token: ConnectionToken) -> bool {
+        self.peers
+            .get(&device_id)
+            .is_some_and(|peer| peer.token == token)
+    }
+
+    /// Indica si es un host que se declaro disponible.
+    #[must_use]
+    pub fn is_available(&self, device_id: DeviceId) -> bool {
+        self.peers
+            .get(&device_id)
+            .is_some_and(|peer| peer.announced_monitors.is_some())
     }
 
     /// Datos de una sesion.

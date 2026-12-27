@@ -17,7 +17,10 @@ use nexus_security::DeviceIdentity;
 use nexus_transport::client::{Accepted, ConnectRequest, SignalingClient};
 use nexus_transport::{IceConfiguration, LinkEvent, SignalingLink, TransportError};
 
+use tokio::sync::watch;
+
 use crate::admission;
+use crate::runtime::{DeviceLookup, cambio};
 
 /// Lo mas que puede tardar un intento de conexion entero.
 ///
@@ -32,6 +35,8 @@ pub(crate) struct Presentation {
     pub enrollment_token: Option<String>,
     pub monitors: u8,
     pub identity: Arc<DeviceIdentity>,
+    /// De donde sale a quien conoce este equipo.
+    pub lookup: Arc<dyn DeviceLookup>,
 }
 
 /// Lo que va contando el enlace.
@@ -73,18 +78,24 @@ pub(crate) struct Uplink {
     who: Arc<Presentation>,
     link: SignalingLink,
     state: State,
+    changes: watch::Receiver<u64>,
+    /// Lo que sabe el servidor de a quien conoce este equipo se quedo viejo.
+    stale: bool,
 }
 
 impl Uplink {
     /// Prepara el enlace. No conecta hasta que se le piden noticias.
     pub fn new(who: Presentation, policy: ReconnectPolicy) -> Self {
         let who = Arc::new(who);
+        let changes = who.lookup.changes();
         let mut link = SignalingLink::with_policy(policy);
         let _ = link.apply(LinkEvent::ConnectRequested);
         Self {
             state: State::Connecting(Box::pin(connect(Arc::clone(&who)))),
             who,
             link,
+            changes,
+            stale: false,
         }
     }
 
@@ -95,10 +106,19 @@ impl Uplink {
     /// permite escuchar el enlace y a la vez atender el raton.
     pub async fn next(&mut self) -> News {
         loop {
+            // Se sale de `stale` solo cuando el envio termina: si esta espera
+            // se abandona a medias, a la siguiente se repite entero.
+            if self.stale && matches!(self.state, State::Up(_)) {
+                self.tell_guests().await;
+                continue;
+            }
             match &mut self.state {
                 State::Waiting(sleep) => {
                     sleep.as_mut().await;
                     let _ = self.link.apply(LinkEvent::RetryDue);
+                    // Antes de leer la lista: lo que cambie despues se nota.
+                    self.changes.mark_unchanged();
+                    self.stale = false;
                     self.state = State::Connecting(Box::pin(connect(Arc::clone(&self.who))));
                 }
                 State::Connecting(attempt) => match attempt.as_mut().await {
@@ -110,9 +130,12 @@ impl Uplink {
                     }
                     Err(error) => return self.lost(error.to_string()),
                 },
-                State::Up(client) => match client.recv().await {
-                    Ok(message) => return News::Message(Box::new(message)),
-                    Err(error) => return self.lost(error.to_string()),
+                State::Up(client) => tokio::select! {
+                    () = cambio(&mut self.changes) => self.stale = true,
+                    message = client.recv() => match message {
+                        Ok(message) => return News::Message(Box::new(message)),
+                        Err(error) => return self.lost(error.to_string()),
+                    },
                 },
                 State::Broken(detail) => {
                     let detail = std::mem::take(detail);
@@ -128,6 +151,33 @@ impl Uplink {
     /// Un fallo se cuenta tambien por [`Self::next`], asi que quien no pueda
     /// hacer nada al respecto puede ignorarlo aqui.
     pub async fn send(&mut self, message: ClientToServer) -> Result<(), TransportError> {
+        // Primero lo que cambio. Al dispositivo que se acaba de autorizar se le
+        // contesta cuando el servidor ya sabe que se le conoce: si no, su
+        // primera peticion podria no pasar.
+        if self.changes.has_changed().unwrap_or(false) {
+            self.changes.mark_unchanged();
+            self.stale = true;
+        }
+        if self.stale {
+            self.tell_guests().await;
+        }
+        self.send_now(message).await
+    }
+
+    /// Le dice al servidor a quien conoce ahora este equipo.
+    async fn tell_guests(&mut self) {
+        if let Some(guests) = self.who.lookup.guests() {
+            let message = ClientToServer::RegisterHost {
+                monitor_count: self.who.monitors,
+                guests: Some(guests),
+            };
+            // Si falla, el enlace se da por roto y al volver se dice entero.
+            let _ = self.send_now(message).await;
+        }
+        self.stale = false;
+    }
+
+    async fn send_now(&mut self, message: ClientToServer) -> Result<(), TransportError> {
         let State::Up(client) = &mut self.state else {
             return Err(TransportError::Network(
                 "no hay enlace con el servidor".to_owned(),
@@ -168,7 +218,9 @@ async fn connect(who: Arc<Presentation>) -> Result<Connected, TransportError> {
             &who.identity,
         )
         .await?;
-        client.register_host(who.monitors).await?;
+        client
+            .register_host_knowing(who.monitors, who.lookup.guests())
+            .await?;
         Ok((client, accepted))
     };
     tokio::time::timeout(CONNECT_LIMIT, attempt)

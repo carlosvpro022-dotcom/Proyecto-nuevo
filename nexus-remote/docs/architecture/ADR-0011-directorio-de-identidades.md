@@ -1,6 +1,6 @@
 # ADR-0011 · El servidor conoce identidades, no permisos
 
-**Estado:** aceptada · **Fecha:** 2026-11-03
+**Estado:** aceptada · **Fecha:** 2026-11-03 · **Revisada por:** [ADR-0015](ADR-0015-lista-de-conocidos.md)
 
 ## Contexto
 

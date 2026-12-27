@@ -511,6 +511,11 @@ impl HostDeProducto {
             .expect("el canal de eventos sigue abierto")
     }
 
+    /// Lo que el host haya contado ya y nadie haya leido, sin esperar.
+    pub fn evento_pendiente(&mut self) -> Option<nexus_windows_host::runtime::RuntimeEvent> {
+        self.eventos.try_recv().ok()
+    }
+
     /// Pide al bucle que pare, sin esperar.
     pub fn pedir_que_pare(&mut self) {
         if let Some(parar) = self.parar.take() {

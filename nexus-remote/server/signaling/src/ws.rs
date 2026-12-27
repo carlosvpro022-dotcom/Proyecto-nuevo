@@ -38,7 +38,7 @@ use futures_util::{SinkExt, StreamExt};
 use nexus_core::device::DeviceRole;
 use nexus_core::protocol::Envelope;
 use nexus_core::protocol::signaling::{
-    AuthRejection, ClientToServer, PairingOutcome, ServerToClient,
+    AuthRejection, ClientToServer, GuestList, PairingOutcome, ServerToClient,
 };
 use nexus_core::{
     CapabilitySet, DeviceId, DeviceInfo, PairingId, PermissionSet, SessionId, Timestamp,
@@ -51,7 +51,7 @@ use tokio::sync::mpsc;
 use crate::audit::{AuditEvent, AuthResult};
 use crate::enrollment::{Admission, Refusal};
 use crate::hub::{ConnectionToken, HubError, PEER_QUEUE_DEPTH};
-use crate::state::AppState;
+use crate::state::{AppState, Shared};
 
 /// Tiempo sin recibir nada tras el cual se cierra la conexion.
 ///
@@ -88,6 +88,8 @@ enum Phase {
     /// Reto emitido, esperando la firma.
     Challenged {
         info: Box<DeviceInfo>,
+        /// La clave que presento, por si hay que volver a darla de alta.
+        key: Box<DevicePublicKey>,
         capabilities: CapabilitySet,
         server_nonce: Nonce,
         /// Si la identidad se dio de alta en este `Hello` y habria que
@@ -206,6 +208,21 @@ impl Connection {
                 );
             }
         }
+        // Quien presento una clave y se fue sin demostrar que es suya, o no lo
+        // conoce nadie, no deja rastro en memoria.
+        if let Phase::Challenged {
+            info,
+            provisional: true,
+            ..
+        } = &self.phase
+        {
+            shared.auth.registry_mut().forget_unproven(info.id);
+        }
+        if let Some(id) = device_id
+            && !shared.hub.is_connected(id)
+        {
+            shared.auth.registry_mut().disconnected(id);
+        }
         shared
             .audit
             .record(now, AuditEvent::ConnectionClosed { device_id, reason });
@@ -254,7 +271,7 @@ impl Connection {
             Ok(challenge) => challenge,
             Err(error) => {
                 if admission == Admission::Enrolled {
-                    shared.auth.registry_mut().forget(device.id);
+                    shared.auth.registry_mut().forget_unproven(device.id);
                 }
                 drop(shared);
                 return self.reject_auth(
@@ -270,6 +287,7 @@ impl Connection {
 
         self.phase = Phase::Challenged {
             info: Box::new(device),
+            key: Box::new(key),
             capabilities,
             server_nonce: challenge.nonce,
             provisional: admission == Admission::Enrolled,
@@ -291,25 +309,32 @@ impl Connection {
     ) -> Flow {
         let Phase::Challenged {
             info,
+            key,
             capabilities,
             server_nonce,
-            provisional,
+            mut provisional,
         } = std::mem::replace(&mut self.phase, Phase::Greeting)
         else {
             return self.fail("unexpected_message", "todavia no hay reto pendiente");
         };
 
-        let fingerprint = self
-            .state
-            .shared()
-            .auth
-            .registry()
-            .get(info.id)
-            .map(|record| record.public_key.short_fingerprint());
+        let fingerprint = Some(key.short_fingerprint());
+        match self.readmit(&info, &key, now) {
+            Ok(enrolled) => provisional |= enrolled,
+            Err(refusal) => {
+                return self.reject_auth(
+                    Some(info.id),
+                    fingerprint,
+                    refusal.reason(),
+                    refusal_rejection(refusal),
+                    now,
+                );
+            }
+        }
 
         let forget_if_provisional = |state: &AppState| {
             if provisional {
-                state.shared().auth.registry_mut().forget(info.id);
+                state.shared().auth.registry_mut().forget_unproven(info.id);
             }
         };
 
@@ -346,10 +371,8 @@ impl Connection {
 
         let mut shared = self.state.shared();
         if let Err(error) = shared.auth.verify(&request, now) {
-            if provisional {
-                shared.auth.registry_mut().forget(info.id);
-            }
             drop(shared);
+            forget_if_provisional(&self.state);
             return self.reject_auth(
                 Some(info.id),
                 fingerprint,
@@ -359,13 +382,8 @@ impl Connection {
             );
         }
 
-        // Ya demostro tener la clave: desde aqui se le puede recordar. Que no se
-        // pueda guardar no es motivo para dejarlo fuera ahora.
-        if provisional
-            && info.role == DeviceRole::Host
-            && let Err(error) = shared.auth.registry().save_hosts()
-        {
-            tracing::error!(%error, "no se pudo guardar el alta del host");
+        if provisional && info.role == DeviceRole::Host {
+            remember_hosts(&shared);
         }
 
         let signaling_session = SessionId::new();
@@ -397,6 +415,28 @@ impl Connection {
             session_id: signaling_session,
             ice_servers,
         })
+    }
+
+    /// Vuelve a dar de alta a un controlador que se olvido entre el reto y la
+    /// firma. Devuelve si hizo falta.
+    ///
+    /// Pasa al cambiar de red: se cierra su conexion anterior, y con ella se
+    /// olvida su identidad.
+    fn readmit(
+        &self,
+        info: &DeviceInfo,
+        key: &DevicePublicKey,
+        now: Timestamp,
+    ) -> Result<bool, Refusal> {
+        if info.role != DeviceRole::Controller {
+            return Ok(false);
+        }
+        self.state
+            .shared()
+            .auth
+            .registry_mut()
+            .admit(info, key, None, now)
+            .map(|admission| admission == Admission::Enrolled)
     }
 
     /// Rechaza la autenticacion: lo anota con detalle y contesta sin detalle.
@@ -458,19 +498,24 @@ impl Connection {
             device_id,
             info,
             capabilities,
-            ..
+            token,
         } = &self.phase
         else {
             return self.fail("not_authenticated", "hace falta autenticarse primero");
         };
+        // Una conexion que ya no es la de ese dispositivo no habla en su nombre.
+        if !self.state.shared().hub.is_current(*device_id, *token) {
+            return Flow::Close("otra conexion tomo el relevo");
+        }
         let device_id = *device_id;
         let info = info.clone();
         let capabilities = capabilities.clone();
 
         match payload {
-            ClientToServer::RegisterHost { monitor_count } => {
-                self.on_register_host(device_id, monitor_count, now)
-            }
+            ClientToServer::RegisterHost {
+                monitor_count,
+                guests,
+            } => self.on_register_host(device_id, monitor_count, guests, now),
             ClientToServer::RequestSession {
                 host_id,
                 requested_permissions,
@@ -568,7 +613,13 @@ impl Connection {
         flow
     }
 
-    fn on_register_host(&mut self, device_id: DeviceId, monitor_count: u8, now: Timestamp) -> Flow {
+    fn on_register_host(
+        &mut self,
+        device_id: DeviceId,
+        monitor_count: u8,
+        guests: Option<GuestList>,
+        now: Timestamp,
+    ) -> Flow {
         if monitor_count == 0 {
             return self.reply(ServerToClient::Error {
                 code: "no_monitors".to_owned(),
@@ -584,8 +635,21 @@ impl Connection {
                     AuditEvent::HostRegistered {
                         device_id,
                         monitor_count,
+                        guests: guests.as_ref().map(|list| list.devices.len()),
                     },
                 );
+                let impostores = shared.auth.registry_mut().set_guests(device_id, guests);
+                for impostor in impostores {
+                    shared.hub.detach(impostor);
+                    shared.audit.record(
+                        now,
+                        AuditEvent::Blocked {
+                            host: device_id,
+                            controller: impostor,
+                            what: "identificador con otra clave",
+                        },
+                    );
+                }
                 drop(shared);
                 self.reply(ServerToClient::HostRegistered { host_id: device_id })
             }
@@ -606,6 +670,23 @@ impl Connection {
         now: Timestamp,
     ) -> Flow {
         let mut shared = self.state.shared();
+        if shared.hub.is_available(host_id)
+            && !shared.auth.registry().host_knows(host_id, controller_id)
+        {
+            shared.audit.record(
+                now,
+                AuditEvent::Blocked {
+                    host: host_id,
+                    controller: controller_id,
+                    what: "sesion",
+                },
+            );
+            drop(shared);
+            return self.reply(ServerToClient::SessionRejected {
+                session_id: SessionId::new(),
+                reason: "este dispositivo no esta emparejado con ese equipo".to_owned(),
+            });
+        }
         let entry = match shared.hub.open_session(controller_id, host_id, now) {
             Ok(entry) => entry,
             Err(error) => {
@@ -657,6 +738,10 @@ impl Connection {
         if let Err(error) = shared.hub.accept_session(session_id, host_id) {
             drop(shared);
             return self.hub_error(error);
+        }
+
+        if let Some(controller) = shared.hub.session(session_id).map(|entry| entry.controller) {
+            shared.auth.registry_mut().accepted_by_a_host(controller);
         }
 
         let relayed = shared
@@ -759,6 +844,32 @@ impl Connection {
             drop(shared);
             return self.fail("not_authenticated", "la identidad ya no esta registrada");
         };
+
+        // Un dispositivo que el host ya conoce si pasa: puede que perdiera la
+        // respuesta por un corte, y el host se la repite.
+        let registro = shared.auth.registry();
+        if shared.hub.is_available(host_id)
+            && !registro.host_expects(host_id, pairing_id)
+            && !registro.host_knows(host_id, info.id)
+        {
+            shared.pairings.register_failure(&self.remote, now);
+            shared.audit.record(
+                now,
+                AuditEvent::Blocked {
+                    host: host_id,
+                    controller: info.id,
+                    what: "emparejamiento",
+                },
+            );
+            drop(shared);
+            return self.reply(ServerToClient::PairingResolved {
+                pairing_id,
+                host_id,
+                outcome: PairingOutcome::Refused {
+                    reason: "ese equipo no esta esperando a ningun dispositivo nuevo".to_owned(),
+                },
+            });
+        }
 
         let abierta = shared
             .hub
@@ -949,6 +1060,15 @@ const fn rejection_for(error: &SecurityError) -> Option<(AuthRejection, Option<u
             Some((AuthRejection::RateLimited, Some(*retry_after_secs as u32)))
         }
         _ => None,
+    }
+}
+
+/// Guarda las altas de host que ya demostraron tener su clave.
+///
+/// Que no se pueda guardar no es motivo para dejar al host fuera ahora.
+fn remember_hosts(shared: &Shared) {
+    if let Err(error) = shared.auth.registry().save_hosts() {
+        tracing::error!(%error, "no se pudo guardar el alta del host");
     }
 }
 
@@ -1261,7 +1381,10 @@ mod tests {
         let mut host = Client::new(state, DeviceRole::Host, "PC del salon", "192.0.2.10");
         host.authenticate(Some(TOKEN));
         assert_eq!(
-            host.send(ClientToServer::RegisterHost { monitor_count: 2 }),
+            host.send(ClientToServer::RegisterHost {
+                monitor_count: 2,
+                guests: None
+            }),
             Flow::Continue
         );
         match host.next() {
@@ -1828,7 +1951,10 @@ mod tests {
         let state = app_state();
         let mut host = Client::new(&state, DeviceRole::Host, "PC", "192.0.2.10");
         host.authenticate(Some(TOKEN));
-        host.send(ClientToServer::RegisterHost { monitor_count: 0 });
+        host.send(ClientToServer::RegisterHost {
+            monitor_count: 0,
+            guests: None,
+        });
         match host.next() {
             Some(ServerToClient::Error { code, .. }) => assert_eq!(code, "no_monitors"),
             other => panic!("se esperaba un error, llego {other:?}"),
@@ -1839,7 +1965,10 @@ mod tests {
     fn a_controller_cannot_register_as_a_host() {
         let state = app_state();
         let mut controller = ready_controller(&state);
-        controller.send(ClientToServer::RegisterHost { monitor_count: 1 });
+        controller.send(ClientToServer::RegisterHost {
+            monitor_count: 1,
+            guests: None,
+        });
         match controller.next() {
             Some(ServerToClient::Error { code, .. }) => assert_eq!(code, "wrong_role"),
             other => panic!("se esperaba un error, llego {other:?}"),

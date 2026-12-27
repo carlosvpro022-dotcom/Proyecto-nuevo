@@ -8,7 +8,9 @@
 mod comun;
 
 use comun::{Device, STEP_TIMEOUT, TOKEN, TestServer};
-use nexus_core::protocol::signaling::{AuthRejection, ClientToServer, ServerToClient};
+use nexus_core::protocol::signaling::{
+    AuthRejection, ClientToServer, Guest, GuestList, ServerToClient,
+};
 use nexus_core::{PermissionSet, SessionId};
 use nexus_transport::TransportError;
 
@@ -552,5 +554,80 @@ async fn un_marco_binario_cierra_la_conexion() {
     match tokio::time::timeout(STEP_TIMEOUT, socket.next()).await {
         Ok(None | Some(Err(_) | Ok(Message::Close(_)))) => {}
         otro => panic!("se esperaba un cierre, llego {otro:?}"),
+    }
+}
+
+#[tokio::test]
+async fn quien_se_hace_pasar_por_un_telefono_conocido_se_queda_fuera() {
+    let server = TestServer::start().await;
+    let host = Device::host("PC del salon");
+    let iphone = Device::controller("iPhone");
+    let mut impostor = Device::controller("Otro");
+    impostor.info.id = iphone.id();
+
+    // Se adelanta, con el identificador del iPhone y su propia clave.
+    impostor.identity = nexus_security::DeviceIdentity::generate(iphone.id());
+    let (mut impostor_client, _) = impostor.connect_ok(&server, None).await;
+
+    let (mut host_client, _) = host.connect_ok(&server, Some(TOKEN)).await;
+    host_client
+        .register_host_knowing(
+            1,
+            Some(GuestList {
+                devices: vec![Guest {
+                    device_id: iphone.id(),
+                    key_fingerprint: iphone.identity.public_key().fingerprint(),
+                }],
+                pairing: None,
+            }),
+        )
+        .await
+        .expect("disponible");
+
+    // El servidor lo echa, y el iPhone de verdad entra y llega al host.
+    assert!(impostor_client.recv_timeout(STEP_TIMEOUT).await.is_err());
+    let (mut client, _) = iphone.connect_ok(&server, None).await;
+    client
+        .send(ClientToServer::RequestSession {
+            host_id: host.id(),
+            requested_permissions: PermissionSet::standard(),
+        })
+        .await
+        .expect("envia");
+    match host_client
+        .recv_timeout(STEP_TIMEOUT)
+        .await
+        .expect("recibe")
+    {
+        ServerToClient::SessionRequested { controller, .. } => {
+            assert_eq!(controller.id, iphone.id());
+        }
+        other => panic!("se esperaba SessionRequested, llego {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn un_telefono_que_cambia_de_red_sigue_entrando() {
+    // Cada conexion nueva desplaza a la anterior, y el servidor olvida a quien
+    // se va: no puede olvidar a quien acaba de volver.
+    let server = TestServer::start().await;
+    let iphone = Device::controller("iPhone");
+    let (mut anterior, _) = iphone.connect_ok(&server, None).await;
+    for _ in 0..5 {
+        let (mut nueva, _) = iphone.connect_ok(&server, None).await;
+        // Hasta ver cerrada la anterior: es entonces cuando se la olvida.
+        while anterior.recv_timeout(STEP_TIMEOUT).await.is_ok() {}
+        nueva
+            .send(ClientToServer::RequestSession {
+                host_id: nexus_core::DeviceId::new(),
+                requested_permissions: PermissionSet::standard(),
+            })
+            .await
+            .expect("envia");
+        assert!(matches!(
+            nueva.recv_timeout(STEP_TIMEOUT).await,
+            Ok(ServerToClient::Error { .. })
+        ));
+        anterior = nueva;
     }
 }

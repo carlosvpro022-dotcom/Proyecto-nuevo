@@ -48,12 +48,23 @@
 //! Los controladores no se guardan: cualquiera puede darse de alta como tal, y
 //! guardarlos dejaria que un desconocido llenara el archivo para siempre. El
 //! archivo lleva claves publicas, ningun secreto.
+//!
+//! En memoria tampoco se quedan todos: a un controlador se le olvida cuando se
+//! desconecta, salvo que algun host le haya aceptado una sesion.
+//!
+//! # A quien conoce cada host
+//!
+//! Cada host dice a quien conoce (`GuestList`), y a los demas no se les deja
+//! llegar a el. No es un permiso: el host vuelve a comprobarlo todo. Sirve
+//! ademas para que nadie se apropie del identificador de un telefono conocido
+//! mientras el telefono no esta.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nexus_core::device::DeviceRole;
-use nexus_core::{DeviceId, DeviceInfo, PermissionSet, Timestamp};
+use nexus_core::protocol::signaling::GuestList;
+use nexus_core::{DeviceId, DeviceInfo, PairingId, PermissionSet, Timestamp};
 use nexus_security::registry::{DeviceRecord, DeviceRegistry};
 use nexus_security::{DevicePublicKey, SecurityResult, secret_matches};
 
@@ -61,7 +72,16 @@ use nexus_security::{DevicePublicKey, SecurityResult, secret_matches};
 ///
 /// Acota la memoria que puede hacer reservar quien se conecte repetidamente con
 /// identificadores nuevos.
-pub const DEFAULT_MAX_DEVICES: usize = 4_096;
+///
+/// Es un servidor para un propietario y sus dispositivos: con esto sobra.
+pub const DEFAULT_MAX_DEVICES: usize = 64;
+
+/// Desconocidos conectados a la vez que se toleran.
+///
+/// Hacen falta algunos, porque un dispositivo que se va a emparejar es todavia
+/// un desconocido. Es un tope aparte para que llenarlo no deje sin sitio a los
+/// que un host ya conoce.
+pub const MAX_STRANGERS: usize = 16;
 
 /// Resultado de admitir una identidad.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,18 +132,17 @@ pub struct EnrollmentStore {
     host_enrollment_token: String,
     max_devices: usize,
     hosts_file: Option<PathBuf>,
+    /// A quien conoce cada host que lo ha dicho.
+    guests: HashMap<DeviceId, GuestList>,
+    /// Controladores a los que un host ya acepto una sesion.
+    accepted: HashSet<DeviceId>,
 }
 
 impl EnrollmentStore {
     /// Crea el directorio con el testigo de alta de hosts.
     #[must_use]
     pub fn new(host_enrollment_token: String) -> Self {
-        Self {
-            devices: HashMap::new(),
-            host_enrollment_token,
-            max_devices: DEFAULT_MAX_DEVICES,
-            hosts_file: None,
-        }
+        Self::with_capacity(host_enrollment_token, DEFAULT_MAX_DEVICES)
     }
 
     /// Recuerda los hosts en un archivo, y recupera los que ya hubiera.
@@ -185,6 +204,8 @@ impl EnrollmentStore {
             host_enrollment_token,
             max_devices,
             hosts_file: None,
+            guests: HashMap::new(),
+            accepted: HashSet::new(),
         }
     }
 
@@ -236,6 +257,15 @@ impl EnrollmentStore {
         if self.devices.len() >= self.max_devices {
             return Err(Refusal::DirectoryFull);
         }
+        if info.role == DeviceRole::Controller {
+            match self.known_key(info.id, public_key) {
+                Some(false) => return Err(Refusal::KeyMismatch),
+                None if self.strangers() >= MAX_STRANGERS => {
+                    return Err(Refusal::DirectoryFull);
+                }
+                Some(true) | None => {}
+            }
+        }
 
         self.devices.insert(
             info.id,
@@ -250,6 +280,112 @@ impl EnrollmentStore {
             ),
         );
         Ok(Admission::Enrolled)
+    }
+
+    /// Si algun host conoce este identificador, y si es con esta clave.
+    fn known_key(&self, device_id: DeviceId, key: &DevicePublicKey) -> Option<bool> {
+        let fingerprint = key.fingerprint();
+        self.guests
+            .values()
+            .flat_map(|list| &list.devices)
+            .filter(|guest| guest.device_id == device_id)
+            .map(|guest| guest.key_fingerprint == fingerprint)
+            .reduce(|una, otra| una || otra)
+    }
+
+    /// Controladores registrados que no conoce ningun host.
+    fn strangers(&self) -> usize {
+        self.devices
+            .iter()
+            .filter(|(id, device)| {
+                device.info.role == DeviceRole::Controller
+                    && !self.accepted.contains(id)
+                    && self.known_key(**id, &device.public_key).is_none()
+            })
+            .count()
+    }
+
+    /// Anota a quien conoce un host. `None` si es de los que no lo dicen.
+    ///
+    /// Devuelve los controladores que estaban usando el identificador de uno de
+    /// ellos con otra clave. Quedan olvidados, y hay que desconectarlos.
+    pub fn set_guests(&mut self, host: DeviceId, list: Option<GuestList>) -> Vec<DeviceId> {
+        let Some(list) = list else {
+            self.guests.remove(&host);
+            return Vec::new();
+        };
+        let ids: Vec<DeviceId> = list.devices.iter().map(|guest| guest.device_id).collect();
+        self.guests.insert(host, list);
+
+        ids.into_iter()
+            .filter(|id| {
+                let impostor = self.devices.get(id).is_some_and(|device| {
+                    device.info.role == DeviceRole::Controller
+                        && self.known_key(*id, &device.public_key) == Some(false)
+                });
+                if impostor {
+                    self.devices.remove(id);
+                    self.accepted.remove(id);
+                }
+                impostor
+            })
+            .collect()
+    }
+
+    /// Si a este host se le puede molestar con una peticion de este controlador.
+    #[must_use]
+    pub fn host_knows(&self, host: DeviceId, controller: DeviceId) -> bool {
+        let Some(list) = self.guests.get(&host) else {
+            return true;
+        };
+        let Some(device) = self.devices.get(&controller) else {
+            return false;
+        };
+        let fingerprint = device.public_key.fingerprint();
+        list.devices
+            .iter()
+            .any(|guest| guest.device_id == controller && guest.key_fingerprint == fingerprint)
+    }
+
+    /// Si este host espera a alguien nuevo con este emparejamiento.
+    #[must_use]
+    pub fn host_expects(&self, host: DeviceId, pairing_id: PairingId) -> bool {
+        self.guests
+            .get(&host)
+            .is_none_or(|list| list.pairing == Some(pairing_id))
+    }
+
+    /// Anota que un host acepto a este controlador.
+    ///
+    /// Desde aqui se recuerda su clave aunque se desconecte: nadie mas podra
+    /// presentarse con su identificador.
+    pub fn accepted_by_a_host(&mut self, controller: DeviceId) {
+        self.accepted.insert(controller);
+    }
+
+    /// Un controlador se desconecto: si no lo ha aceptado nadie, se olvida.
+    pub fn disconnected(&mut self, device_id: DeviceId) {
+        let olvidar = self.devices.get(&device_id).is_some_and(|device| {
+            device.info.role == DeviceRole::Controller
+                && device.is_active()
+                && !self.accepted.contains(&device_id)
+        });
+        if olvidar {
+            self.devices.remove(&device_id);
+        }
+    }
+
+    /// Olvida un alta que no demostro tener la clave.
+    ///
+    /// Si entre tanto la demostro otra conexion suya, no se toca.
+    pub fn forget_unproven(&mut self, device_id: DeviceId) {
+        if self
+            .devices
+            .get(&device_id)
+            .is_some_and(|device| device.last_seen.is_none())
+        {
+            self.devices.remove(&device_id);
+        }
     }
 
     /// Olvida una identidad registrada.
@@ -605,5 +741,110 @@ mod tests {
             )
             .expect("deberia autenticar");
         assert_eq!(outcome.device.info.id, device.id);
+    }
+
+    fn lista(devices: &[(DeviceId, &DevicePublicKey)]) -> GuestList {
+        GuestList {
+            devices: devices
+                .iter()
+                .map(|(device_id, key)| nexus_core::protocol::signaling::Guest {
+                    device_id: *device_id,
+                    key_fingerprint: key.fingerprint(),
+                })
+                .collect(),
+            pairing: None,
+        }
+    }
+
+    #[test]
+    fn los_desconocidos_no_dejan_sin_sitio_a_los_conocidos() {
+        let mut store = store();
+        let iphone = info(DeviceRole::Controller);
+        let clave = key();
+        store.set_guests(DeviceId::new(), Some(lista(&[(iphone.id, &clave)])));
+
+        for _ in 0..MAX_STRANGERS {
+            store
+                .admit(&info(DeviceRole::Controller), &key(), None, NOW)
+                .expect("cabe");
+        }
+        assert_eq!(
+            store.admit(&info(DeviceRole::Controller), &key(), None, NOW),
+            Err(Refusal::DirectoryFull)
+        );
+        assert_eq!(
+            store.admit(&iphone, &clave, None, NOW),
+            Ok(Admission::Enrolled)
+        );
+    }
+
+    #[test]
+    fn a_un_desconocido_se_le_olvida_al_irse_y_a_uno_aceptado_no() {
+        let mut store = store();
+        let (pasa, queda) = (info(DeviceRole::Controller), info(DeviceRole::Controller));
+        for quien in [&pasa, &queda] {
+            store.admit(quien, &key(), None, NOW).expect("entra");
+        }
+        store.accepted_by_a_host(queda.id);
+        store.disconnected(pasa.id);
+        store.disconnected(queda.id);
+
+        assert_eq!(store.role_of(pasa.id), None);
+        // Y su identificador sigue siendo suyo.
+        assert_eq!(
+            store.admit(&queda, &key(), None, NOW),
+            Err(Refusal::KeyMismatch)
+        );
+    }
+
+    #[test]
+    fn nadie_ocupa_el_identificador_de_un_dispositivo_conocido() {
+        let mut store = store();
+        let iphone = info(DeviceRole::Controller);
+        let (suya, ajena) = (key(), key());
+
+        // Se adelanta alguien, antes de que el host diga a quien conoce.
+        store.admit(&iphone, &ajena, None, NOW).expect("entra");
+        let fuera = store.set_guests(DeviceId::new(), Some(lista(&[(iphone.id, &suya)])));
+        assert_eq!(fuera, vec![iphone.id]);
+
+        // Y despues ya no puede.
+        assert_eq!(
+            store.admit(&iphone, &ajena, None, NOW),
+            Err(Refusal::KeyMismatch)
+        );
+        assert_eq!(
+            store.admit(&iphone, &suya, None, NOW),
+            Ok(Admission::Enrolled)
+        );
+        // Volver a decir lo mismo no echa a nadie.
+        assert!(
+            store
+                .set_guests(DeviceId::new(), Some(lista(&[(iphone.id, &suya)])))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn solo_pasan_los_que_el_host_conoce_y_sin_lista_todos() {
+        let mut store = store();
+        let host = DeviceId::new();
+        let (uno, otro) = (info(DeviceRole::Controller), info(DeviceRole::Controller));
+        let clave = key();
+        store.admit(&uno, &clave, None, NOW).expect("entra");
+        store.admit(&otro, &key(), None, NOW).expect("entra");
+        let abierto = PairingId::new();
+        assert!(store.host_knows(host, otro.id) && store.host_expects(host, abierto));
+
+        let mut admitidos = lista(&[(uno.id, &clave)]);
+        admitidos.pairing = Some(abierto);
+        store.set_guests(host, Some(admitidos));
+        assert!(store.host_knows(host, uno.id));
+        assert!(!store.host_knows(host, otro.id));
+        assert!(store.host_expects(host, abierto));
+        assert!(!store.host_expects(host, PairingId::new()));
+
+        store.set_guests(host, None);
+        assert!(store.host_knows(host, otro.id));
     }
 }

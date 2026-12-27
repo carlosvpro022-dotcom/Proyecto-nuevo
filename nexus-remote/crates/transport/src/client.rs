@@ -39,7 +39,7 @@ use tokio::time::Instant;
 use futures_util::{SinkExt, StreamExt};
 use nexus_core::device::DeviceRole;
 use nexus_core::protocol::Envelope;
-use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
+use nexus_core::protocol::signaling::{ClientToServer, GuestList, ServerToClient};
 use nexus_core::{CapabilitySet, DeviceInfo, SessionId, Timestamp};
 use nexus_security::replay::DEFAULT_CLOCK_TOLERANCE;
 use nexus_security::{AuthRole, AuthTranscript, DeviceIdentity, Nonce};
@@ -196,8 +196,24 @@ impl SignalingClient {
     /// servidor se niega y [`TransportError::UnexpectedMessage`] si contesta
     /// otra cosa.
     pub async fn register_host(&mut self, monitor_count: u8) -> TransportResult<()> {
-        self.send(ClientToServer::RegisterHost { monitor_count })
-            .await?;
+        self.register_host_knowing(monitor_count, None).await
+    }
+
+    /// Igual que [`Self::register_host`], diciendo ademas a quien conoce.
+    ///
+    /// # Errors
+    ///
+    /// Igual que [`Self::register_host`].
+    pub async fn register_host_knowing(
+        &mut self,
+        monitor_count: u8,
+        guests: Option<GuestList>,
+    ) -> TransportResult<()> {
+        self.send(ClientToServer::RegisterHost {
+            monitor_count,
+            guests,
+        })
+        .await?;
         match self.recv_handshake().await? {
             ServerToClient::HostRegistered { .. } => Ok(()),
             other => Err(unexpected("host_registered", &other)),

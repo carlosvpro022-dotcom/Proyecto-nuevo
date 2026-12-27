@@ -110,6 +110,27 @@ pub enum PairingOutcome {
     },
 }
 
+/// A quien conoce un host. Ver `docs/architecture/ADR-0015-lista-de-conocidos.md`.
+///
+/// No concede nada: solo ahorra al host las peticiones de quien no conoce.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GuestList {
+    /// Dispositivos que constan en su registro, revocados incluidos.
+    pub devices: Vec<Guest>,
+    /// Emparejamiento abierto, si hay alguno.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pairing: Option<PairingId>,
+}
+
+/// Un dispositivo que un host conoce.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Guest {
+    /// Identificador del dispositivo.
+    pub device_id: DeviceId,
+    /// Huella completa de su clave publica, en hexadecimal.
+    pub key_fingerprint: String,
+}
+
 /// Mensajes que el dispositivo envia al servidor de senalizacion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -150,6 +171,13 @@ pub enum ClientToServer {
     RegisterHost {
         /// Monitores disponibles, para que el cliente pueda elegir antes de conectar.
         monitor_count: u8,
+        /// A quien conoce este host, para que el servidor no le moleste con los
+        /// demas. Se vuelve a enviar entero cada vez que cambia.
+        ///
+        /// Ausente en versiones que no la envian: el servidor deja pasar a
+        /// todos y decide el host, que es quien decide siempre.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guests: Option<GuestList>,
     },
     /// El controlador pide sesion contra un host concreto.
     RequestSession {
@@ -473,7 +501,20 @@ mod tests {
                 fingerprint: "sha-256 AA:BB".to_owned(),
                 signature_hex: "ef".repeat(64),
             },
-            ClientToServer::RegisterHost { monitor_count: 2 },
+            ClientToServer::RegisterHost {
+                monitor_count: 2,
+                guests: None,
+            },
+            ClientToServer::RegisterHost {
+                monitor_count: 2,
+                guests: Some(GuestList {
+                    devices: vec![Guest {
+                        device_id: DeviceId::new(),
+                        key_fingerprint: "ab".repeat(32),
+                    }],
+                    pairing: Some(PairingId::new()),
+                }),
+            },
             ClientToServer::RequestSession {
                 host_id: DeviceId::new(),
                 requested_permissions: PermissionSet::standard(),
@@ -585,8 +626,11 @@ mod tests {
         let raw = serde_json::to_string(&ClientToServer::Ping).expect("serializa");
         assert_eq!(raw, r#"{"type":"ping"}"#);
 
-        let raw =
-            serde_json::to_string(&ClientToServer::RegisterHost { monitor_count: 1 }).expect("ok");
+        let raw = serde_json::to_string(&ClientToServer::RegisterHost {
+            monitor_count: 1,
+            guests: None,
+        })
+        .expect("ok");
         assert!(raw.contains(r#""type":"register_host""#), "{raw}");
     }
 

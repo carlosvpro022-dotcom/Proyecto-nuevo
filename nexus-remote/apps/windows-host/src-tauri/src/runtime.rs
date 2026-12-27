@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::protocol::control::HostEvent;
-use nexus_core::protocol::signaling::{ClientToServer, PairingOutcome, ServerToClient};
+use nexus_core::protocol::signaling::{ClientToServer, GuestList, PairingOutcome, ServerToClient};
 use nexus_core::session::ReconnectPolicy;
 use nexus_core::{
     CapabilitySet, CloseReason, DeviceId, DeviceInfo, PairingId, Permission, PermissionSet,
@@ -104,6 +104,14 @@ pub trait DeviceLookup: Send + Sync {
     /// cambia.
     fn changes(&self) -> watch::Receiver<u64> {
         watch::Sender::new(0).subscribe()
+    }
+
+    /// A quien conoce este equipo, para decirselo al servidor.
+    ///
+    /// `None` es no decirselo: pasan todas las peticiones, y aqui se decide
+    /// igual que siempre.
+    fn guests(&self) -> Option<GuestList> {
+        None
     }
 }
 
@@ -402,6 +410,7 @@ impl HostRuntime {
                     .unwrap_or(u8::MAX)
                     .max(1),
                 identity: Arc::clone(&self.identity),
+                lookup: Arc::clone(&self.lookup),
             },
             RECONNECT,
         );
@@ -1495,7 +1504,7 @@ async fn retirada(
 }
 
 /// Espera al siguiente cambio del registro.
-async fn cambio(cambios: &mut watch::Receiver<u64>) {
+pub(crate) async fn cambio(cambios: &mut watch::Receiver<u64>) {
     if cambios.changed().await.is_err() {
         // El registro no avisa de cambios: no los habra.
         std::future::pending::<()>().await;

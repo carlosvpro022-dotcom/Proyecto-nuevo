@@ -364,6 +364,15 @@ impl crate::runtime::DeviceLookup for StoreLookup {
             .changes()
     }
 
+    fn guests(&self) -> Option<nexus_core::protocol::signaling::GuestList> {
+        servicio(&self.0)
+            .guest_list()
+            .inspect_err(|error| {
+                tracing::error!(%error, "no se pudo leer a quien conoce este equipo");
+            })
+            .ok()
+    }
+
     fn get(&self, device_id: DeviceId) -> Option<nexus_security::registry::DeviceRecord> {
         let host = self
             .0

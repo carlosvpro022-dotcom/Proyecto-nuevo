@@ -149,7 +149,7 @@ function Refusals({ refusals }: { refusals: RefusalRow[] }) {
   return (
     <Card
       title="Intentos que no entraron"
-      hint="Del mas reciente al mas antiguo. Los iguales y seguidos van en una linea."
+      hint="Del mas reciente al mas antiguo. A los desconocidos los para el servidor antes de llegar aqui: constan en su registro."
     >
       <table className="table">
         <thead>
