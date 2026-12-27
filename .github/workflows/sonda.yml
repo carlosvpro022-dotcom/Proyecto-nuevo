@@ -11,43 +11,10 @@ jobs:
       fail-fast: false
       matrix:
         s: [windows-2022, windows-2025]
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: feat/nexus-remote
-          path: codigo
-      - name: Diagnostico
-        shell: powershell
+      - shell: powershell
         run: |
-          (Get-FileHash paquete.zip).Hash
           Expand-Archive paquete.zip -DestinationPath .
-          & .\NexusRemote-prueba\nexus-diagnostico.exe | Out-String
-          "codigo 0x{0:X8}" -f $LASTEXITCODE
-      - name: Usarlo
-        if: always()
-        shell: pwsh
-        working-directory: codigo/nexus-remote
-        run: |
-          $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
-          npm install --no-save --no-package-lock --silent playwright
-          Copy-Item ..\..\verificar-en-windows.mjs scripts\ -Force
-          node scripts/verificar-en-windows.mjs ..\..\NexusRemote-prueba capturas
-      - name: Guiones
-        if: always()
-        shell: powershell
-        working-directory: codigo/nexus-remote
-        run: ./scripts/verificar-guiones-windows.ps1 ..\..\NexusRemote-prueba capturas
-      - name: Fotos
-        if: always()
-        shell: powershell
-        working-directory: codigo/nexus-remote/capturas
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          Get-ChildItem | ForEach-Object { "$($_.Name) $($_.Length)" }
-          Get-ChildItem *.png | ForEach-Object {
-            $i=[Drawing.Image]::FromFile($_.FullName); $w=[Math]::Min(900,$i.Width); $h=[int]($i.Height*$w/$i.Width)
-            $b=New-Object Drawing.Bitmap $i,$w,$h; $m=New-Object IO.MemoryStream
-            $b.Save($m,[Drawing.Imaging.ImageFormat]::Jpeg); "FOTO $($_.BaseName) $([Convert]::ToBase64String($m.ToArray()))" }
-          Get-ChildItem *.txt,*.log | ForEach-Object { "TEXTO $($_.Name)"; Get-Content $_ }
+          ./sonda.ps1
