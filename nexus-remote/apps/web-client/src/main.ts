@@ -6,8 +6,8 @@
 // falle, se vea **donde** fallo.
 
 import { conectarEntrada } from "./entrada.js";
-import { cargarIdentidad, type Identidad } from "./identidad.js";
-import { Senalizacion } from "./senalizacion.js";
+import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
+import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
 import { type Host, Sesion } from "./sesion.js";
 
 /** Lo que la pagina expone para poder comprobarla desde fuera. */
@@ -140,6 +140,56 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   recordar(servidor, host);
 }
 
+/** Lo que dura abierta la ventana de emparejamiento en el PC. */
+const PLAZO_DE_EMPAREJAMIENTO_MS = 300_000;
+
+/** Lo que se espera antes de volver a pedirlo si se corta la conexion. */
+const ESPERA_DE_REINTENTO_MS = 2_000;
+
+/**
+ * Pide al PC que autorice este dispositivo, ensenando la huella que hay que
+ * comparar alli.
+ *
+ * Si la conexion se corta se vuelve a pedir: en un telefono pasa con solo
+ * cambiar de aplicacion o de red, y la persona sigue delante del PC.
+ */
+async function emparejar(
+  identidad: Identidad,
+  servidor: string,
+  host: Host,
+  emparejamiento: string,
+): Promise<void> {
+  const aviso = elemento("emparejando");
+  elemento("huella").textContent = await huellaCorta(identidad.clavePublicaHex);
+  aviso.hidden = false;
+  tarjeta.hidden = true;
+  const limite = Date.now() + PLAZO_DE_EMPAREJAMIENTO_MS;
+  try {
+    for (;;) {
+      let sig: Senalizacion | null = null;
+      try {
+        sig = await Senalizacion.abrir(servidor);
+        await sig.autenticar(identidad, nombreDelDispositivo());
+        paso("esperando a que lo autoricen en el PC");
+        await sig.pedirEmparejamiento(host.id, emparejamiento);
+        paso("este dispositivo ya esta autorizado");
+        return;
+      } catch (error) {
+        if (error instanceof Rechazo || Date.now() > limite) {
+          throw error;
+        }
+        paso("se corto la conexion; se vuelve a pedir");
+        await new Promise((r) => setTimeout(r, ESPERA_DE_REINTENTO_MS));
+      } finally {
+        sig?.cerrar();
+      }
+    }
+  } finally {
+    aviso.hidden = true;
+    tarjeta.hidden = false;
+  }
+}
+
 desconectar.addEventListener("click", () => {
   limpiar?.();
   paso("desconectado");
@@ -158,7 +208,7 @@ verTeclado.addEventListener("pointerdown", (evento) => {
 /** Un nombre que la persona reconozca en el panel del PC. */
 function nombreDelDispositivo(): string {
   const ua = navigator.userAgent;
-  if (/iPad/.test(ua)) {
+  if (esIpad()) {
     return "iPad (navegador)";
   }
   if (/iPhone/.test(ua)) {
@@ -193,12 +243,21 @@ async function arrancar(): Promise<void> {
   campoHost.value = parametros.get("host") ?? recordado("nexus-host");
   campoClave.value = parametros.get("clave") ?? recordado("nexus-clave-pc");
 
-  const intentar = async (): Promise<void> => {
+  const intentar = async (emparejamiento: string | null = null): Promise<void> => {
+    const servidor = campoServidor.value.trim();
+    const host: Host = {
+      id: campoHost.value.trim(),
+      clavePublicaHex: campoClave.value.replace(/\s/g, "").toLowerCase(),
+    };
     try {
-      await conectar(identidad, campoServidor.value.trim(), {
-        id: campoHost.value.trim(),
-        clavePublicaHex: campoClave.value.replace(/\s/g, "").toLowerCase(),
-      });
+      if (emparejamiento) {
+        await emparejar(identidad, servidor, host, emparejamiento);
+        recordar(servidor, host);
+        // El enlace ya cumplio: si se queda en la direccion, recargar la pagina
+        // volveria a pedir permiso.
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+      await conectar(identidad, servidor, host);
     } catch (error) {
       paso(`fallo: ${error instanceof Error ? error.message : String(error)}`, true);
     }
@@ -206,7 +265,7 @@ async function arrancar(): Promise<void> {
   elemento("conectar").addEventListener("click", () => void intentar());
 
   if (parametros.has("servidor") && campoHost.value) {
-    await intentar();
+    await intentar(parametros.get("emparejar"));
   }
 }
 

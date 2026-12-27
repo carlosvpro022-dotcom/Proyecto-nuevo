@@ -91,7 +91,7 @@ jobs:
           npm install --no-save playwright
           npx playwright install --with-deps chromium
 
-      # Verifica que las 8 pantallas se dibujan con datos reales del backend.
+      # Verifica que las pantallas se dibujan con datos reales del backend.
       - name: Render del panel
         run: |
           mkdir -p target

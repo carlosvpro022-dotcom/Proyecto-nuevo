@@ -23,6 +23,7 @@ import {
   type PermissionProfile,
   type NetworkExposure,
   type PendingConfirmation,
+  type PendingRequests,
   type SharedFolder,
   type RuntimeStatus,
   type SessionRow,
@@ -113,6 +114,7 @@ export function App() {
   const [exposure, setExposure] = useState<NetworkExposure | null>(null);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
+  const [requests, setRequests] = useState<PendingRequests | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -196,6 +198,10 @@ export function App() {
         .pendingConfirmation()
         .then(setConfirmation)
         .catch(() => setConfirmation(null));
+      void api
+        .pendingRequests()
+        .then(setRequests)
+        .catch(() => setRequests(null));
     };
     leer();
     const timer = window.setInterval(leer, 1_500);
@@ -230,6 +236,28 @@ export function App() {
       </div>
     );
   }
+
+  /**
+   * Las dos respuestas a una peticion.
+   *
+   * Actuan sobre la peticion que estaba dibujada, no sobre la ultima que haya
+   * llegado: entre mirar y pulsar puede haber cambiado por otra.
+   */
+  const answers = <T,>(
+    request: T,
+    approve: (request: T) => Promise<unknown>,
+    refuse: (request: T) => Promise<unknown>,
+  ) => {
+    const answer = (action: (request: T) => Promise<unknown>) => () =>
+      void run(async () => {
+        try {
+          await action(request);
+        } finally {
+          setRequests(await api.pendingRequests());
+        }
+      });
+    return { onApprove: answer(approve), onRefuse: answer(refuse) };
+  };
 
   const nav: NavEntry[] = [
     { id: "dashboard", label: "Panel", icon: "dashboard", ready: true },
@@ -301,10 +329,62 @@ export function App() {
         </>
       }
     >
+      {requests?.session && (
+        <div style={{ maxWidth: 1100 }}>
+          <ConfirmationBanner
+            title={`${requests.session.name} quiere conectarse`}
+            approveLabel="Aceptar la sesion"
+            refuseLabel="Rechazar"
+            busy={busy}
+            {...answers(
+              requests.session,
+              (session) => api.answerSession(session.session_id, true),
+              (session) => api.answerSession(session.session_id, false),
+            )}
+          >
+            {requests.session.permissions.includes("control_keyboard")
+              ? "Vera esta pantalla y podra usar el raton y el teclado."
+              : "Vera esta pantalla, sin poder controlarla."}{" "}
+            Si nadie contesta en un minuto, no entra.
+          </ConfirmationBanner>
+        </div>
+      )}
+
+      {requests?.pairing && (
+        <div style={{ maxWidth: 1100 }}>
+          <ConfirmationBanner
+            title={`${requests.pairing.name} pide emparejarse con este PC`}
+            approveLabel="Coincide, autorizar"
+            refuseLabel="No coincide"
+            busy={busy}
+            {...answers(
+              requests.pairing,
+              (request) => api.approvePairing(request.fingerprint_full),
+              () => api.refusePairing(),
+            )}
+          >
+            <div>Compare esta huella con la que muestra el dispositivo, entera:</div>
+            <div
+              className="code-display"
+              style={{ margin: "var(--space-3) 0", fontSize: 24 }}
+              aria-label="Huella del dispositivo"
+            >
+              {requests.pairing.fingerprint}
+            </div>
+            <div>
+              Si no es identica, alguien se ha puesto en medio: pulse{" "}
+              <em>No coincide</em>.
+            </div>
+          </ConfirmationBanner>
+        </div>
+      )}
+
       {confirmation && (
         <div style={{ maxWidth: 1100 }}>
           <ConfirmationBanner
-            prompt={confirmation.prompt}
+            title="Un dispositivo remoto pide permiso"
+            approveLabel="Permitir"
+            refuseLabel="No permitir"
             busy={busy}
             onApprove={() =>
               void run(async () => {
@@ -318,7 +398,9 @@ export function App() {
                 setConfirmation(await api.pendingConfirmation());
               })
             }
-          />
+          >
+            {confirmation.prompt}. No se hara nada hasta que usted decida aqui.
+          </ConfirmationBanner>
         </div>
       )}
 
@@ -366,6 +448,8 @@ export function App() {
         <Pairing
           summary={data.summary}
           pairing={data.pairing}
+          available={runtime?.available ?? false}
+          onGoToDashboard={() => setView("dashboard")}
           busy={busy}
           onOpen={(profile: PermissionProfile, unattended: boolean) =>
             void run(() => api.openPairing(profile, unattended))

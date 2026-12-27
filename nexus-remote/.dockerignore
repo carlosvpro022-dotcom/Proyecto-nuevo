@@ -1,0 +1,8 @@
+# Lo que no hace falta para construir las imagenes, y sobre todo lo que no debe
+# entrar en ellas.
+**/target
+**/node_modules
+**/dist
+**/.env
+**/certs
+.git

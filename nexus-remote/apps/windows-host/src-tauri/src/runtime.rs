@@ -30,10 +30,11 @@ use std::time::Duration;
 
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::protocol::control::HostEvent;
-use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
+use nexus_core::protocol::signaling::{ClientToServer, PairingOutcome, ServerToClient};
+use nexus_core::session::ReconnectPolicy;
 use nexus_core::{
-    CapabilitySet, CloseReason, DeviceId, DeviceInfo, Permission, PermissionSet, QualityProfile,
-    SessionId, Timestamp,
+    CapabilitySet, CloseReason, DeviceId, DeviceInfo, PairingId, Permission, PermissionSet,
+    QualityProfile, SessionId, Timestamp,
 };
 use nexus_file_transfer::{AccessPolicy, Frame, SharedRoot};
 use nexus_input::InputInjector;
@@ -46,10 +47,13 @@ use nexus_transport::peer::{
 };
 use nexus_transport::{LinkEvent, LinkState, SignalingLink, TransportError};
 use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 
 use crate::admission::{self, Decision};
 use crate::confirmation::SharedConfirmations;
+use crate::door::{ANSWER_TIMEOUT, Caller, SessionDoor};
 use crate::files::{Download, TransferOutcome, TransferReport};
+use crate::host::PairingAnswer;
 use crate::screen::{CapturerSource, PlatformCapturers, ScreenCommand, ScreenOutput};
 use crate::session::SessionHandler;
 
@@ -90,6 +94,38 @@ pub trait DeviceLookup: Send + Sync {
     /// Busca un dispositivo emparejado.
     fn get(&self, device_id: DeviceId) -> Option<DeviceRecord>;
 }
+
+/// Quien contesta a un dispositivo que pide emparejarse.
+///
+/// Es un rasgo por lo mismo que [`DeviceLookup`]. Ninguna implementacion debe
+/// autorizar por su cuenta: o lo sabe ya, o pregunta a una persona.
+pub trait PairingDesk: Send + Sync {
+    /// Atiende una peticion. No espera: si hay que preguntar, lo dice.
+    fn request(
+        &self,
+        pairing_id: PairingId,
+        controller: DeviceInfo,
+        public_key_hex: &str,
+    ) -> PairingAnswer;
+}
+
+/// Mostrador cerrado: no empareja a nadie.
+#[derive(Debug, Clone, Copy)]
+struct NoPairing;
+
+impl PairingDesk for NoPairing {
+    fn request(&self, _: PairingId, _: DeviceInfo, _: &str) -> PairingAnswer {
+        PairingAnswer::Now(PairingOutcome::Refused {
+            reason: "este equipo no admite dispositivos nuevos".to_owned(),
+        })
+    }
+}
+
+/// Respuesta a un emparejamiento, cuando la persona ya la dio.
+///
+/// Sin resultado cuando otra peticion del mismo dispositivo ocupo su sitio: a
+/// esa se le contestara, y contestar tambien a esta la cerraria.
+type PairingReply = (PairingId, DeviceId, Option<PairingOutcome>);
 
 /// De donde sale el backend que mueve el raton de verdad.
 ///
@@ -185,6 +221,18 @@ const REPORT_QUEUE_DEPTH: usize = 64;
 /// siguientes.
 const FRAME_QUEUE_DEPTH: usize = 2;
 
+/// Como se reintenta la conexion con el servidor: sin rendirse nunca.
+///
+/// Un host al que se accede de viaje no puede dejar de intentarlo porque el
+/// router estuvo un minuto apagado: no habria nadie delante para volver a
+/// ponerlo en marcha. La espera crece hasta medio minuto, que no molesta al
+/// servidor y recupera pronto.
+const RECONNECT: ReconnectPolicy = ReconnectPolicy {
+    max_attempts: u32::MAX,
+    base_delay: Duration::from_millis(500),
+    max_delay: Duration::from_secs(30),
+};
+
 /// El bucle del host.
 pub struct HostRuntime {
     config: RuntimeConfig,
@@ -199,6 +247,15 @@ pub struct HostRuntime {
     confirmations: SharedConfirmations,
     /// De donde sale el capturador de pantalla de cada sesion.
     capturers: Arc<dyn CapturerSource>,
+    /// Quien contesta a los dispositivos nuevos.
+    desk: Arc<dyn PairingDesk>,
+    /// El timbre: por donde una persona acepta una sesion en este PC.
+    door: SessionDoor,
+    /// Emparejamientos que esperan a que la persona conteste.
+    ///
+    /// Vive fuera de la conexion y de la sesion porque las dos cosas pasan
+    /// mientras se espera: se puede emparejar un iPad con el iPhone conectado.
+    pairings: JoinSet<PairingReply>,
     link: SignalingLink,
 }
 
@@ -229,7 +286,10 @@ impl HostRuntime {
             events,
             confirmations: SharedConfirmations::new(),
             capturers: Arc::new(PlatformCapturers),
-            link: SignalingLink::new(),
+            desk: Arc::new(NoPairing),
+            door: SessionDoor::new(),
+            pairings: JoinSet::new(),
+            link: SignalingLink::with_policy(RECONNECT),
         }
     }
 
@@ -237,6 +297,23 @@ impl HostRuntime {
     #[must_use]
     pub fn with_confirmations(mut self, confirmations: SharedConfirmations) -> Self {
         self.confirmations = confirmations;
+        self
+    }
+
+    /// Admite dispositivos nuevos a traves de este mostrador.
+    #[must_use]
+    pub fn with_pairing(mut self, desk: Arc<dyn PairingDesk>) -> Self {
+        self.desk = desk;
+        self
+    }
+
+    /// Comparte el timbre con el panel del host.
+    ///
+    /// Sin compartirlo, un dispositivo sin acceso desatendido llamaria y nadie
+    /// podria abrirle.
+    #[must_use]
+    pub fn with_door(mut self, door: SessionDoor) -> Self {
+        self.door = door;
         self
     }
 
@@ -319,6 +396,10 @@ impl HostRuntime {
         )
         .await?;
         let _ = self.link.apply(LinkEvent::SocketOpened);
+        // Las respuestas pendientes eran para peticiones de la conexion
+        // anterior, que el servidor ya olvido. Quien siga queriendo entrar lo
+        // vuelve a pedir.
+        self.pairings = JoinSet::new();
 
         let monitores = u8::try_from(self.config.monitors.0.len())
             .unwrap_or(u8::MAX)
@@ -333,7 +414,14 @@ impl HostRuntime {
         .await;
 
         loop {
-            match sig.recv().await? {
+            let mensaje = tokio::select! {
+                mensaje = sig.recv() => mensaje?,
+                Some(respuesta) = self.pairings.join_next() => {
+                    answer_pairing(&mut sig, respuesta).await?;
+                    continue;
+                }
+            };
+            match mensaje {
                 ServerToClient::SessionRequested {
                     session_id,
                     controller,
@@ -350,6 +438,11 @@ impl HostRuntime {
                     )
                     .await?;
                 }
+                ServerToClient::PairingRequested {
+                    pairing_id,
+                    controller,
+                    public_key_hex,
+                } => self.on_pairing_requested(pairing_id, controller, &public_key_hex),
                 // Fuera de una sesion no hay nada que hacer con lo demas.
                 ServerToClient::Error { code, message } => {
                     tracing::warn!(%code, %message, "el servidor devolvio un error");
@@ -374,6 +467,78 @@ impl HostRuntime {
             udp_port: self.config.udp_port,
             public_ip,
         })
+    }
+
+    /// Un dispositivo nuevo pide permiso.
+    ///
+    /// No espera aqui: la persona puede tardar minutos, y mientras tanto hay
+    /// que seguir atendiendo lo demas.
+    fn on_pairing_requested(
+        &mut self,
+        pairing_id: PairingId,
+        controller: DeviceInfo,
+        public_key_hex: &str,
+    ) {
+        let controller_id = controller.id;
+        let answer = self.desk.request(pairing_id, controller, public_key_hex);
+        self.pairings.spawn(async move {
+            let outcome = match answer {
+                PairingAnswer::Now(outcome) => Some(outcome),
+                PairingAnswer::Ask { answer, wait } => {
+                    match tokio::time::timeout(wait, answer).await {
+                        Ok(respuesta) => respuesta.ok(),
+                        Err(_) => Some(PairingOutcome::Refused {
+                            reason: "nadie contesto en el PC a tiempo".to_owned(),
+                        }),
+                    }
+                }
+            };
+            (pairing_id, controller_id, outcome)
+        });
+    }
+
+    /// Llama al timbre y espera a que una persona conteste.
+    ///
+    /// Mientras, la senalizacion se sigue atendiendo: si quien llama se va, la
+    /// pregunta tiene que desaparecer de la pantalla.
+    async fn ask_at_the_door(
+        &mut self,
+        sig: &mut SignalingClient,
+        caller: Caller,
+    ) -> Result<Puerta, TransportError> {
+        let session_id = caller.session_id;
+        let mut respuesta = self.door.ring(caller);
+        let limite = tokio::time::sleep(ANSWER_TIMEOUT);
+        tokio::pin!(limite);
+
+        loop {
+            tokio::select! {
+                dicho = &mut respuesta => {
+                    return Ok(if dicho.unwrap_or(false) {
+                        Puerta::Abierta
+                    } else {
+                        Puerta::Cerrada("en el PC no se acepto la sesion")
+                    });
+                }
+                () = &mut limite => {
+                    return Ok(Puerta::Cerrada("nadie acepto la sesion en el PC a tiempo"));
+                }
+                Some(respuesta) = self.pairings.join_next() => {
+                    answer_pairing(sig, respuesta).await?;
+                }
+                mensaje = sig.recv() => match mensaje? {
+                    ServerToClient::PeerGone { session_id: ida } if ida == session_id => {
+                        return Ok(Puerta::SeFue);
+                    }
+                    ServerToClient::PairingRequested {
+                        pairing_id,
+                        controller,
+                        public_key_hex,
+                    } => self.on_pairing_requested(pairing_id, controller, &public_key_hex),
+                    otro => tracing::debug!("mensaje no esperado en la puerta: {otro:?}"),
+                },
+            }
+        }
     }
 
     /// Decide la peticion y, si procede, sirve la sesion.
@@ -409,14 +574,58 @@ impl HostRuntime {
                 .await;
                 (permissions, capabilities, *peer_key)
             }
-            Decision::NeedsConfirmation { .. } => {
-                // El dispositivo esta autorizado, pero no para entrar solo, y
-                // todavia no hay forma de aceptar la sesion en el PC. Se dice
-                // tal cual en lugar de dejar al controlador esperando.
-                let detalle = "hace falta aceptar la sesion en el PC, y esa \
-                               confirmacion todavia no esta implementada";
-                self.reject(sig, session_id, controller.id, detalle).await?;
-                return Ok(());
+            Decision::NeedsConfirmation {
+                permissions,
+                capabilities,
+                peer_key,
+            } => {
+                let caller = Caller {
+                    session_id,
+                    device_id: controller.id,
+                    name: record
+                        .as_ref()
+                        .map(|r| r.info.sanitized_name())
+                        .unwrap_or_default(),
+                    permissions: permissions.clone(),
+                    expires_at: Timestamp::now().saturating_add(ANSWER_TIMEOUT),
+                };
+                match self.ask_at_the_door(sig, caller).await? {
+                    Puerta::Abierta => {}
+                    Puerta::Cerrada(motivo) => {
+                        self.reject(sig, session_id, controller.id, motivo).await?;
+                        return Ok(());
+                    }
+                    Puerta::SeFue => {
+                        self.emit(RuntimeEvent::SessionDecided {
+                            controller: controller.id,
+                            accepted: false,
+                            detail: "el dispositivo se marcho antes de que nadie contestara"
+                                .to_owned(),
+                        })
+                        .await;
+                        return Ok(());
+                    }
+                }
+                // Ha pasado hasta un minuto: el registro pudo cambiar. Si se
+                // toco cualquier cosa de este dispositivo, lo que se acepto ya
+                // no es lo que se ensenaba.
+                if self.lookup.get(controller.id) != record {
+                    self.reject(
+                        sig,
+                        session_id,
+                        controller.id,
+                        "la autorizacion de este dispositivo cambio; vuelva a intentarlo",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                self.emit(RuntimeEvent::SessionDecided {
+                    controller: controller.id,
+                    accepted: true,
+                    detail: "aceptada por una persona en el PC".to_owned(),
+                })
+                .await;
+                (permissions, capabilities, *peer_key)
             }
             Decision::Reject { reason, detail } => {
                 tracing::warn!(%detail, "sesion rechazada");
@@ -534,6 +743,9 @@ impl HostRuntime {
                     {
                         break fin;
                     }
+                }
+                Some(respuesta) = self.pairings.join_next() => {
+                    answer_pairing(sig, respuesta).await?;
                 }
                 Some(reporte) = recibe_reportes.recv() => {
                     anunciar_progreso(&peer, handler.as_mut(), &reporte).await;
@@ -738,6 +950,11 @@ impl HostRuntime {
                     "el otro extremo se desconecto",
                 )));
             }
+            ServerToClient::PairingRequested {
+                pairing_id,
+                controller,
+                public_key_hex,
+            } => self.on_pairing_requested(pairing_id, controller, &public_key_hex),
             otro => tracing::debug!("mensaje no esperado en sesion: {otro:?}"),
         }
         Ok(None)
@@ -859,6 +1076,38 @@ impl HostRuntime {
         // Si nadie escucha, el bucle sigue: los eventos son para la interfaz y
         // el historial, no para el funcionamiento.
         let _ = self.events.send(event).await;
+    }
+}
+
+/// Lo que paso al llamar al timbre.
+enum Puerta {
+    /// Alguien acepto.
+    Abierta,
+    /// Nadie acepto, con el motivo.
+    Cerrada(&'static str),
+    /// Quien llamaba se fue.
+    SeFue,
+}
+
+/// Manda al servidor lo que se decidio sobre un emparejamiento.
+async fn answer_pairing(
+    sig: &mut SignalingClient,
+    reply: Result<PairingReply, tokio::task::JoinError>,
+) -> Result<(), TransportError> {
+    match reply {
+        Ok((pairing_id, controller_id, Some(outcome))) => {
+            sig.send(ClientToServer::ResolvePairing {
+                pairing_id,
+                controller_id,
+                outcome,
+            })
+            .await
+        }
+        Ok((_, _, None)) => Ok(()),
+        Err(error) => {
+            tracing::error!(%error, "se perdio la respuesta a un emparejamiento");
+            Ok(())
+        }
     }
 }
 

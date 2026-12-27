@@ -1,14 +1,19 @@
 // Comprueba el cliente web contra un host de verdad, en un navegador de verdad.
 //
 // Lo que se ejecuta aqui: el servidor de senalizacion real, el bucle real del
-// host y Chromium abriendo la pagina. La pagina genera su clave Ed25519, se
-// autentica, pide sesion, firma la atadura, pide la pantalla y la muestra.
+// host y Chromium abriendo la pagina. La pagina genera su clave Ed25519, abre el
+// enlace de emparejamiento, ensena su huella, y una vez autorizada pide sesion,
+// firma la atadura, pide la pantalla y la muestra.
 //
 // Lo unico que no es real son los pixeles del PC: la captura solo funciona en
 // Windows, asi que el host de pruebas usa un capturador sintetico.
 //
+// La persona delante del PC la hace este guion, dandole al host las mismas
+// ordenes que dan los botones del panel.
+//
 // Se comprueba tambien lo que NO tiene que pasar: que un navegador sin emparejar
-// no entra, y que si la identidad del PC no cuadra no sale ni una tecla.
+// no entra, que uno rechazado tampoco, y que si la identidad del PC no cuadra no
+// sale ni una tecla.
 //
 // Uso: node scripts/verificar-cliente-web.mjs
 //   Las capturas quedan en target/capturas-cliente-web.
@@ -71,7 +76,7 @@ async function servirPagina() {
 }
 
 /** Arranca el host de pruebas y espera su linea de presentacion. */
-function arrancarHost(dispositivoId, clavePublicaHex) {
+function arrancarHost() {
   // Se compila antes y se arranca el binario directamente: matar a `cargo run`
   // deja vivo al host que lanzo.
   const proceso = spawn(
@@ -79,18 +84,15 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
     [],
     {
       cwd: RAIZ,
-      env: {
-        ...process.env,
-        NEXUS_WEB_CONTROLADOR_ID: dispositivoId,
-        NEXUS_WEB_CONTROLADOR_CLAVE: clavePublicaHex,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     },
   );
 
   const registro = [];
   /** Ordenes de raton y teclado que llegaron al host. */
   const entrada = [];
+  /** Lo que saldria en la pantalla del PC, por tipo. */
+  const avisos = { ENLACE: [], PIDE: [], LLAMA: [] };
   proceso.stderr.on('data', (trozo) => registro.push(String(trozo)));
 
   const presentacion = new Promise((resolver, rechazar) => {
@@ -103,8 +105,12 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
       const lineas = pendiente.split('\n');
       pendiente = lineas.pop();
       for (const linea of lineas) {
-        if (linea.startsWith('ENTRADA ')) {
-          entrada.push(linea.slice('ENTRADA '.length));
+        const [tipo] = linea.split(' ', 1);
+        const resto = linea.slice(tipo.length + 1);
+        if (tipo === 'ENTRADA') {
+          entrada.push(resto);
+        } else if (tipo in avisos) {
+          avisos[tipo].push(resto);
         } else {
           clearTimeout(plazo);
           resolver(JSON.parse(linea));
@@ -117,7 +123,16 @@ function arrancarHost(dispositivoId, clavePublicaHex) {
     });
   });
 
-  return { proceso, presentacion, registro, entrada };
+  /** Espera el siguiente aviso de ese tipo. */
+  const aviso = async (tipo) => {
+    if (!(await esperarHasta(() => avisos[tipo].length > 0))) {
+      throw new Error(`el PC no mostro ${tipo}`);
+    }
+    return avisos[tipo].shift();
+  };
+  const ordenar = (orden) => proceso.stdin.write(`${orden}\n`);
+
+  return { proceso, presentacion, registro, entrada, avisos, aviso, ordenar };
 }
 
 /**
@@ -153,6 +168,12 @@ const enlace = (base, { url, host_id, clave }) =>
   // El parametro solo sirve para que cada visita sea una carga completa: si solo
   // cambia lo de detras de la almohadilla, el navegador no recarga.
   `${base}/?v=${Math.random()}#${new URLSearchParams({ servidor: url, host: host_id, clave })}`;
+
+/** El enlace del QR, abierto contra la pagina que sirve este guion. */
+const enlaceDelQr = async (base) => {
+  host.ordenar('emparejar');
+  return `${base}/?v=${Math.random()}${new URL(await host.aviso('ENLACE')).hash}`;
+};
 
 /** Hace algo en la pagina y espera a que el host reciba lo esperado, en orden. */
 async function comprobarEntrada(nombre, accion, esperado) {
@@ -206,15 +227,31 @@ try {
   const identidad = await identidadDe(page);
   comprobar(/^[0-9a-f-]{36}$/.test(identidad.dispositivoId), 'el navegador se da un identificador');
   comprobar(identidad.clavePublicaHex.length === 64, 'y una clave publica Ed25519');
-  host = arrancarHost(identidad.dispositivoId, identidad.clavePublicaHex);
+  host = arrancarHost();
   const pc = await host.presentacion;
+  await mkdir(CAPTURAS, { recursive: true });
 
-  console.log('Pantalla');
-  await page.goto(enlace(base, pc));
+  console.log('Emparejamiento');
+  await page.goto(await enlaceDelQr(base));
   comprobar(
     (await identidadDe(page)).clavePublicaHex === identidad.clavePublicaHex,
     'la identidad sobrevive a recargar la pagina',
   );
+  const [huellaEnElPc, huellaCompleta] = (await host.aviso('PIDE')).split(' ');
+  await page.locator('#emparejando').waitFor({ state: 'visible' });
+  const huellaEnElMovil = (await page.locator('#huella').innerText()).trim();
+  comprobar(huellaEnElMovil === huellaEnElPc, `las dos pantallas ensenan la misma huella (${huellaEnElPc})`);
+  await page.screenshot({ path: join(CAPTURAS, 'emparejar.png') });
+  await new Promise((r) => setTimeout(r, 500));
+  comprobar(host.avisos.LLAMA.length === 0, 'y sin que nadie lo autorice no pasa de ahi');
+  host.ordenar(`autorizar ${huellaCompleta}`);
+
+  console.log('Pantalla');
+  await host.aviso('LLAMA');
+  comprobar(!page.url().includes('emparejar'), 'autorizado, se conecta solo y olvida el enlace');
+  comprobar((await page.evaluate(() => globalThis.nexus.fotogramas())) === 0,
+    'pero no ve nada hasta que aceptan en el PC');
+  host.ordenar('aceptar');
   const fotogramas = () => page.evaluate(() => globalThis.nexus.fotogramas());
   const hayImagen = await esperarHasta(async () => (await fotogramas()) > 0);
   comprobar(hayImagen, 'el navegador decodifica la pantalla del PC');
@@ -266,6 +303,7 @@ try {
     await new Promise((r) => setTimeout(r, 700));
     await dedos('touchEnd');
   }, [enElCentro, /button: Right, state: Down/, /button: Right, state: Up/]);
+  const antesDeDosDedos = host.entrada.length;
   await comprobarEntrada('dos dedos hacia arriba desplazan hacia abajo', async () => {
     const [x, y] = centro;
     await dedos('touchStart', [x, y]);
@@ -273,7 +311,10 @@ try {
     for (let i = 1; i <= 6; i += 1) await dedos('touchMove', [x, y - 20 * i], [x + 60, y - 20 * i]);
     await dedos('touchEnd');
   }, [/^Scroll .*y: -\d/]);
-  comprobar(!/button: Left/.test(host.entrada.slice(-6).join()), 'y no hacen clic');
+  // Un clic de mas llegaria al levantar los dedos: se le da tiempo a aparecer.
+  await new Promise((r) => setTimeout(r, 500));
+  const conDosDedos = host.entrada.slice(antesDeDosDedos);
+  comprobar(!conDosDedos.some((l) => /^Button/.test(l)), `y no hacen clic (${conDosDedos.length} ordenes)`);
   await page.mouse.click(...centro);
   await comprobarEntrada('el texto llega como texto, con su ñ y sus espacios', async () => {
     await page.keyboard.type(' a');
@@ -287,7 +328,6 @@ try {
     await page.keyboard.press('ArrowLeft');
   }, [/"Backspace"/, /"Enter"/, /"ArrowLeft"/]);
 
-  await mkdir(CAPTURAS, { recursive: true });
   await page.screenshot({ path: join(CAPTURAS, 'cliente-web.png') });
   const pasos = await page.evaluate(() => globalThis.nexus.pasos);
   await writeFile(join(CAPTURAS, 'pasos.txt'), `${pasos.join('\n')}\n`);
@@ -299,7 +339,16 @@ try {
 
   console.log('Lo que no tiene que pasar');
   const recibidas = host.entrada.length;
+  await page.goto(enlace(base, pc));
+  await host.aviso('LLAMA');
+  host.ordenar('rechazar');
+  await esperarHasta(async () => (await errorDe(page)) !== null);
+  comprobar(/rechazo la sesion/.test((await errorDe(page)) ?? ''),
+    `si en el PC dicen que no, no entra (${await errorDe(page)})`);
+
   await page.goto(enlace(base, { ...pc, clave: identidad.clavePublicaHex }));
+  await host.aviso('LLAMA');
+  host.ordenar('aceptar');
   await esperarHasta(async () => (await errorDe(page)) !== null);
   comprobar(/identidad del PC no cuadra/.test((await errorDe(page)) ?? ''),
     `si la clave del PC no cuadra, se corta y se dice (${await errorDe(page)})`);
@@ -314,6 +363,19 @@ try {
   await esperarHasta(async () => (await errorDe(extrano)) !== null);
   comprobar(/rechazo la sesion/.test((await errorDe(extrano)) ?? ''), 'un navegador sin emparejar no entra');
   comprobar(!(await extrano.evaluate(() => globalThis.nexus.pantallaViva)), 'y no ve nada');
+  comprobar(host.avisos.LLAMA.length === 0, 'ni molesta a quien este en el PC');
+
+  const caducado = await enlaceDelQr(base);
+  await extrano.goto(caducado);
+  await host.aviso('PIDE');
+  host.ordenar('no-coincide');
+  await esperarHasta(async () => (await errorDe(extrano)) !== null);
+  comprobar(/no se autorizo/.test((await errorDe(extrano)) ?? ''),
+    `si la huella no coincide, no se empareja (${await errorDe(extrano)})`);
+  await extrano.goto(caducado.replace(/v=[^#]*/, 'v=otra'));
+  await esperarHasta(async () => (await errorDe(extrano)) !== null);
+  comprobar(/no se autorizo/.test((await errorDe(extrano)) ?? '') && host.avisos.PIDE.length === 0,
+    'y ese enlace ya no sirve ni para volver a pedirlo');
 
   console.log(`\n  capturas en ${CAPTURAS}`);
   if (fallos.length) console.log(`\n  registro del host:\n${host.registro.join('')}`);

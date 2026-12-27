@@ -9,21 +9,25 @@
 //! Windows, asi que los fotogramas vienen de [`SyntheticCapturer`], que es
 //! color plano y lo dice en su nombre.
 //!
-//! El dispositivo que va a controlar se declara emparejado por variables de
-//! entorno. Eso ocupa el lugar del emparejamiento de verdad, que ya existe y se
-//! prueba aparte; aqui se da por hecho para no repetirlo en cada arranque.
+//! Nadie esta emparejado al arrancar. Lo que en el producto hace una persona en
+//! el panel se le dice aqui por la entrada estandar, una orden por linea, y
+//! llama a lo mismo que llaman los botones:
 //!
 //! ```text
-//! NEXUS_WEB_CONTROLADOR_ID=<uuid> \
-//! NEXUS_WEB_CONTROLADOR_CLAVE=<hex de 64> \
-//!   cargo run -p nexus-windows-host --example host_de_pruebas
+//! emparejar              abre la ventana (responde ENLACE <url>)
+//! autorizar <huella>     la huella completa coincide
+//! no-coincide            rechaza y cierra la ventana
+//! aceptar / rechazar     contesta a la sesion que este llamando
 //! ```
 //!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
-//! publica del host, y despues una linea `ENTRADA` por cada orden de raton o
-//! teclado que llegue. Se queda atendiendo hasta que se le mate.
+//! publica del host. Despues, `ENTRADA ...` por cada orden de raton o teclado,
+//! `PIDE <huella corta> <huella completa>` cuando un dispositivo pide permiso y
+//! `LLAMA <nombre>` cuando uno quiere conectarse. Se queda atendiendo hasta que
+//! se le mate.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
@@ -32,10 +36,12 @@ use nexus_core::monitor::{MonitorInfo, MonitorLayout};
 use nexus_core::{DeviceId, PermissionSet, Timestamp};
 use nexus_input::{InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
-use nexus_security::registry::DeviceRecord;
 use nexus_signaling::{AppState, Config};
-use nexus_windows_host::runtime::{HostRuntime, InMemoryLookup, InjectorSource, RuntimeConfig};
+use nexus_windows_host::HostService;
+use nexus_windows_host::door::SessionDoor;
+use nexus_windows_host::runtime::{HostRuntime, InjectorSource, RuntimeConfig};
 use nexus_windows_host::screen::CapturerSource;
+use nexus_windows_host::supervisor::StoreLookup;
 
 /// Testigo de alta del servidor que se arranca aqui.
 const TESTIGO: &str = "testigo-de-alta-del-host-de-pruebas-del-cliente-web";
@@ -93,13 +99,64 @@ impl InputInjector for EntradaEscrita {
     }
 }
 
-/// Lee una variable de entorno o explica que falta y termina.
-fn pedir(nombre: &str) -> String {
-    match std::env::var(nombre) {
-        Ok(valor) if !valor.trim().is_empty() => valor,
-        _ => {
-            eprintln!("falta la variable {nombre}; vea el comentario de este ejemplo");
-            std::process::exit(2);
+type Servicio = Arc<Mutex<HostService>>;
+
+/// Escribe en la salida lo que en el producto saldria en pantalla.
+async fn ensenar(servicio: Servicio, puerta: SessionDoor) {
+    let mut pidiendo = None;
+    let mut llamando = None;
+    loop {
+        let ahora = Timestamp::now();
+        let pide = servicio
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_pairing(ahora);
+        if pide != pidiendo {
+            if let Some(p) = &pide {
+                println!("PIDE {} {}", p.fingerprint, p.fingerprint_full);
+            }
+            pidiendo = pide;
+        }
+        let llama = puerta.caller(ahora);
+        if llama != llamando {
+            if let Some(quien) = &llama {
+                println!("LLAMA {}", quien.name);
+            }
+            llamando = llama;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Hace lo que en el producto haria una persona en el panel.
+fn atender_ordenes(servicio: &Servicio, puerta: &SessionDoor) {
+    for linea in std::io::stdin().lines().map_while(Result::ok) {
+        let ahora = Timestamp::now();
+        let mut host = servicio.lock().unwrap_or_else(PoisonError::into_inner);
+        match linea.split_once(' ').unwrap_or((&linea, "")) {
+            ("emparejar", _) => {
+                let enlace = host
+                    .open_pairing(PermissionSet::standard(), false, ahora)
+                    .and_then(|_| host.pairing_link(ahora));
+                match enlace {
+                    Ok(enlace) => println!("ENLACE {enlace}"),
+                    Err(error) => eprintln!("[ordenes] {error}"),
+                }
+            }
+            ("autorizar", huella) => {
+                if let Err(error) = host.approve_pairing(huella, ahora) {
+                    eprintln!("[ordenes] {error}");
+                }
+            }
+            ("no-coincide", _) => {
+                host.refuse_pairing();
+            }
+            ("aceptar" | "rechazar", _) => {
+                if let Some(quien) = puerta.caller(ahora) {
+                    puerta.answer(quien.session_id, linea == "aceptar", ahora);
+                }
+            }
+            otra => eprintln!("[ordenes] no entiendo {otra:?}"),
         }
     }
 }
@@ -113,20 +170,6 @@ async fn main() {
         )
         .with_writer(std::io::stderr)
         .init();
-
-    // Quien va a controlar. Su clave publica llega de fuera porque la genera el
-    // navegador: aqui solo se declara como emparejado.
-    let controlador_id: DeviceId = pedir("NEXUS_WEB_CONTROLADOR_ID")
-        .parse()
-        .unwrap_or_else(|e| {
-            eprintln!("NEXUS_WEB_CONTROLADOR_ID no es un identificador valido: {e}");
-            std::process::exit(2);
-        });
-    let clave = nexus_security::DevicePublicKey::from_hex(&pedir("NEXUS_WEB_CONTROLADOR_CLAVE"))
-        .unwrap_or_else(|e| {
-            eprintln!("NEXUS_WEB_CONTROLADOR_CLAVE no es una clave Ed25519 valida: {e}");
-            std::process::exit(2);
-        });
 
     // El servidor de senalizacion de verdad, en un puerto libre.
     let config = Config::from_lookup(|name| match name {
@@ -151,27 +194,25 @@ async fn main() {
         let _ = nexus_signaling::serve(listener, servido, std::future::pending()).await;
     });
 
-    // El host: identidad propia, registro con el controlador ya emparejado y
-    // acceso desatendido, que es lo que permite entrar sin que nadie apruebe
-    // nada en el PC.
+    // El servicio del host tal como lo abre el producto, con la base de datos en
+    // memoria. No hay nadie emparejado.
     let host_id = DeviceId::new();
-    let identity = DeviceIdentity::generate(host_id);
-    let clave_del_host = identity.public_key().to_hex();
-    let mut registro = InMemoryLookup::new();
-    registro.insert(DeviceRecord::new(
-        DeviceInfo {
-            id: controlador_id,
-            display_name: "Cliente web".to_owned(),
-            platform: DevicePlatform::Unknown,
-            role: DeviceRole::Controller,
-            os_version: "navegador".to_owned(),
-            app_version: "nexus-web".to_owned(),
-        },
-        clave,
-        PermissionSet::standard(),
-        true,
-        Timestamp::now(),
-    ));
+    let service = HostService::open_ephemeral(DeviceIdentity::generate(host_id))
+        .expect("el servicio en memoria se abre");
+    service
+        .set_signaling_url(&url)
+        .expect("un servidor en esta misma maquina se admite");
+    let identity = service.duplicate_identity().expect("la misma identidad");
+    let clave_del_host = service.public_key().to_hex();
+    let servicio: Servicio = Arc::new(Mutex::new(service));
+    let registro = Arc::new(StoreLookup::new(Arc::clone(&servicio)));
+    let puerta = SessionDoor::new();
+
+    tokio::spawn(ensenar(Arc::clone(&servicio), puerta.clone()));
+    {
+        let (servicio, puerta) = (Arc::clone(&servicio), puerta.clone());
+        std::thread::spawn(move || atender_ordenes(&servicio, &puerta));
+    }
 
     let (eventos, mut recibe) = tokio::sync::mpsc::channel(64);
     tokio::spawn(async move {
@@ -200,11 +241,13 @@ async fn main() {
             shared_roots: Vec::new(),
         },
         identity,
-        Arc::new(registro),
+        Arc::clone(&registro) as _,
         Arc::new(EntradaEscrita),
         eventos,
     )
-    .with_capturers(Arc::new(PantallaSintetica));
+    .with_capturers(Arc::new(PantallaSintetica))
+    .with_pairing(registro)
+    .with_door(puerta);
 
     // Una linea, para que quien lo arranque sepa a donde conectarse.
     println!(

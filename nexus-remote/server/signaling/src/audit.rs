@@ -112,6 +112,24 @@ pub enum AuditEvent {
         /// Quien la envio.
         from: DeviceId,
     },
+    /// Un dispositivo pidio a un host que lo autorice.
+    PairingRequested {
+        /// Host al que se lo pide.
+        host: DeviceId,
+        /// Dispositivo que lo pide.
+        controller: DeviceId,
+        /// Huella corta de la clave que se le ensena al host.
+        key_fingerprint: String,
+    },
+    /// El host contesto a una peticion de emparejamiento.
+    PairingResolved {
+        /// Host que contesta.
+        host: DeviceId,
+        /// Dispositivo que lo pidio.
+        controller: DeviceId,
+        /// Si lo autorizo.
+        approved: bool,
+    },
     /// Se cerro una conexion.
     ConnectionClosed {
         /// Dispositivo, si estaba autenticado.
@@ -185,6 +203,27 @@ impl fmt::Display for AuditEvent {
                 "atadura de la sesion {} reenviada desde {}",
                 session_id.short(),
                 from.short()
+            ),
+            Self::PairingRequested {
+                host,
+                controller,
+                key_fingerprint,
+            } => write!(
+                f,
+                "{} pide emparejarse con {} (clave {key_fingerprint})",
+                controller.short(),
+                host.short()
+            ),
+            Self::PairingResolved {
+                host,
+                controller,
+                approved,
+            } => write!(
+                f,
+                "{} {} el emparejamiento de {}",
+                host.short(),
+                if *approved { "autorizo" } else { "rechazo" },
+                controller.short()
             ),
             Self::ConnectionClosed { device_id, reason } => {
                 write!(f, "conexion cerrada")?;

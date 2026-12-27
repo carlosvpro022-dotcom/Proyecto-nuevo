@@ -7,29 +7,25 @@
 //! # Lo que ya funciona
 //!
 //! - Identidad del host persistente entre arranques.
-//! - Emparejamiento completo: abrir, mostrar codigo y QR, canjear, caducar,
-//!   cancelar, con limite de intentos.
+//! - Emparejamiento: una persona abre la ventana, el dispositivo pide permiso y
+//!   ella lo aprueba comparando la huella de su clave en las dos pantallas.
 //! - Lista de dispositivos autorizados, con revocacion y borrado.
 //! - Autenticacion de un dispositivo ya emparejado contra el almacen `SQLite`.
 //! - Informacion real del equipo.
-//!
-//! # Lo que falta
-//!
-//! - Enumeracion de monitores y captura: etapa 2 (devuelve error explicito en
-//!   las plataformas sin backend).
-//! - Conexion con el servidor de senalizacion y sesiones remotas: etapa 3.
 
 use std::path::Path;
 use std::time::Duration;
 
+use nexus_core::protocol::signaling::PairingOutcome;
 use nexus_core::{
-    Capability, CapabilitySet, DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PermissionSet,
-    Timestamp,
+    Capability, CapabilitySet, DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PairingId,
+    PermissionSet, Timestamp,
 };
+use nexus_security::DeviceIdentity;
 use nexus_security::identity::DevicePublicKey;
-use nexus_security::pairing::{DEFAULT_PAIRING_TTL, PairingInvite};
+use nexus_security::pairing::{DEFAULT_PAIRING_TTL, PairingInvite, PairingWindow};
 use nexus_security::registry::DeviceRecord;
-use nexus_security::{DeviceIdentity, PairingCode, PairingSession};
+use tokio::sync::oneshot;
 
 use crate::error::{HostError, HostResult};
 use crate::store::Store;
@@ -52,14 +48,67 @@ pub const SETTING_SHARED_ROOTS: &str = "shared_roots";
 /// persona pueda leer de un vistazo y saber que esta exponiendo.
 pub const MAX_SHARED_ROOTS: usize = 8;
 
-/// Emparejamiento abierto, con el codigo en claro para poder mostrarlo.
-///
-/// El codigo vive aqui, en memoria, solo mientras el emparejamiento esta
-/// abierto. Al cerrarse se descarta.
+/// La ventana de emparejamiento abierta y quien este llamando.
 #[derive(Debug)]
 struct OpenPairing {
-    session: PairingSession,
-    code: PairingCode,
+    window: PairingWindow,
+    /// Solo uno a la vez: con varios en pantalla seria facil aprobar al que no
+    /// es.
+    candidate: Option<Candidate>,
+}
+
+/// Un dispositivo que pide permiso y espera respuesta.
+#[derive(Debug)]
+struct Candidate {
+    info: DeviceInfo,
+    public_key: DevicePublicKey,
+    answer: oneshot::Sender<PairingOutcome>,
+}
+
+impl Candidate {
+    /// Si al otro lado queda alguien esperando la respuesta.
+    fn is_waiting(&self) -> bool {
+        !self.answer.is_closed()
+    }
+
+    fn reply(self, outcome: PairingOutcome) {
+        // Si ya no espera nadie, da igual: al volver a pedirlo se le contesta.
+        let _ = self.answer.send(outcome);
+    }
+}
+
+/// Lo que se ensena de un dispositivo que pide permiso.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingRequest {
+    /// Datos que declara el dispositivo. No son de confianza.
+    pub info: DeviceInfo,
+    /// Huella corta: la que se compara a ojo.
+    pub fingerprint: String,
+    /// Huella completa: con la que se aprueba.
+    pub fingerprint_full: String,
+}
+
+/// Que contestar a un dispositivo que pide emparejarse.
+#[derive(Debug)]
+pub enum PairingAnswer {
+    /// Ya se sabe.
+    Now(PairingOutcome),
+    /// Lo tiene que decidir una persona.
+    Ask {
+        /// Por donde llegara la respuesta. Si se cierra sin ninguna, otra
+        /// peticion del mismo dispositivo ocupo su sitio.
+        answer: oneshot::Receiver<PairingOutcome>,
+        /// Cuanto esperarla: lo que le queda abierta a la ventana.
+        wait: Duration,
+    },
+}
+
+impl PairingAnswer {
+    fn refuse(reason: &str) -> Self {
+        Self::Now(PairingOutcome::Refused {
+            reason: reason.to_owned(),
+        })
+    }
 }
 
 /// Resultado de comprobar una capacidad del motor.
@@ -204,133 +253,226 @@ impl HostService {
         }
     }
 
-    /// Abre un emparejamiento y devuelve el codigo a mostrar.
+    /// Abre la ventana de emparejamiento.
     ///
-    /// Si ya habia uno abierto, se cancela: no puede haber dos codigos validos
-    /// a la vez, porque entonces no quedaria claro cual se esta canjeando.
+    /// Si ya habia una abierta, se cancela: no puede haber dos a la vez, porque
+    /// no quedaria claro con que permisos se esta aprobando.
     ///
     /// # Errors
     ///
-    /// [`HostError::Security`] si la derivacion del codigo falla.
+    /// - [`HostError::InvalidInput`] si no hay servidor configurado: sin el no
+    ///   hay por donde pedir permiso, ni pagina a la que mandar el enlace.
+    /// - [`HostError::Database`] si la lectura falla.
     pub fn open_pairing(
         &mut self,
         permissions: PermissionSet,
         unattended_access: bool,
         now: Timestamp,
-    ) -> HostResult<(PairingSession, PairingCode)> {
+    ) -> HostResult<PairingWindow> {
+        if self.signaling_url()?.is_none() {
+            return Err(HostError::InvalidInput(
+                "configure primero la direccion de su servidor: el dispositivo pide \
+                 permiso a traves de el"
+                    .to_owned(),
+            ));
+        }
         self.cancel_pairing();
 
-        let (session, code) = PairingSession::open(
+        let window = PairingWindow::open(
             self.identity.device_id(),
             permissions,
             unattended_access,
             DEFAULT_PAIRING_TTL,
             now,
-        )?;
-
+        );
         self.pairing = Some(OpenPairing {
-            session: session.clone(),
-            code: code.clone(),
+            window: window.clone(),
+            candidate: None,
         });
-        tracing::info!(pairing_id = %session.id, "emparejamiento abierto");
-        Ok((session, code))
+        tracing::info!(pairing_id = %window.id, "emparejamiento abierto");
+        Ok(window)
     }
 
-    /// Emparejamiento abierto, si lo hay y sigue vigente.
-    pub fn current_pairing(&mut self, now: Timestamp) -> Option<&PairingSession> {
-        if let Some(open) = self.pairing.as_mut()
-            && open.session.expire_if_due(now)
+    /// Ventana de emparejamiento, si la hay y sigue abierta.
+    pub fn current_pairing(&mut self, now: Timestamp) -> Option<&PairingWindow> {
+        if self
+            .pairing
+            .as_ref()
+            .is_some_and(|open| !open.window.is_open_at(now))
         {
-            tracing::info!(pairing_id = %open.session.id, "el codigo de emparejamiento caduco");
+            self.close_pairing("se agoto el tiempo para emparejar");
         }
-        self.pairing.as_ref().map(|open| &open.session)
+        self.pairing.as_ref().map(|open| &open.window)
     }
 
-    /// Codigo del emparejamiento abierto, para mostrarlo en pantalla.
-    pub fn current_code(&mut self, now: Timestamp) -> Option<PairingCode> {
-        let valid = self
-            .current_pairing(now)
-            .is_some_and(|s| s.is_usable_at(now));
-        if !valid {
-            return None;
-        }
-        self.pairing.as_ref().map(|open| open.code.clone())
-    }
-
-    /// Invitacion lista para pintarla en un QR.
+    /// Enlace que va en el QR.
     ///
     /// # Errors
     ///
     /// [`HostError::NoPairingOpen`] si no hay emparejamiento vigente.
-    pub fn current_invite(&mut self, now: Timestamp) -> HostResult<PairingInvite> {
-        let signaling_url = self
-            .store
-            .get_setting(SETTING_SIGNALING_URL)?
-            .unwrap_or_else(|| "wss://sin-configurar/signaling".to_owned());
-
-        let code = self.current_code(now).ok_or(HostError::NoPairingOpen)?;
-        let session = self.pairing.as_ref().ok_or(HostError::NoPairingOpen)?;
-        let host_key = self.identity.public_key();
-
-        Ok(PairingInvite::new(
-            signaling_url,
-            &session.session,
-            &code,
-            &host_key,
-        ))
+    pub fn pairing_link(&mut self, now: Timestamp) -> HostResult<String> {
+        let window = self
+            .current_pairing(now)
+            .cloned()
+            .ok_or(HostError::NoPairingOpen)?;
+        PairingInvite {
+            signaling_url: self.signaling_url()?.unwrap_or_default(),
+            host_id: window.host_id,
+            pairing_id: window.id,
+            host_public_key: self.identity.public_key(),
+        }
+        .link()
+        .ok_or_else(|| {
+            HostError::InvalidInput("la direccion del servidor no es utilizable".to_owned())
+        })
     }
 
     /// Cancela el emparejamiento abierto. Devuelve `true` si habia uno.
     pub fn cancel_pairing(&mut self) -> bool {
-        match self.pairing.take() {
-            Some(mut open) => {
-                open.session.cancel();
-                tracing::info!(pairing_id = %open.session.id, "emparejamiento cancelado");
-                true
-            }
-            None => false,
-        }
+        self.close_pairing("el emparejamiento se cancelo en el PC")
     }
 
-    /// Canjea el codigo y registra el dispositivo nuevo.
+    fn close_pairing(&mut self, reason: &str) -> bool {
+        let Some(open) = self.pairing.take() else {
+            return false;
+        };
+        tracing::info!(pairing_id = %open.window.id, motivo = reason, "emparejamiento cerrado");
+        if let Some(candidate) = open.candidate {
+            candidate.reply(PairingOutcome::Refused {
+                reason: reason.to_owned(),
+            });
+        }
+        true
+    }
+
+    /// Un dispositivo pide permiso para emparejarse.
     ///
-    /// Es la operacion que convierte un dispositivo desconocido en autorizado.
-    /// El codigo se comprueba con Argon2id y se consume: aunque sea correcto, no
-    /// sirve dos veces.
-    ///
-    /// # Errors
-    ///
-    /// - [`HostError::NoPairingOpen`] si no hay emparejamiento abierto.
-    /// - [`HostError::Security`] si el codigo no coincide, caduco, o se agotaron
-    ///   los intentos.
-    /// - [`HostError::InvalidInput`] si la clave publica recibida no es valida.
-    pub fn redeem_pairing(
+    /// No autoriza a nadie: como mucho, lo pone en pantalla. La unica excepcion
+    /// es un dispositivo que **ya** esta autorizado con esa misma clave, al que
+    /// se le repite que si: es lo que pasa cuando la respuesta se perdio por un
+    /// corte.
+    pub fn request_pairing(
         &mut self,
-        typed_code: &str,
+        pairing_id: PairingId,
         info: DeviceInfo,
         public_key_hex: &str,
         now: Timestamp,
-    ) -> HostResult<DeviceRecord> {
-        let public_key = DevicePublicKey::from_hex(public_key_hex)?;
+    ) -> PairingAnswer {
+        const CERRADO: &str = "este equipo no esta esperando a ningun dispositivo nuevo";
 
-        // No se pre-caduca el emparejamiento: `PairingSession::redeem` ya
-        // comprueba la ventana antes de gastar un intento y devuelve
-        // `PairingCodeExpired`, que es mas util que un `PairingNotActive`.
-        let open = self.pairing.as_mut().ok_or(HostError::NoPairingOpen)?;
+        let Ok(public_key) = DevicePublicKey::from_hex(public_key_hex) else {
+            return PairingAnswer::refuse("la clave del dispositivo no es utilizable");
+        };
+        if info.role != DeviceRole::Controller {
+            return PairingAnswer::refuse("solo se emparejan dispositivos de control");
+        }
 
-        let candidate = PairingCode::parse(typed_code)?;
-        open.session.redeem(&candidate, now)?;
+        let existente = match self.store.load_device(info.id) {
+            Ok(existente) => existente,
+            Err(error) => {
+                tracing::error!(%error, "no se pudo leer el registro de dispositivos");
+                return PairingAnswer::refuse("este equipo no pudo leer su registro");
+            }
+        };
+        let misma_clave = existente
+            .as_ref()
+            .is_some_and(|record| record.public_key == public_key);
+        if let Some(record) = &existente
+            && misma_clave
+            && record.is_active()
+            && self.current_pairing(now).is_none_or(|w| w.id != pairing_id)
+        {
+            return PairingAnswer::Now(PairingOutcome::Approved {
+                permissions: record.permissions.clone(),
+            });
+        }
 
-        let record = DeviceRecord::new(
+        if self.current_pairing(now).is_none_or(|w| w.id != pairing_id) {
+            return PairingAnswer::refuse(CERRADO);
+        }
+        if existente.is_some() && !misma_clave {
+            // El mismo identificador con otra clave: o alguien se hace pasar por
+            // un dispositivo ya conocido, o este perdio su clave. No se
+            // sobrescribe; quien este delante puede borrarlo y repetir.
+            tracing::warn!(device_id = %info.id, "identificador conocido con otra clave");
+            return PairingAnswer::refuse(
+                "este equipo ya conoce ese dispositivo con otra clave; borrelo primero de la lista",
+            );
+        }
+
+        let Some(open) = self.pairing.as_mut() else {
+            return PairingAnswer::refuse(CERRADO);
+        };
+        if let Some(actual) = &open.candidate
+            && actual.is_waiting()
+            && (actual.info.id != info.id || actual.public_key != public_key)
+        {
+            return PairingAnswer::refuse("ya hay otro dispositivo esperando respuesta");
+        }
+
+        let (answer, ticket) = oneshot::channel();
+        open.candidate = Some(Candidate {
             info,
             public_key,
-            open.session.permissions.clone(),
-            open.session.unattended_access,
+            answer,
+        });
+        PairingAnswer::Ask {
+            answer: ticket,
+            wait: open.window.remaining(now),
+        }
+    }
+
+    /// El dispositivo que espera respuesta, si lo hay.
+    pub fn pending_pairing(&mut self, now: Timestamp) -> Option<PairingRequest> {
+        self.current_pairing(now)?;
+        let candidate = self.pairing.as_ref()?.candidate.as_ref()?;
+        candidate.is_waiting().then(|| PairingRequest {
+            info: candidate.info.clone(),
+            fingerprint: candidate.public_key.short_fingerprint(),
+            fingerprint_full: candidate.public_key.fingerprint(),
+        })
+    }
+
+    /// Una persona confirma que las huellas coinciden: se autoriza.
+    ///
+    /// Se aprueba **la huella que estaba en pantalla** y no "lo que haya
+    /// pendiente": si entre mirar y pulsar la peticion hubiera cambiado por
+    /// otra, no se autoriza a quien nadie ha comprobado.
+    ///
+    /// # Errors
+    ///
+    /// - [`HostError::NoPairingOpen`] si la ventana se cerro.
+    /// - [`HostError::PairingChanged`] si ya no espera ese dispositivo.
+    /// - [`HostError::Database`] si no se puede guardar.
+    pub fn approve_pairing(
+        &mut self,
+        fingerprint_full: &str,
+        now: Timestamp,
+    ) -> HostResult<DeviceRecord> {
+        self.current_pairing(now).ok_or(HostError::NoPairingOpen)?;
+        let open = self.pairing.as_mut().ok_or(HostError::NoPairingOpen)?;
+        let candidate = open
+            .candidate
+            .take_if(|c| c.is_waiting() && c.public_key.fingerprint() == fingerprint_full)
+            .ok_or(HostError::PairingChanged)?;
+
+        let record = DeviceRecord::new(
+            candidate.info.clone(),
+            candidate.public_key.clone(),
+            open.window.permissions.clone(),
+            open.window.unattended_access,
             now,
         );
         let device_id = record.info.id;
-        self.store.save_device(device_id, &record)?;
+        if let Err(error) = self.store.save_device(device_id, &record) {
+            // Sigue en pantalla: la persona puede volver a intentarlo.
+            open.candidate = Some(candidate);
+            return Err(error);
+        }
         self.pairing = None;
+        candidate.reply(PairingOutcome::Approved {
+            permissions: record.permissions.clone(),
+        });
 
         tracing::info!(
             %device_id,
@@ -338,6 +480,15 @@ impl HostService {
             "dispositivo emparejado"
         );
         Ok(record)
+    }
+
+    /// Una persona dice que las huellas no coinciden, o que no lo conoce.
+    ///
+    /// Cierra tambien la ventana: si las huellas no cuadran, alguien se ha
+    /// puesto en medio, y seguir admitiendo peticiones seria darle otra
+    /// oportunidad.
+    pub fn refuse_pairing(&mut self) -> bool {
+        self.close_pairing("en el PC no se autorizo este dispositivo")
     }
 
     /// Lista los dispositivos autorizados.
@@ -412,17 +563,19 @@ impl HostService {
     ///
     /// # Errors
     ///
-    /// [`HostError::InvalidInput`] si la URL no usa `wss://`, y
+    /// [`HostError::InvalidInput`] si la conexion no iria cifrada, y
     /// [`HostError::Database`] si la escritura falla.
     pub fn set_signaling_url(&self, url: &str) -> HostResult<()> {
         let trimmed = url.trim();
         // Se exige `wss://`: senalizacion en claro expondria los
-        // identificadores de los dispositivos y los candidatos ICE.
-        if !trimmed.starts_with("wss://") {
-            return Err(HostError::InvalidInput(
+        // identificadores de los dispositivos y los candidatos ICE. La unica
+        // excepcion es un servidor en esta misma maquina, y es la misma regla
+        // que aplica despues quien conecta.
+        nexus_transport::client::check_transport_security(trimmed).map_err(|_| {
+            HostError::InvalidInput(
                 "la URL de senalizacion debe empezar por wss:// (TLS obligatorio)".to_owned(),
-            ));
-        }
+            )
+        })?;
         self.store.set_setting(SETTING_SIGNALING_URL, trimmed)
     }
 
@@ -704,7 +857,7 @@ const fn host_platform() -> DevicePlatform {
     }
 }
 
-/// Validez del codigo de emparejamiento, expuesta para la interfaz.
+/// Lo que dura abierta la ventana de emparejamiento, para la interfaz.
 #[must_use]
 pub const fn pairing_ttl() -> Duration {
     DEFAULT_PAIRING_TTL
@@ -713,8 +866,6 @@ pub const fn pairing_ttl() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nexus_security::SecurityError;
-    use nexus_security::pairing::PairingState;
 
     const NOW: Timestamp = Timestamp(1_730_000_000_000);
 
@@ -778,12 +929,237 @@ mod tests {
         (identity, info)
     }
 
+    /// Un host con servidor configurado y la ventana abierta.
+    fn esperando(unattended: bool) -> (HostService, PairingId) {
+        let mut host = service();
+        host.set_signaling_url("wss://nexus.example/v1/signaling")
+            .expect("guarda la URL");
+        let id = host
+            .open_pairing(PermissionSet::standard(), unattended, NOW)
+            .expect("abre")
+            .id;
+        (host, id)
+    }
+
+    /// Pide permiso y devuelve por donde llega la respuesta.
+    fn pedir(
+        host: &mut HostService,
+        id: PairingId,
+        quien: &(DeviceIdentity, DeviceInfo),
+    ) -> oneshot::Receiver<PairingOutcome> {
+        match host.request_pairing(id, quien.1.clone(), &quien.0.public_key().to_hex(), NOW) {
+            PairingAnswer::Ask { answer, .. } => answer,
+            PairingAnswer::Now(otro) => panic!("deberia preguntar a la persona: {otro:?}"),
+        }
+    }
+
+    /// El recorrido entero: abrir, pedir, comparar y aprobar.
+    fn emparejar(host: &mut HostService, permissions: PermissionSet) -> DeviceRecord {
+        host.set_signaling_url("wss://nexus.example/v1/signaling")
+            .expect("guarda la URL");
+        let id = host.open_pairing(permissions, false, NOW).expect("abre").id;
+        let quien = controller();
+        let _espera = pedir(host, id, &quien);
+        host.approve_pairing(&quien.0.public_key().fingerprint(), NOW)
+            .expect("aprueba")
+    }
+
+    fn rechazo(answer: PairingAnswer) -> String {
+        match answer {
+            PairingAnswer::Now(PairingOutcome::Refused { reason }) => reason,
+            otro => panic!("deberia rechazarse: {otro:?}"),
+        }
+    }
+
+    #[test]
+    fn asking_does_not_authorize_anyone() {
+        let (mut host, id) = esperando(false);
+        let quien = controller();
+        let mut espera = pedir(&mut host, id, &quien);
+
+        let visto = host.pending_pairing(NOW).expect("esta en pantalla");
+        assert_eq!(visto.fingerprint, quien.0.public_key().short_fingerprint());
+        assert!(espera.try_recv().is_err(), "nadie ha contestado");
+        assert!(host.list_devices().expect("lista").is_empty());
+    }
+
+    #[test]
+    fn approving_registers_with_the_chosen_permissions() {
+        let (mut host, id) = esperando(true);
+        let quien = controller();
+        let mut espera = pedir(&mut host, id, &quien);
+        let record = host
+            .approve_pairing(&quien.0.public_key().fingerprint(), NOW)
+            .expect("aprueba");
+
+        assert_eq!(record.public_key, quien.0.public_key());
+        assert_eq!(record.permissions, PermissionSet::standard());
+        assert!(record.unattended_access);
+        assert_eq!(
+            espera.try_recv().expect("se le contesta"),
+            PairingOutcome::Approved {
+                permissions: PermissionSet::standard()
+            }
+        );
+        assert!(host.current_pairing(NOW).is_none(), "la ventana se cierra");
+    }
+
+    #[test]
+    fn approving_another_fingerprint_authorizes_nobody() {
+        // La peticion en pantalla cambio entre mirar y pulsar.
+        let (mut host, id) = esperando(false);
+        let _espera = pedir(&mut host, id, &controller());
+        let otra = controller().0.public_key().fingerprint();
+        assert!(matches!(
+            host.approve_pairing(&otra, NOW).unwrap_err(),
+            HostError::PairingChanged
+        ));
+        assert!(host.list_devices().expect("lista").is_empty());
+        assert!(host.pending_pairing(NOW).is_some(), "sigue en pantalla");
+    }
+
+    #[test]
+    fn a_mismatch_refuses_and_closes_the_window() {
+        let (mut host, id) = esperando(false);
+        let quien = controller();
+        let mut espera = pedir(&mut host, id, &quien);
+        assert!(host.refuse_pairing());
+        assert!(matches!(
+            espera.try_recv().expect("se le contesta"),
+            PairingOutcome::Refused { .. }
+        ));
+        rechazo(host.request_pairing(id, quien.1, &quien.0.public_key().to_hex(), NOW));
+        assert!(host.list_devices().expect("lista").is_empty());
+    }
+
+    #[test]
+    fn without_the_link_the_pc_does_not_even_ask() {
+        let (mut host, id) = esperando(false);
+        let quien = controller();
+        let clave = quien.0.public_key().to_hex();
+        rechazo(host.request_pairing(PairingId::new(), quien.1.clone(), &clave, NOW));
+        rechazo(host.request_pairing(id, quien.1.clone(), "no-es-hex", NOW));
+        rechazo(host.request_pairing(id, quien.1, &"00".repeat(32), NOW));
+        assert!(host.pending_pairing(NOW).is_none());
+    }
+
+    #[test]
+    fn an_expired_window_authorizes_nobody() {
+        let (mut host, id) = esperando(false);
+        let quien = controller();
+        let huella = quien.0.public_key().fingerprint();
+        let mut espera = pedir(&mut host, id, &quien);
+        let tarde = Timestamp(NOW.0 + DEFAULT_PAIRING_TTL.as_millis() as u64);
+
+        assert!(matches!(
+            host.approve_pairing(&huella, tarde).unwrap_err(),
+            HostError::NoPairingOpen
+        ));
+        assert!(espera.try_recv().is_ok(), "y se le dice al que esperaba");
+        rechazo(host.request_pairing(id, quien.1, &quien.0.public_key().to_hex(), tarde));
+        assert!(host.list_devices().expect("lista").is_empty());
+    }
+
+    #[test]
+    fn only_one_device_waits_at_a_time() {
+        let (mut host, id) = esperando(false);
+        let primero = controller();
+        let mut espera = pedir(&mut host, id, &primero);
+
+        let otro = controller();
+        rechazo(host.request_pairing(id, otro.1.clone(), &otro.0.public_key().to_hex(), NOW));
+
+        // El mismo dispositivo si puede volver: es lo que hace al reconectar.
+        let segunda = pedir(&mut host, id, &primero);
+        assert!(matches!(
+            espera.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        ));
+
+        // Y si se marcha, deja sitio y desaparece de la pantalla.
+        drop(segunda);
+        assert!(host.pending_pairing(NOW).is_none());
+        let _tercera = pedir(&mut host, id, &otro);
+    }
+
+    #[test]
+    fn a_known_identifier_with_another_key_is_never_overwritten() {
+        let mut host = service();
+        let record = emparejar(&mut host, PermissionSet::standard());
+        let id = host
+            .open_pairing(PermissionSet::full(), true, NOW)
+            .expect("abre")
+            .id;
+        let impostor = DeviceIdentity::generate(record.info.id);
+        rechazo(host.request_pairing(
+            id,
+            record.info.clone(),
+            &impostor.public_key().to_hex(),
+            NOW,
+        ));
+        assert_eq!(host.list_devices().expect("lista"), [record]);
+    }
+
+    #[test]
+    fn a_paired_device_that_missed_the_answer_gets_it_again() {
+        let mut host = service();
+        let record = emparejar(&mut host, PermissionSet::view_only());
+        let clave = record.public_key.to_hex();
+        let pedir = |host: &mut HostService| {
+            host.request_pairing(PairingId::new(), record.info.clone(), &clave, NOW)
+        };
+        assert!(matches!(
+            pedir(&mut host),
+            PairingAnswer::Now(PairingOutcome::Approved { permissions })
+                if permissions == PermissionSet::view_only()
+        ));
+
+        // Revocado ya no: tiene que volver a aprobarlo una persona.
+        host.revoke_device(record.info.id, NOW).expect("revoca");
+        rechazo(pedir(&mut host));
+    }
+
+    #[test]
+    fn without_a_server_there_is_nothing_to_open() {
+        let mut host = service();
+        assert!(matches!(
+            host.open_pairing(PermissionSet::standard(), false, NOW)
+                .unwrap_err(),
+            HostError::InvalidInput(_)
+        ));
+        assert!(matches!(
+            host.pairing_link(NOW).unwrap_err(),
+            HostError::NoPairingOpen
+        ));
+    }
+
+    #[test]
+    fn opening_again_or_cancelling_kills_the_previous_link() {
+        let (mut host, primera) = esperando(false);
+        let segunda = host
+            .open_pairing(PermissionSet::standard(), false, NOW)
+            .expect("abre")
+            .id;
+        let quien = controller();
+        let clave = quien.0.public_key().to_hex();
+        rechazo(host.request_pairing(primera, quien.1.clone(), &clave, NOW));
+        assert!(
+            host.pairing_link(NOW)
+                .expect("enlace")
+                .contains(&segunda.to_string())
+        );
+
+        assert!(host.cancel_pairing());
+        assert!(!host.cancel_pairing(), "ya no habia ninguna");
+        rechazo(host.request_pairing(segunda, quien.1, &clave, NOW));
+    }
+
     #[test]
     fn a_fresh_host_has_no_devices_and_no_pairing() {
         let mut host = service();
         assert!(host.list_devices().expect("lista").is_empty());
         assert!(host.current_pairing(NOW).is_none());
-        assert!(host.current_code(NOW).is_none());
+        assert!(host.pending_pairing(NOW).is_none());
     }
 
     #[test]
@@ -797,254 +1173,9 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_pairing_reports_expiry_not_a_generic_refusal() {
-        // El mensaje importa: "el codigo caduco" le dice a la persona que
-        // genere otro; "no esta activo" no le dice nada.
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-        let too_late = Timestamp(NOW.0 + DEFAULT_PAIRING_TTL.as_millis() as u64);
-
-        let err = host
-            .redeem_pairing(
-                code.as_str(),
-                info,
-                &identity.public_key().to_hex(),
-                too_late,
-            )
-            .unwrap_err();
-        assert!(
-            matches!(err, HostError::Security(SecurityError::PairingCodeExpired)),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn opening_a_pairing_produces_a_showable_code() {
-        let mut host = service();
-        let (session, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-
-        assert_eq!(session.state, PairingState::Active);
-        assert_eq!(code.as_str().len(), 8);
-        assert_eq!(code.grouped().len(), 9, "formato XXXX-XXXX");
-        assert_eq!(
-            host.current_code(NOW).map(|c| c.as_str().to_owned()),
-            Some(code.as_str().to_owned())
-        );
-    }
-
-    #[test]
-    fn opening_a_second_pairing_replaces_the_first() {
-        let mut host = service();
-        let (_, first) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (_, second) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        assert_ne!(first.as_str(), second.as_str());
-
-        // El primer codigo ya no sirve: solo hay un emparejamiento vigente.
-        let (_, info) = controller();
-        let identity = DeviceIdentity::generate(info.id);
-        let err = host
-            .redeem_pairing(first.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .unwrap_err();
-        assert!(
-            matches!(err, HostError::Security(SecurityError::PairingCodeMismatch)),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn the_right_code_registers_the_device() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-
-        let record = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("empareja");
-
-        assert_eq!(record.public_key, identity.public_key());
-        assert_eq!(record.permissions, PermissionSet::standard());
-        assert_eq!(host.list_devices().expect("lista").len(), 1);
-        assert!(
-            host.current_pairing(NOW).is_none(),
-            "el emparejamiento se consume"
-        );
-    }
-
-    #[test]
-    fn a_grouped_code_typed_by_hand_also_works() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::view_only(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-
-        // Tal como lo teclearia la persona en el iPad.
-        let typed = code.grouped().to_lowercase();
-        host.redeem_pairing(&typed, info, &identity.public_key().to_hex(), NOW)
-            .expect("debe aceptar el formato con guion y en minusculas");
-    }
-
-    #[test]
-    fn the_granted_permissions_are_the_ones_chosen_when_opening() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::view_only(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-
-        let record = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("empareja");
-        assert_eq!(record.permissions, PermissionSet::view_only());
-        assert!(!record.unattended_access);
-    }
-
-    #[test]
-    fn a_wrong_code_does_not_register_anything() {
-        let mut host = service();
-        host.open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-
-        let err = host
-            .redeem_pairing("ZZZZ9999", info, &identity.public_key().to_hex(), NOW)
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            HostError::Security(SecurityError::PairingCodeMismatch)
-        ));
-        assert!(host.list_devices().expect("lista").is_empty());
-    }
-
-    #[test]
-    fn redeeming_without_an_open_pairing_fails() {
-        let mut host = service();
-        let (identity, info) = controller();
-        let err = host
-            .redeem_pairing("ABCD2345", info, &identity.public_key().to_hex(), NOW)
-            .unwrap_err();
-        assert!(matches!(err, HostError::NoPairingOpen), "{err:?}");
-    }
-
-    #[test]
-    fn an_expired_code_is_refused_and_registers_nothing() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-
-        let too_late = Timestamp(NOW.0 + DEFAULT_PAIRING_TTL.as_millis() as u64 + 1);
-        let err = host
-            .redeem_pairing(
-                code.as_str(),
-                info,
-                &identity.public_key().to_hex(),
-                too_late,
-            )
-            .unwrap_err();
-        assert!(
-            matches!(err, HostError::Security(SecurityError::PairingCodeExpired)),
-            "{err:?}"
-        );
-        assert!(host.list_devices().expect("lista").is_empty());
-        assert!(host.current_code(too_late).is_none());
-    }
-
-    #[test]
-    fn an_invalid_public_key_is_refused_before_spending_an_attempt() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (_, info) = controller();
-
-        assert!(
-            host.redeem_pairing(code.as_str(), info.clone(), "no-es-hex", NOW)
-                .is_err()
-        );
-        assert!(
-            host.redeem_pairing(code.as_str(), info, &"00".repeat(32), NOW)
-                .is_err(),
-            "una clave de orden pequeno no debe registrarse"
-        );
-
-        // El codigo correcto sigue valiendo: no se consumio intento.
-        let (identity, info) = controller();
-        host.redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("el emparejamiento seguia vivo");
-    }
-
-    #[test]
-    fn cancelling_a_pairing_invalidates_the_code() {
-        let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        assert!(host.cancel_pairing());
-        assert!(!host.cancel_pairing(), "ya no habia ninguno");
-
-        let (identity, info) = controller();
-        let err = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .unwrap_err();
-        assert!(matches!(err, HostError::NoPairingOpen));
-    }
-
-    #[test]
-    fn the_invite_carries_everything_the_qr_needs() {
-        let mut host = service();
-        host.set_signaling_url("wss://nexus.example/signaling")
-            .expect("guarda URL");
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-
-        let invite = host.current_invite(NOW).expect("invitacion");
-        assert_eq!(invite.signaling_url, "wss://nexus.example/signaling");
-        assert_eq!(invite.host_id, host.device_id());
-        assert_eq!(invite.code, code.as_str());
-        assert_eq!(
-            invite.host_fingerprint,
-            host.public_key().short_fingerprint()
-        );
-
-        // Y sobrevive al viaje por el QR.
-        let json = invite.to_json().expect("serializa");
-        let back = PairingInvite::from_json(&json).expect("deserializa");
-        assert_eq!(back, invite);
-    }
-
-    #[test]
-    fn there_is_no_invite_without_an_open_pairing() {
-        let mut host = service();
-        assert!(matches!(
-            host.current_invite(NOW).unwrap_err(),
-            HostError::NoPairingOpen
-        ));
-    }
-
-    #[test]
     fn revoking_a_device_keeps_it_listed_but_inactive() {
         let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-        let record = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("empareja");
+        let record = emparejar(&mut host, PermissionSet::standard());
 
         host.revoke_device(record.info.id, Timestamp(NOW.0 + 10))
             .expect("revoca");
@@ -1074,13 +1205,7 @@ mod tests {
     #[test]
     fn deleting_a_device_removes_it_from_the_list() {
         let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::standard(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-        let record = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("empareja");
+        let record = emparejar(&mut host, PermissionSet::standard());
 
         host.delete_device(record.info.id).expect("borra");
         assert!(host.list_devices().expect("lista").is_empty());
@@ -1089,13 +1214,7 @@ mod tests {
     #[test]
     fn permissions_can_be_changed_after_pairing() {
         let mut host = service();
-        let (_, code) = host
-            .open_pairing(PermissionSet::view_only(), false, NOW)
-            .expect("abre");
-        let (identity, info) = controller();
-        let record = host
-            .redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-            .expect("empareja");
+        let record = emparejar(&mut host, PermissionSet::view_only());
 
         let updated = host
             .set_device_permissions(record.info.id, PermissionSet::standard())
@@ -1190,14 +1309,7 @@ mod tests {
 
         let device_id = {
             let mut host = HostService::open(temp.path()).expect("abre");
-            let (_, code) = host
-                .open_pairing(PermissionSet::standard(), false, NOW)
-                .expect("abre");
-            let (identity, info) = controller();
-            host.redeem_pairing(code.as_str(), info, &identity.public_key().to_hex(), NOW)
-                .expect("empareja")
-                .info
-                .id
+            emparejar(&mut host, PermissionSet::standard()).info.id
         };
 
         let host = HostService::open(temp.path()).expect("reabre");

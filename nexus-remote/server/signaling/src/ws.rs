@@ -28,6 +28,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::request::Parts;
@@ -36,8 +37,12 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use nexus_core::device::DeviceRole;
 use nexus_core::protocol::Envelope;
-use nexus_core::protocol::signaling::{AuthRejection, ClientToServer, ServerToClient};
-use nexus_core::{CapabilitySet, DeviceId, DeviceInfo, PermissionSet, SessionId, Timestamp};
+use nexus_core::protocol::signaling::{
+    AuthRejection, ClientToServer, PairingOutcome, ServerToClient,
+};
+use nexus_core::{
+    CapabilitySet, DeviceId, DeviceInfo, PairingId, PermissionSet, SessionId, Timestamp,
+};
 use nexus_security::registry::{AuthRequest, DeviceRegistry};
 use nexus_security::{AuthRole, DevicePublicKey, Nonce, SecurityError};
 use nexus_transport::codec::{MAX_MESSAGE_BYTES, decode_client_message, encode_server_message};
@@ -50,10 +55,18 @@ use crate::state::AppState;
 
 /// Tiempo sin recibir nada tras el cual se cierra la conexion.
 ///
-/// El cliente manda `Ping` de cortesia mucho antes. Un valor generoso evita
-/// cortar a un movil con mala cobertura; que exista evita acumular conexiones
-/// muertas que retengan un host.
+/// Lo que mantiene viva una conexion callada es el latido del servidor
+/// ([`HEARTBEAT`]), al que cualquier cliente WebSocket contesta solo. Un valor
+/// generoso evita cortar a un movil con mala cobertura; que exista evita
+/// acumular conexiones muertas que retengan un host.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Cada cuanto el servidor manda un `ping` de WebSocket.
+///
+/// Lo manda el servidor y no los clientes porque un navegador no puede enviar
+/// marcos de control desde JavaScript, pero si contesta a los que recibe.
+/// Tambien evita que un router intermedio olvide una conexion callada.
+pub const HEARTBEAT: Duration = Duration::from_secs(25);
 
 /// Longitud maxima del texto con que un host rechaza una sesion.
 pub const MAX_REASON_LEN: usize = 160;
@@ -501,34 +514,49 @@ impl Connection {
                 session_id,
                 fingerprint,
                 signature_hex,
-            } => {
-                let flow = self.forward(device_id, session_id, move |from| {
-                    ServerToClient::PeerAuth {
-                        session_id,
-                        device_id: from,
-                        fingerprint,
-                        signature_hex,
-                    }
-                });
-                self.state.shared().audit.record(
-                    now,
-                    AuditEvent::BindingRelayed {
-                        session_id,
-                        from: device_id,
-                    },
-                );
-                flow
-            }
+            } => self.on_peer_auth(device_id, session_id, fingerprint, signature_hex, now),
             ClientToServer::Bye { session_id } => self.on_bye(device_id, session_id, now),
-            ClientToServer::RedeemPairingCode { .. } => self.reply(ServerToClient::Error {
-                code: "pairing_relay_unavailable".to_owned(),
-                message: "este servidor no retransmite codigos de emparejamiento".to_owned(),
-            }),
+            ClientToServer::RequestPairing {
+                host_id,
+                pairing_id,
+            } => self.on_request_pairing(&info, host_id, pairing_id, now),
+            ClientToServer::ResolvePairing {
+                pairing_id,
+                controller_id,
+                outcome,
+            } => self.on_resolve_pairing(device_id, controller_id, pairing_id, outcome, now),
             ClientToServer::Hello { .. } | ClientToServer::AuthProof { .. } => {
                 self.fail("unexpected_message", "la autenticacion ya se completo")
             }
             ClientToServer::Ping => self.reply(ServerToClient::Pong),
         }
+    }
+
+    /// Pasa la firma que ata la sesion al canal cifrado, y deja constancia.
+    fn on_peer_auth(
+        &mut self,
+        device_id: DeviceId,
+        session_id: SessionId,
+        fingerprint: String,
+        signature_hex: String,
+        now: Timestamp,
+    ) -> Flow {
+        let flow = self.forward(device_id, session_id, move |from| {
+            ServerToClient::PeerAuth {
+                session_id,
+                device_id: from,
+                fingerprint,
+                signature_hex,
+            }
+        });
+        self.state.shared().audit.record(
+            now,
+            AuditEvent::BindingRelayed {
+                session_id,
+                from: device_id,
+            },
+        );
+        flow
     }
 
     fn on_register_host(&mut self, device_id: DeviceId, monitor_count: u8, now: Timestamp) -> Flow {
@@ -683,6 +711,128 @@ impl Connection {
         drop(shared);
 
         match relayed {
+            Ok(()) => Flow::Continue,
+            Err(error) => self.hub_error(error),
+        }
+    }
+
+    /// Lleva al host la peticion de un dispositivo que quiere emparejarse.
+    ///
+    /// La clave publica que se reenvia es la que este servidor verifico al
+    /// autenticar, no una que declare el mensaje. Aun asi el host no se fia: su
+    /// huella la compara una persona con la que muestra el dispositivo.
+    fn on_request_pairing(
+        &mut self,
+        info: &DeviceInfo,
+        host_id: DeviceId,
+        pairing_id: PairingId,
+        now: Timestamp,
+    ) -> Flow {
+        let mut shared = self.state.shared();
+        if let Err(SecurityError::RateLimited { retry_after_secs }) =
+            shared.pairings.check(&self.remote, now)
+        {
+            drop(shared);
+            return self.reply(ServerToClient::Error {
+                code: "rate_limited".to_owned(),
+                message: format!(
+                    "demasiadas peticiones rechazadas; espere {retry_after_secs} segundos"
+                ),
+            });
+        }
+
+        let Some(key) = shared
+            .auth
+            .registry()
+            .get(info.id)
+            .map(|record| record.public_key.clone())
+        else {
+            drop(shared);
+            return self.fail("not_authenticated", "la identidad ya no esta registrada");
+        };
+
+        let abierta = shared
+            .hub
+            .open_pairing(info.id, host_id, pairing_id, self.remote.clone())
+            .and_then(|()| {
+                shared.hub.send(
+                    host_id,
+                    ServerToClient::PairingRequested {
+                        pairing_id,
+                        controller: info.clone(),
+                        public_key_hex: key.to_hex(),
+                    },
+                )
+            });
+        match abierta {
+            Ok(()) => {
+                shared.audit.record(
+                    now,
+                    AuditEvent::PairingRequested {
+                        host: host_id,
+                        controller: info.id,
+                        key_fingerprint: key.short_fingerprint(),
+                    },
+                );
+                Flow::Continue
+            }
+            Err(error) => {
+                drop(shared);
+                self.hub_error(error)
+            }
+        }
+    }
+
+    /// Lleva al dispositivo lo que contesto el host.
+    fn on_resolve_pairing(
+        &mut self,
+        host_id: DeviceId,
+        controller_id: DeviceId,
+        pairing_id: PairingId,
+        outcome: PairingOutcome,
+        now: Timestamp,
+    ) -> Flow {
+        let outcome = match outcome {
+            PairingOutcome::Refused { reason } => PairingOutcome::Refused {
+                reason: nexus_core::text::sanitize_line(&reason, MAX_REASON_LEN, "sin motivo"),
+            },
+            aprobado @ PairingOutcome::Approved { .. } => aprobado,
+        };
+        let approved = matches!(outcome, PairingOutcome::Approved { .. });
+
+        let mut shared = self.state.shared();
+        let pending = match shared.hub.close_pairing(host_id, controller_id, pairing_id) {
+            Ok(pending) => pending,
+            Err(error) => {
+                drop(shared);
+                return self.hub_error(error);
+            }
+        };
+
+        if approved {
+            shared.pairings.register_success(&pending.remote);
+        } else {
+            shared.pairings.register_failure(&pending.remote, now);
+        }
+        shared.audit.record(
+            now,
+            AuditEvent::PairingResolved {
+                host: host_id,
+                controller: controller_id,
+                approved,
+            },
+        );
+        let sent = shared.hub.send(
+            controller_id,
+            ServerToClient::PairingResolved {
+                pairing_id,
+                host_id,
+                outcome,
+            },
+        );
+        drop(shared);
+
+        match sent {
             Ok(()) => Flow::Continue,
             Err(error) => self.hub_error(error),
         }
@@ -900,6 +1050,12 @@ async fn connection_loop(socket: WebSocket, state: Arc<AppState>, remote: String
     let (outbound, mut inbox) = mpsc::channel(PEER_QUEUE_DEPTH);
     let mut connection = Connection::new(Arc::clone(&state), remote, outbound, Timestamp::now());
 
+    // La inactividad se mide desde el ultimo marco recibido y no con un plazo
+    // por vuelta: el latido haria empezar ese plazo de nuevo cada vez, y una
+    // conexion muerta no se cerraria nunca.
+    let mut last_seen = tokio::time::Instant::now();
+    let mut heartbeat = tokio::time::interval_at(last_seen + HEARTBEAT, HEARTBEAT);
+
     let reason = loop {
         tokio::select! {
             message = inbox.recv() => {
@@ -910,10 +1066,14 @@ async fn connection_loop(socket: WebSocket, state: Arc<AppState>, remote: String
                     break "no se pudo escribir en el socket";
                 }
             }
-            frame = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => {
-                let Ok(frame) = frame else {
-                    break "inactividad";
-                };
+            _ = heartbeat.tick() => {
+                if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+                    break "no se pudo escribir en el socket";
+                }
+            }
+            () = tokio::time::sleep_until(last_seen + IDLE_TIMEOUT) => break "inactividad",
+            frame = stream.next() => {
+                last_seen = tokio::time::Instant::now();
                 match frame {
                     None | Some(Ok(Message::Close(_))) => break "el cliente cerro",
                     Some(Err(_)) => break "error de socket",
@@ -1735,21 +1895,132 @@ mod tests {
     }
 
     #[test]
-    fn pairing_codes_are_not_relayed_and_it_is_said_clearly() {
+    fn a_pairing_request_reaches_the_host_with_the_verified_key() {
         let state = app_state();
+        let mut host = ready_host(&state);
         let mut controller = ready_controller(&state);
-        controller.send(ClientToServer::RedeemPairingCode {
-            host_id: DeviceId::new(),
-            pairing_id: nexus_core::PairingId::new(),
-            code: "ABCD2345".to_owned(),
-            public_key_hex: controller.identity.public_key().to_hex(),
+        let pairing_id = PairingId::new();
+        controller.send(ClientToServer::RequestPairing {
+            host_id: host.id(),
+            pairing_id,
+        });
+        match host.next() {
+            Some(ServerToClient::PairingRequested {
+                pairing_id: recibido,
+                controller: quien,
+                public_key_hex,
+            }) => {
+                assert_eq!(recibido, pairing_id);
+                assert_eq!(quien.id, controller.id());
+                assert_eq!(public_key_hex, controller.identity.public_key().to_hex());
+            }
+            other => panic!("el host deberia recibir la peticion, llego {other:?}"),
+        }
+
+        host.send(ClientToServer::ResolvePairing {
+            pairing_id,
+            controller_id: controller.id(),
+            outcome: PairingOutcome::Approved {
+                permissions: PermissionSet::view_only(),
+            },
         });
         match controller.next() {
-            Some(ServerToClient::Error { code, .. }) => {
-                assert_eq!(code, "pairing_relay_unavailable");
+            Some(ServerToClient::PairingResolved {
+                host_id, outcome, ..
+            }) => {
+                assert_eq!(host_id, host.id());
+                assert_eq!(
+                    outcome,
+                    PairingOutcome::Approved {
+                        permissions: PermissionSet::view_only()
+                    }
+                );
             }
-            other => panic!("se esperaba un rechazo explicito, llego {other:?}"),
+            other => panic!("el dispositivo deberia enterarse, llego {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_host_cannot_answer_a_pairing_nobody_asked_for() {
+        // Si pudiera, un host cualquiera convenceria a un dispositivo ajeno de
+        // que ya esta emparejado con el.
+        let state = app_state();
+        let mut host = ready_host(&state);
+        let mut controller = ready_controller(&state);
+        let aprobar = |pairing_id| ClientToServer::ResolvePairing {
+            pairing_id,
+            controller_id: controller.id(),
+            outcome: PairingOutcome::Approved {
+                permissions: PermissionSet::full(),
+            },
+        };
+        host.send(aprobar(PairingId::new()));
+        match host.next() {
+            Some(ServerToClient::Error { code, .. }) => assert_eq!(code, "unknown_pairing"),
+            other => panic!("se esperaba un rechazo, llego {other:?}"),
+        }
+        assert!(controller.next().is_none(), "al otro no le llega nada");
+    }
+
+    #[test]
+    fn repeated_refusals_lock_the_origin_out() {
+        let state = app_state();
+        let mut host = ready_host(&state);
+        let mut controller = ready_controller(&state);
+        let pairing_id = PairingId::new();
+        let pedir = ClientToServer::RequestPairing {
+            host_id: host.id(),
+            pairing_id,
+        };
+        for _ in 0..5 {
+            controller.send(pedir.clone());
+            assert!(matches!(
+                host.next(),
+                Some(ServerToClient::PairingRequested { .. })
+            ));
+            host.send(ClientToServer::ResolvePairing {
+                pairing_id,
+                controller_id: controller.id(),
+                outcome: PairingOutcome::Refused {
+                    reason: "no".to_owned(),
+                },
+            });
+            assert!(matches!(
+                controller.next(),
+                Some(ServerToClient::PairingResolved { .. })
+            ));
+        }
+        controller.send(pedir);
+        match controller.next() {
+            Some(ServerToClient::Error { code, .. }) => assert_eq!(code, "rate_limited"),
+            other => panic!("deberia estar bloqueado, llego {other:?}"),
+        }
+        assert!(host.next().is_none(), "y al PC no le llega el aviso");
+    }
+
+    #[test]
+    fn a_waiting_device_learns_that_the_host_left() {
+        let state = app_state();
+        let mut host = ready_host(&state);
+        let mut controller = ready_controller(&state);
+        let pedir = ClientToServer::RequestPairing {
+            host_id: host.id(),
+            pairing_id: PairingId::new(),
+        };
+        controller.send(pedir.clone());
+        controller.send(pedir);
+        match controller.next() {
+            Some(ServerToClient::Error { code, .. }) => assert_eq!(code, "pairing_in_progress"),
+            other => panic!("una segunda peticion no debe pasar, llego {other:?}"),
+        }
+        host.connection.close("prueba", NOW);
+        assert!(matches!(
+            controller.next(),
+            Some(ServerToClient::PairingResolved {
+                outcome: PairingOutcome::Refused { .. },
+                ..
+            })
+        ));
     }
 
     #[test]

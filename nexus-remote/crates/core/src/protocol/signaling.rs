@@ -94,6 +94,22 @@ pub enum AuthRejection {
     ProtocolMismatch,
 }
 
+/// Como acabo una peticion de emparejamiento.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "result")]
+pub enum PairingOutcome {
+    /// El dispositivo ya esta autorizado.
+    Approved {
+        /// Permisos concedidos.
+        permissions: PermissionSet,
+    },
+    /// No se autorizo.
+    Refused {
+        /// Texto informativo para la persona.
+        reason: String,
+    },
+}
+
 /// Mensajes que el dispositivo envia al servidor de senalizacion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
@@ -198,23 +214,25 @@ pub enum ClientToServer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sdp_mid: Option<String>,
     },
-    /// Canje de un codigo de emparejamiento temporal.
+    /// Un dispositivo pide al host que lo autorice.
     ///
-    /// **El servidor rechaza este mensaje a dia de hoy.** Ver
-    /// `docs/architecture/ADR-0010-emparejamiento-por-red.md`: el codigo tiene
-    /// unos 40 bits de entropia y, tal como esta definido este mensaje,
-    /// viajaria en claro por el servidor, que es justo a quien el diseno no
-    /// concede confianza. El mensaje se conserva porque el canje si ocurre en
-    /// la red local, y para no cambiar el protocolo cuando se implemente.
-    RedeemPairingCode {
-        /// Host contra el que se canjea, tomado de la invitacion.
+    /// No lleva ningun secreto, asi que da igual que el servidor lo lea. Lo que
+    /// autoriza es una persona comparando la huella de la clave en las dos
+    /// pantallas; ver `docs/architecture/ADR-0010-emparejamiento-por-red.md`.
+    RequestPairing {
+        /// Host que tiene que autorizarlo, tomado de la invitacion.
         host_id: DeviceId,
-        /// Intento de emparejamiento al que corresponde.
+        /// Emparejamiento abierto en el host, tomado de la invitacion.
         pairing_id: PairingId,
-        /// Codigo mostrado por el host.
-        code: String,
-        /// Clave publica Ed25519 del nuevo dispositivo, en hexadecimal.
-        public_key_hex: String,
+    },
+    /// El host contesta a una peticion de emparejamiento.
+    ResolvePairing {
+        /// Emparejamiento al que corresponde.
+        pairing_id: PairingId,
+        /// Dispositivo que lo pidio.
+        controller_id: DeviceId,
+        /// Permisos concedidos, o el motivo por el que no se autoriza.
+        outcome: PairingOutcome,
     },
     /// Cierre ordenado de una sesion.
     Bye {
@@ -335,14 +353,27 @@ pub enum ServerToClient {
         /// Sesion afectada.
         session_id: SessionId,
     },
-    /// Emparejamiento completado: el dispositivo ya esta autorizado.
-    PairingCompleted {
-        /// Intento de emparejamiento.
+    /// Un dispositivo pide que este host lo autorice (mensaje hacia el host).
+    PairingRequested {
+        /// Emparejamiento abierto al que dice corresponder.
         pairing_id: PairingId,
-        /// Host con el que quedo emparejado.
+        /// Dispositivo que lo pide. Lo declara el: no es de confianza.
+        controller: DeviceInfo,
+        /// Clave publica del dispositivo **segun el servidor**, en hexadecimal.
+        ///
+        /// Un servidor manipulado podria poner aqui la suya. Por eso el host
+        /// ensena su huella y una persona la compara con la que muestra el
+        /// dispositivo antes de autorizar nada.
+        public_key_hex: String,
+    },
+    /// El host contesto a la peticion de emparejamiento.
+    PairingResolved {
+        /// Emparejamiento al que corresponde.
+        pairing_id: PairingId,
+        /// Host que contesta.
         host_id: DeviceId,
-        /// Permisos concedidos.
-        permissions: PermissionSet,
+        /// Permisos concedidos, o el motivo por el que no se autorizo.
+        outcome: PairingOutcome,
     },
     /// Error de protocolo o de aplicacion.
     Error {
@@ -436,11 +467,16 @@ mod tests {
                 candidate: "candidate:1 1 UDP 1 192.0.2.1 3478 typ host".to_owned(),
                 sdp_mid: Some("0".to_owned()),
             },
-            ClientToServer::RedeemPairingCode {
+            ClientToServer::RequestPairing {
                 host_id: DeviceId::new(),
                 pairing_id: PairingId::new(),
-                code: "483921".to_owned(),
-                public_key_hex: "cd".repeat(32),
+            },
+            ClientToServer::ResolvePairing {
+                pairing_id: PairingId::new(),
+                controller_id: DeviceId::new(),
+                outcome: PairingOutcome::Refused {
+                    reason: "la huella no coincide".to_owned(),
+                },
             },
             ClientToServer::Bye { session_id },
             ClientToServer::Ping,
@@ -495,10 +531,17 @@ mod tests {
                 reason: "ocupado".to_owned(),
             },
             ServerToClient::PeerGone { session_id },
-            ServerToClient::PairingCompleted {
+            ServerToClient::PairingRequested {
+                pairing_id: PairingId::new(),
+                controller: device(),
+                public_key_hex: "cd".repeat(32),
+            },
+            ServerToClient::PairingResolved {
                 pairing_id: PairingId::new(),
                 host_id: DeviceId::new(),
-                permissions: PermissionSet::standard(),
+                outcome: PairingOutcome::Approved {
+                    permissions: PermissionSet::standard(),
+                },
             },
             ServerToClient::Error {
                 code: "bad_request".to_owned(),
@@ -536,15 +579,17 @@ mod tests {
     }
 
     #[test]
-    fn pairing_completion_does_not_carry_a_server_supplied_host_key() {
+    fn pairing_resolution_does_not_carry_a_server_supplied_host_key() {
         // La clave publica del host llega al controlador en la invitacion, que
         // viaja fuera de banda. Si llegase en este mensaje, el controlador
         // estaria confiando en el servidor para saber con quien habla, y la
         // autenticacion mutua posterior no demostraria nada.
-        let raw = serde_json::to_string(&ServerToClient::PairingCompleted {
+        let raw = serde_json::to_string(&ServerToClient::PairingResolved {
             pairing_id: PairingId::new(),
             host_id: DeviceId::new(),
-            permissions: PermissionSet::standard(),
+            outcome: PairingOutcome::Approved {
+                permissions: PermissionSet::standard(),
+            },
         })
         .expect("serializa");
         assert!(

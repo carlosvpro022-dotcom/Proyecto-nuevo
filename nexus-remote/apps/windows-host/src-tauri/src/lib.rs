@@ -7,8 +7,10 @@
 //!
 //! - Identidad criptografica propia, persistente entre arranques
 //!   ([`identity`]).
-//! - Emparejamiento por codigo temporal y QR, con limite de intentos y
-//!   caducidad ([`host`]).
+//! - Emparejamiento por QR, con la huella comparada y aprobada por una persona
+//!   en el PC ([`host`]).
+//! - Aceptar o no cada sesion de un dispositivo sin acceso desatendido
+//!   ([`door`]).
 //! - Lista blanca de dispositivos en `SQLite`, con permisos por dispositivo,
 //!   revocacion e historial de sesiones ([`store`]).
 //! - Autenticacion mutua de un dispositivo ya emparejado contra esa lista.
@@ -29,6 +31,7 @@
 pub mod admission;
 pub mod commands;
 pub mod confirmation;
+pub mod door;
 pub mod error;
 pub mod files;
 pub mod host;
@@ -85,6 +88,10 @@ pub fn run() {
             commands::open_pairing,
             commands::current_pairing,
             commands::cancel_pairing,
+            commands::pending_requests,
+            commands::approve_pairing,
+            commands::refuse_pairing,
+            commands::answer_session,
             commands::revoke_device,
             commands::delete_device,
             commands::set_device_profile,

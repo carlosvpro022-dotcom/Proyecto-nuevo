@@ -35,6 +35,11 @@ pub struct Shared {
     /// este frena a quien prueba identificadores distintos desde el mismo
     /// sitio, y aquel a quien insiste contra un dispositivo concreto.
     pub origins: AttemptLimiter,
+    /// Limite de peticiones de emparejamiento rechazadas, por origen.
+    ///
+    /// Un emparejamiento lo aprueba una persona, asi que insistir no adivina
+    /// nada; lo que se evita es que alguien llene de avisos la pantalla del PC.
+    pub pairings: AttemptLimiter,
 }
 
 impl Shared {
@@ -42,6 +47,7 @@ impl Shared {
     pub fn prune(&mut self, now: Timestamp) {
         self.auth.prune(now);
         self.origins.prune(now);
+        self.pairings.prune(now);
     }
 }
 
@@ -66,6 +72,7 @@ impl AppState {
                 auth: Authenticator::new(store),
                 audit: AuditLog::new(),
                 origins: AttemptLimiter::new(RateLimitPolicy::device_auth()),
+                pairings: AttemptLimiter::new(RateLimitPolicy::pairing()),
             }),
             config,
         }

@@ -1,7 +1,7 @@
 //! Limite de intentos de autenticacion.
 //!
-//! Un codigo de emparejamiento o una clave filtrada valen poco si quien los
-//! prueba solo puede intentarlo unas pocas veces. Este modulo implementa
+//! Quien prueba claves o pide emparejarse una y otra vez vale poco si solo
+//! puede intentarlo unas pocas veces. Este modulo implementa
 //! bloqueo progresivo por clave (identificador de dispositivo o direccion de
 //! origen): cada tanda de fallos duplica la espera, hasta un tope.
 //!
@@ -30,10 +30,10 @@ pub struct RateLimitPolicy {
 }
 
 impl RateLimitPolicy {
-    /// Politica estricta para el canje de codigos de emparejamiento.
+    /// Politica estricta para las peticiones de emparejamiento.
     ///
-    /// Un codigo tiene menos entropia que una clave, asi que se le da menos
-    /// margen: cinco fallos y bloqueo creciente desde cinco minutos.
+    /// Cada peticion interrumpe a una persona, asi que se da poco margen: cinco
+    /// rechazos y bloqueo creciente desde cinco minutos.
     #[must_use]
     pub const fn pairing() -> Self {
         Self {

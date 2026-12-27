@@ -3,8 +3,8 @@
 # Caddy obtiene y renueva los certificados de Let's Encrypt solo, siempre que
 # el dominio apunte a esta maquina y los puertos 80 y 443 esten abiertos.
 #
-# Lo unico que se publica es el canal de senalizacion. No hay ninguna interfaz
-# administrativa expuesta.
+# Se publican el canal de senalizacion y la pagina del cliente web. No hay
+# ninguna interfaz administrativa expuesta.
 
 {
 	email {$NEXUS_ACME_EMAIL}
@@ -16,8 +16,7 @@
 {$NEXUS_DOMAIN} {
 	encode zstd gzip
 
-	# Cabeceras de seguridad. El servicio no sirve paginas, pero si alguien
-	# apunta un navegador aqui conviene que no interprete nada.
+	# Cabeceras de seguridad para todo lo que se sirve.
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
@@ -45,8 +44,18 @@
 		reverse_proxy signaling:8443
 	}
 
-	# Cualquier otra ruta no existe. No se revela que hay detras.
+	# La pagina del cliente web. Quien la abre no obtiene ningun acceso: lo que
+	# autoriza a un dispositivo es que alguien lo apruebe en el PC.
+	#
+	# La politica de contenido solo deja ejecutar el codigo de este servidor y
+	# hablar con este servidor. El estilo va dentro de la propia pagina.
 	handle {
-		respond "Not Found" 404
+		root * /srv
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://{$NEXUS_DOMAIN}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		# Los archivos de `assets` llevan su huella en el nombre; la pagina no, y
+		# un telefono que guardara una vieja se quedaria sin las correcciones.
+		header ?Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
 	}
 }

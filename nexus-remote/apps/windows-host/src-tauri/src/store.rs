@@ -7,8 +7,8 @@
 //!
 //! - **La clave privada del host.** Vive en un archivo aparte con permisos
 //!   restringidos (ver [`crate::identity`]), no en la base de datos.
-//! - **Los codigos de emparejamiento en claro.** Solo se guarda su derivacion
-//!   Argon2id, y unicamente mientras el emparejamiento esta abierto.
+//! - **El emparejamiento abierto.** Vive en memoria y muere con el programa: lo
+//!   que se guarda es el dispositivo, cuando alguien ya lo autorizo.
 //!
 //! El esquema se versiona con `PRAGMA user_version`, de modo que una version
 //! futura pueda migrar sin perder los dispositivos ya emparejados.
@@ -415,17 +415,17 @@ impl DeviceRegistry for Store {
 
     fn upsert(&mut self, device_id: DeviceId, record: DeviceRecord) -> SecurityResult<()> {
         self.save_device(device_id, &record)
-            .map_err(|e| SecurityError::HashFailure(e.to_string()))
+            .map_err(|e| SecurityError::Registry(e.to_string()))
     }
 
     fn revoke(&mut self, device_id: DeviceId, now: Timestamp) -> SecurityResult<bool> {
         Store::revoke_device(self, device_id, now)
-            .map_err(|e| SecurityError::HashFailure(e.to_string()))
+            .map_err(|e| SecurityError::Registry(e.to_string()))
     }
 
     fn touch(&mut self, device_id: DeviceId, now: Timestamp) -> SecurityResult<()> {
         self.touch_device(device_id, now)
-            .map_err(|e| SecurityError::HashFailure(e.to_string()))
+            .map_err(|e| SecurityError::Registry(e.to_string()))
     }
 
     fn list(&self) -> Vec<(DeviceId, DeviceRecord)> {

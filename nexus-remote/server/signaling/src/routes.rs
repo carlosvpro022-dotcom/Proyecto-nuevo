@@ -54,11 +54,11 @@ pub struct ServiceInfo {
     /// Se publican a proposito: un cliente puede comprobar que le falta algo
     /// antes de intentarlo, en lugar de descubrirlo con un `404` opaco.
     pub pending_endpoints: Vec<&'static str>,
-    /// Si el servidor retransmite codigos de emparejamiento.
+    /// Si el servidor lleva peticiones de emparejamiento hasta el host.
     ///
-    /// Hoy es `false`, y el canal rechaza esos mensajes. El motivo esta en
+    /// Solo las lleva: quien autoriza es una persona delante del PC. Ver
     /// `docs/architecture/ADR-0010-emparejamiento-por-red.md`.
-    pub pairing_relay: bool,
+    pub pairing_requests: bool,
 }
 
 /// Construye el enrutador del servicio.
@@ -90,7 +90,7 @@ async fn info(State(state): State<Arc<AppState>>) -> impl IntoResponse {
             min_protocol_version: nexus_core::MIN_SUPPORTED_PROTOCOL,
             relay_configured: !state.config.turn_urls.is_empty(),
             pending_endpoints: vec![],
-            pairing_relay: false,
+            pairing_requests: true,
         }),
     )
 }
@@ -164,11 +164,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn info_declares_that_pairing_is_not_relayed() {
-        // El canal rechaza los codigos de emparejamiento, y lo dice de
-        // antemano en lugar de dejar que el cliente lo descubra al fallar.
+    async fn info_declares_that_pairing_requests_are_carried() {
         let (_, body) = get_json("/v1/info").await;
-        assert_eq!(body["pairing_relay"], false);
+        assert_eq!(body["pairing_requests"], true);
     }
 
     #[tokio::test]

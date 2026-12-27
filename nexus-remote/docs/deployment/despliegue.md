@@ -4,10 +4,13 @@ Esta guía describe cómo poner en marcha el servidor propio: señalización, ST
 y TURN. Sin él, los dispositivos solo se encontrarían dentro de la misma red
 local.
 
-> **Estado:** los archivos de despliegue están escritos y `docker compose
-> config` los valida, pero **este despliegue todavía no se ha ejecutado**. El
-> entorno donde se desarrolló no tiene demonio de Docker. Trate esta guía como
-> el procedimiento previsto, no como un procedimiento verificado.
+> **Estado (2026-12-27):** los tres servicios se han construido y arrancado en una
+> máquina de desarrollo con el dominio `localhost`. Un navegador abrió la página
+> por HTTPS y se autenticó a través del proxy, y Coturn retransmitió con las
+> credenciales temporales por el 3478 y por TLS en el 5349, y rechazó una
+> contraseña mala. **Lo que falta comprobar** es lo que solo existe en un servidor
+> de verdad: el certificado de Let's Encrypt, el cortafuegos y dos redes
+> distintas.
 
 ## 1. Lo que hace falta antes de empezar
 
@@ -27,7 +30,7 @@ direcciones IP, y sin TLS la señalización iría en claro.
 | Puerto | Protocolo | Servicio | Por qué |
 | --- | --- | --- | --- |
 | 80 | TCP | Caddy | Validación de Let's Encrypt. Solo eso. |
-| 443 | TCP | Caddy | Señalización sobre WSS. |
+| 443 | TCP | Caddy | Señalización sobre WSS y la página del cliente web. |
 | 3478 | UDP y TCP | Coturn | STUN y TURN sin cifrar. |
 | 5349 | TCP | Coturn | TURN sobre TLS. Atraviesa redes que solo dejan salir por puertos de TLS. |
 | 49160–49200 | UDP | Coturn | Retransmisión de medios. |
@@ -84,9 +87,10 @@ Todas las variables están documentadas una a una en `.env.example`.
 Caddy los obtiene y renueva solo, siempre que el dominio apunte a la máquina y
 el puerto 80 esté abierto. No hay que hacer nada.
 
-Coturn necesita esos mismos certificados para servir TURNS en el 5349. El
-`compose.yaml` comparte el volumen de Caddy, pero **Coturn no recarga los
-certificados al renovarse**: hay que reiniciarlo. Añada una tarea mensual:
+Coturn necesita esos mismos certificados para servir TURNS en el 5349. Los copia
+él al arrancar, y la primera vez espera hasta 90 segundos a que Caddy los
+consiga. Pero **no los recarga cuando se renuevan**: hay que reiniciarlo. Añada
+una tarea mensual:
 
 ```cron
 0 4 1 * * cd /ruta/a/nexus-remote/infrastructure/docker && docker compose restart coturn
@@ -106,11 +110,6 @@ docker compose config > /dev/null && echo "compose correcto"
 docker compose run --rm --entrypoint caddy caddy \
   validate --adapter caddyfile --config /etc/caddy/Caddyfile
 ```
-
-> La segunda hay que ejecutarla en su servidor: en el entorno donde se
-> desarrolla este proyecto no hay un Caddy con el que comprobarlo, de modo que
-> el `Caddyfile` **no está validado**. Si da un error de sintaxis, dígamelo con
-> el texto exacto.
 
 Y ya:
 
@@ -135,10 +134,12 @@ curl https://nexus.midominio.com/v1/info
 Fíjese en dos campos de `/v1/info`:
 
 - `pending_endpoints` debe estar vacío. El canal `/v1/signaling` ya existe.
-- `pairing_relay` es `false` a propósito: este servidor no retransmite códigos
-  de emparejamiento, y el motivo está en
-  [ADR-0010](../architecture/ADR-0010-emparejamiento-por-red.md). Todavía
-  no hay ningún camino para emparejar un dispositivo nuevo.
+- `pairing_requests` debe ser `true`: el servidor pasa al PC las peticiones de los
+  dispositivos nuevos. Quien autoriza es una persona en el PC
+  ([ADR-0010](../architecture/ADR-0010-emparejamiento-por-red.md)).
+
+**La página.** Abra `https://nexus.midominio.com/` en el navegador: debe salir
+NEXUS REMOTE. Es lo que abre el iPhone al escanear el QR.
 
 **Que el canal de señalización acepta conexiones.** No basta con que responda
 `/v1/info`: hay que comprobar la mejora a WebSocket a través del proxy.
@@ -232,7 +233,7 @@ docker compose logs --tail 200 signaling
 docker compose logs --tail 200 coturn
 
 # Actualizar tras cambios en el código
-git pull && docker compose build signaling && docker compose up -d
+git pull && docker compose build && docker compose up -d
 
 # Copia de seguridad: lo único que hay que guardar es .env.
 # Todo lo demás se reconstruye desde el repositorio.
@@ -246,7 +247,7 @@ git pull && docker compose build signaling && docker compose up -d
 | `signaling` no arranca | Falta una variable obligatoria. El registro dice cuál y el proceso termina con código 1. |
 | No aparecen candidatos `relay` | Rango UDP cerrado, `NEXUS_EXTERNAL_IP` sin rellenar detrás de NAT, o el secreto no coincide entre los dos servicios. |
 | Funciona en la red local pero no desde fuera | Es el síntoma clásico de TURN mal configurado. Repita el paso 6. |
-| TURNS falla pero TURN funciona | Coturn no ve los certificados, o no se reinició tras una renovación. |
+| TURNS falla pero TURN funciona | Coturn arrancó antes de que Caddy tuviera el certificado (lo avisa en `docker compose logs coturn`), o no se reinició tras una renovación. |
 
 ## 10. Notas de seguridad del despliegue
 

@@ -124,6 +124,15 @@ Cree una carpeta, por ejemplo `C:\NexusRemote\servidor`, y ponga dentro:
 - **`caddy.exe`**, que se descarga de <https://caddyserver.com/download>
   (elija Windows / amd64).
 
+- **La carpeta `web`**, con la página que abrirá el iPhone. Sale de compilar el
+  cliente web y copiar el resultado:
+  ```powershell
+  cd apps\web-client
+  npm ci
+  npm run build
+  Copy-Item -Recurse dist C:\NexusRemote\servidor\web
+  ```
+
 ### El archivo `Caddyfile`
 
 En la misma carpeta, cree un archivo llamado `Caddyfile` **sin extensión**:
@@ -156,13 +165,20 @@ micasa.duckdns.org {
 		reverse_proxy 127.0.0.1:8443
 	}
 
+	# La pagina del iPhone. Solo puede ejecutar su propio codigo y hablar con
+	# este servidor.
 	handle {
-		respond "Not Found" 404
+		root * web
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://micasa.duckdns.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header ?Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		file_server
 	}
 }
 ```
 
-Cambie `micasa.duckdns.org` por su nombre y el correo por el suyo.
+Cambie `micasa.duckdns.org` por su nombre **en los dos sitios** y el correo por
+el suyo.
 
 ### El archivo `arrancar.bat`
 
@@ -237,7 +253,9 @@ dirección privada, que desde internet no lleva a ninguna parte.
 Pulse **Probar conexión** y pegue el testigo de alta. Debe decir *Conectado y
 disponible*. Avisará de que no hay relay TURN: en este montaje es correcto.
 
-Después, en el **Panel**, pulse **Empezar a atender**.
+Después, en el **Panel**, pulse **Empezar a atender**, y siga con el [paso 6 de la
+lista de pruebas](probar-en-windows.md#6-emparejar-el-iphone-y-conectarse) para
+emparejar el iPhone.
 
 ---
 

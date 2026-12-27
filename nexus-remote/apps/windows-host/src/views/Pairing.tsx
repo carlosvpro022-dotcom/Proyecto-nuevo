@@ -1,8 +1,9 @@
 /**
  * Conexion remota: emparejar un dispositivo nuevo.
  *
- * Es la pantalla que convierte un iPhone o un iPad desconocido en un
- * dispositivo autorizado. El codigo se muestra aqui y caduca solo.
+ * Aqui se abre el emparejamiento y se ensena el QR. Lo que autoriza al
+ * dispositivo no es el QR: es comparar la huella en el aviso que sale cuando el
+ * dispositivo pide permiso (ver `App.tsx`).
  */
 
 import { useEffect, useState } from "react";
@@ -34,12 +35,17 @@ const PROFILES: { value: PermissionProfile; label: string; detail: string }[] = 
 export function Pairing({
   summary,
   pairing,
+  available,
+  onGoToDashboard,
   onOpen,
   onCancel,
   busy,
 }: {
   summary: HostSummary;
   pairing: PairingView | null;
+  /** Si este PC esta conectado al servidor y puede recibir peticiones. */
+  available: boolean;
+  onGoToDashboard: () => void;
   onOpen: (profile: PermissionProfile, unattended: boolean) => void;
   onCancel: () => void;
   busy: boolean;
@@ -48,16 +54,19 @@ export function Pairing({
   const [unattended, setUnattended] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [remaining, setRemaining] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const link = pairing?.link ?? null;
 
-  // El QR se genera desde el contenido que entrega el backend. Si falla, se
-  // muestra el codigo escrito: nunca se deja la pantalla sin forma de emparejar.
+  // Depende del enlace y no del objeto: el panel recarga sus datos cada pocos
+  // segundos y el QR parpadearia. Si falla, queda el boton de copiar.
   useEffect(() => {
-    if (!pairing) {
+    setCopied(false);
+    if (!link) {
       setQrDataUrl(null);
       return;
     }
     let cancelled = false;
-    QRCode.toDataURL(pairing.qrPayload, {
+    QRCode.toDataURL(link, {
       errorCorrectionLevel: "M",
       margin: 1,
       width: 368,
@@ -72,7 +81,7 @@ export function Pairing({
     return () => {
       cancelled = true;
     };
-  }, [pairing]);
+  }, [link]);
 
   // Cuenta atras hasta la caducidad, recalculada desde el reloj para que no se
   // desvie si la pestana se queda en segundo plano.
@@ -95,16 +104,25 @@ export function Pairing({
     <div className="stack">
       {!summary.signalingUrl && (
         <Notice tone="warn">
-          El codigo se puede generar, pero el dispositivo no podra conectarse hasta
-          que configure la URL del servidor de senalizacion en{" "}
-          <em>Configuracion</em>.
+          Configure primero la direccion de su servidor en <em>Configuracion</em>: el
+          dispositivo pide permiso a traves de el.
+        </Notice>
+      )}
+
+      {summary.signalingUrl && !available && (
+        <Notice tone="warn">
+          Este PC no esta conectado al servidor, asi que no recibira la peticion del
+          dispositivo.{" "}
+          <button type="button" className="btn" onClick={onGoToDashboard}>
+            Ir a Atender sesiones
+          </button>
         </Notice>
       )}
 
       {pairing && !expired ? (
         <Card
-          title="Codigo de emparejamiento activo"
-          hint="Introduzcalo en la aplicacion del iPhone o iPad, o escanee el codigo QR."
+          title="Esperando al dispositivo"
+          hint="Escanee el codigo con la camara del iPhone o iPad y abra el enlace."
           actions={
             <>
               <Pill tone={remaining < 60 ? "warn" : "accent"}>
@@ -125,32 +143,42 @@ export function Pairing({
           }
         >
           <div className="row" style={{ gap: "var(--space-6)", alignItems: "flex-start" }}>
-            <div className="field" style={{ gap: "var(--space-4)" }}>
-              <div className="code-display" aria-label="Codigo de emparejamiento">
-                {pairing.code}
+            <div className="field" style={{ gap: "var(--space-4)", maxWidth: 420 }}>
+              <ol style={{ margin: 0, paddingLeft: "1.2em", lineHeight: 1.7 }}>
+                <li>Escanee el codigo y abra el enlace en el dispositivo.</li>
+                <li>El dispositivo muestra una huella y aqui aparece un aviso.</li>
+                <li>Si las dos huellas son identicas, autoricelo en este PC.</li>
+              </ol>
+              <div>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    void navigator.clipboard
+                      .writeText(pairing.link)
+                      .then(() => setCopied(true))
+                      .catch(() => setCopied(false))
+                  }
+                >
+                  {copied ? "Enlace copiado" : "Copiar el enlace"}
+                </button>
               </div>
               <div className="field__hint">
-                Intentos restantes: {pairing.remainingAttempts}. Tras agotarlos el
-                codigo deja de valer y hay que generar otro.
-              </div>
-              <div className="field__hint">
-                Compruebe que el dispositivo muestra esta huella:{" "}
-                <span className="mono" style={{ color: "var(--accent-bright)" }}>
-                  {summary.fingerprint}
-                </span>
+                Tener el enlace no autoriza a nadie: solo permite pedirlo.
               </div>
             </div>
 
             {qrDataUrl ? (
               <div className="field" style={{ alignItems: "center" }}>
                 <div className="qr">
-                  <img src={qrDataUrl} alt="Codigo QR con la invitacion de emparejamiento" />
+                  <img src={qrDataUrl} alt="Codigo QR con el enlace de emparejamiento" />
                 </div>
                 <div className="field__hint">Escanear desde la camara del dispositivo</div>
               </div>
             ) : (
               <Notice>
-                No se pudo generar el codigo QR. Introduzca el codigo a mano.
+                No se pudo generar el codigo QR. Copie el enlace y abralo en el
+                dispositivo.
               </Notice>
             )}
           </div>
@@ -162,7 +190,7 @@ export function Pairing({
         >
           {expired && (
             <Notice tone="warn">
-              El codigo anterior caduco sin usarse. Genere otro.
+              Se agoto el tiempo sin emparejar ningun dispositivo. Vuelva a empezar.
             </Notice>
           )}
 
@@ -233,12 +261,12 @@ export function Pairing({
               type="button"
               className="btn btn--primary"
               onClick={() => onOpen(profile, unattended)}
-              disabled={busy}
+              disabled={busy || !summary.signalingUrl}
             >
-              Generar codigo
+              Empezar
             </button>
             <span className="field__hint">
-              El codigo es valido 5 minutos y de un solo uso.
+              Durante 5 minutos, un dispositivo podra pedir permiso.
             </span>
           </div>
         </Card>

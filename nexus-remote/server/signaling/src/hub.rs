@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 
 use nexus_core::device::DeviceRole;
-use nexus_core::protocol::signaling::ServerToClient;
-use nexus_core::{DeviceId, DeviceInfo, SessionId, Timestamp};
+use nexus_core::protocol::signaling::{PairingOutcome, ServerToClient};
+use nexus_core::{DeviceId, DeviceInfo, PairingId, SessionId, Timestamp};
 use tokio::sync::mpsc;
 
 /// Mensajes que caben en la cola de salida de un cliente.
@@ -55,6 +55,10 @@ pub enum HubError {
     TooManySessions,
     /// La operacion corresponde a un host y la pide un controlador, o al revés.
     WrongRole,
+    /// Este dispositivo ya tiene una peticion de emparejamiento sin contestar.
+    PairingInProgress,
+    /// Nadie pidio el emparejamiento que se intenta contestar.
+    UnknownPairing,
 }
 
 impl HubError {
@@ -71,6 +75,8 @@ impl HubError {
             Self::PeerOverloaded => "peer_overloaded",
             Self::TooManySessions => "too_many_sessions",
             Self::WrongRole => "wrong_role",
+            Self::PairingInProgress => "pairing_in_progress",
+            Self::UnknownPairing => "unknown_pairing",
         }
     }
 
@@ -90,6 +96,8 @@ impl HubError {
             Self::PeerOverloaded => "el otro extremo no responde",
             Self::TooManySessions => "el servidor esta al limite de sesiones",
             Self::WrongRole => "la operacion no corresponde a este dispositivo",
+            Self::PairingInProgress => "ya hay una peticion esperando respuesta en el equipo",
+            Self::UnknownPairing => "no hay ninguna peticion de emparejamiento que contestar",
         }
     }
 }
@@ -183,11 +191,28 @@ struct Peer {
     session: Option<SessionId>,
 }
 
+/// Peticion de emparejamiento que un host todavia no contesto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingPairing {
+    /// Host que tiene que contestar.
+    pub host: DeviceId,
+    /// Emparejamiento al que dice corresponder.
+    pub pairing_id: PairingId,
+    /// Origen de quien lo pidio, para el limite de intentos.
+    pub remote: String,
+}
+
 /// Registro de pares conectados y sesiones.
 #[derive(Debug)]
 pub struct Hub {
     peers: HashMap<DeviceId, Peer>,
     sessions: HashMap<SessionId, SessionEntry>,
+    /// Peticiones de emparejamiento sin contestar, una por controlador.
+    ///
+    /// Se guardan para que un host solo pueda contestar a quien le pregunto:
+    /// sin esto, un host cualquiera podria decirle a un controlador ajeno que
+    /// ya esta emparejado.
+    pairings: HashMap<DeviceId, PendingPairing>,
     max_sessions: usize,
     next_token: u64,
 }
@@ -205,6 +230,7 @@ impl Hub {
         Self {
             peers: HashMap::new(),
             sessions: HashMap::new(),
+            pairings: HashMap::new(),
             max_sessions,
             next_token: 1,
         }
@@ -323,6 +349,8 @@ impl Hub {
             return Vec::new();
         };
 
+        self.forget_pairings_of(device_id);
+
         let affected: Vec<SessionId> = peer.session.into_iter().collect();
         for session_id in &affected {
             if let Some(entry) = self.sessions.remove(session_id)
@@ -340,6 +368,98 @@ impl Hub {
             }
         }
         affected
+    }
+
+    /// Olvida las peticiones de emparejamiento de quien se desconecta.
+    ///
+    /// Si es un host, se avisa a quien estuviera esperando: dejarlo mirando una
+    /// huella que ya nadie va a comparar seria peor que decirselo.
+    fn forget_pairings_of(&mut self, device_id: DeviceId) {
+        self.pairings.remove(&device_id);
+
+        let huerfanas: Vec<(DeviceId, PairingId)> = self
+            .pairings
+            .iter()
+            .filter(|(_, pending)| pending.host == device_id)
+            .map(|(controller, pending)| (*controller, pending.pairing_id))
+            .collect();
+        for (controller, pairing_id) in huerfanas {
+            self.pairings.remove(&controller);
+            self.notify(
+                controller,
+                ServerToClient::PairingResolved {
+                    pairing_id,
+                    host_id: device_id,
+                    outcome: PairingOutcome::Refused {
+                        reason: "el equipo se desconecto antes de contestar".to_owned(),
+                    },
+                },
+            );
+        }
+    }
+
+    /// Anota que un controlador pide a un host que lo autorice.
+    ///
+    /// El servidor no decide nada: ni si el emparejamiento existe, ni si la
+    /// persona aprobara. Solo comprueba que hay a quien preguntar.
+    ///
+    /// # Errors
+    ///
+    /// - [`HubError::WrongRole`] si quien lo pide no es un controlador.
+    /// - [`HubError::PairingInProgress`] si ya tiene otra sin contestar.
+    /// - [`HubError::HostUnavailable`] si el host no esta disponible.
+    pub fn open_pairing(
+        &mut self,
+        controller: DeviceId,
+        host: DeviceId,
+        pairing_id: PairingId,
+        remote: String,
+    ) -> Result<(), HubError> {
+        let peer = self
+            .peers
+            .get(&controller)
+            .ok_or(HubError::HostUnavailable)?;
+        if peer.info.role != DeviceRole::Controller {
+            return Err(HubError::WrongRole);
+        }
+        if self.pairings.contains_key(&controller) {
+            return Err(HubError::PairingInProgress);
+        }
+        let host_peer = self.peers.get(&host).ok_or(HubError::HostUnavailable)?;
+        if host_peer.info.role != DeviceRole::Host || host_peer.announced_monitors.is_none() {
+            return Err(HubError::HostUnavailable);
+        }
+
+        self.pairings.insert(
+            controller,
+            PendingPairing {
+                host,
+                pairing_id,
+                remote,
+            },
+        );
+        Ok(())
+    }
+
+    /// Cierra una peticion de emparejamiento que el host contesta.
+    ///
+    /// # Errors
+    ///
+    /// [`HubError::UnknownPairing`] si ese controlador no se la habia pedido a
+    /// ese host, con ese mismo emparejamiento.
+    pub fn close_pairing(
+        &mut self,
+        host: DeviceId,
+        controller: DeviceId,
+        pairing_id: PairingId,
+    ) -> Result<PendingPairing, HubError> {
+        match self.pairings.get(&controller) {
+            Some(pending) if pending.host == host && pending.pairing_id == pairing_id => self
+                .pairings
+                .remove(&controller)
+                .ok_or(HubError::UnknownPairing),
+            _ => Err(HubError::UnknownPairing),
+        }
     }
 
     /// Declara un host disponible para recibir sesiones.

@@ -7,8 +7,8 @@
 # Tres servicios:
 #
 #   caddy      Proxy inverso. Es lo unico expuesto al 80 y al 443. Obtiene y
-#              renueva los certificados TLS solo, y termina el WebSocket de
-#              senalizacion.
+#              renueva los certificados TLS solo, termina el WebSocket de
+#              senalizacion y sirve la pagina del cliente web.
 #   signaling  El servidor propio. No se publica ningun puerto: solo lo alcanza
 #              Caddy por la red interna.
 #   coturn     STUN y TURN. Necesita puertos propios y red de host para poder
@@ -21,7 +21,9 @@ name: nexus-remote
 
 services:
   caddy:
-    image: caddy:2.10-alpine
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.web
     restart: unless-stopped
     ports:
       - "80:80"
@@ -30,8 +32,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-      # Los certificados se comparten con Coturn, que los necesita para TURNS.
-      - caddy_data:/certificates:ro
     environment:
       NEXUS_DOMAIN: ${NEXUS_DOMAIN:?falta NEXUS_DOMAIN}
       NEXUS_ACME_EMAIL: ${NEXUS_ACME_EMAIL:?falta NEXUS_ACME_EMAIL}
@@ -77,11 +77,13 @@ services:
     # utiles. Con la red puenteada de Docker anunciaria la IP del contenedor,
     # que no sirve desde Internet.
     network_mode: host
+    # Los certificados de Caddy solo los puede leer root. El arranque los copia y
+    # Coturn se queda como `nobody` antes de atender a nadie.
+    user: root
     volumes:
       - ../turn/turnserver.conf.template:/etc/coturn/turnserver.conf.template:ro
       - ./entrypoint-coturn.sh:/usr/local/bin/entrypoint-coturn.sh:ro
       - caddy_data:/certs:ro
-      - ./certs:/etc/coturn/certs:ro
     environment:
       NEXUS_DOMAIN: ${NEXUS_DOMAIN:?falta NEXUS_DOMAIN}
       NEXUS_TURN_SHARED_SECRET: ${NEXUS_TURN_SHARED_SECRET:?falta NEXUS_TURN_SHARED_SECRET}

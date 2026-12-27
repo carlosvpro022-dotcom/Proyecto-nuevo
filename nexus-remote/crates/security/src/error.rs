@@ -48,21 +48,9 @@ pub enum SecurityError {
         retry_after_secs: u64,
     },
 
-    /// El codigo de emparejamiento no coincide.
-    #[error("codigo de emparejamiento incorrecto")]
-    PairingCodeMismatch,
-
-    /// El codigo de emparejamiento caduco.
-    #[error("codigo de emparejamiento caducado")]
-    PairingCodeExpired,
-
-    /// El emparejamiento ya se habia completado o cancelado.
-    #[error("el emparejamiento ya no esta activo")]
-    PairingNotActive,
-
-    /// Fallo al derivar o verificar un hash de contrasena.
-    #[error("fallo en la funcion de derivacion: {0}")]
-    HashFailure(String),
+    /// El registro de dispositivos no se pudo leer o escribir.
+    #[error("fallo en el registro de dispositivos: {0}")]
+    Registry(String),
 
     /// La huella del certificado DTLS no tiene un formato admitido.
     #[error("huella DTLS invalida: {0}")]

@@ -49,7 +49,7 @@ intentar "vite build" bash -c "cd apps/windows-host && npx --no-install vite bui
 paso "Render del panel con datos reales"
 if intentar "volcado de datos" bash -c \
     "cargo run -q -p nexus-windows-host --example volcado_ui > target/panel-datos.json"; then
-  intentar "8 pantallas" node scripts/verificar-panel.mjs target/panel-datos.json
+  intentar "las pantallas" node scripts/verificar-panel.mjs target/panel-datos.json
 fi
 
 # Lo que ve y toca una persona desde el iPhone, ejecutado en un navegador contra

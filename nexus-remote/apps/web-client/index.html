@@ -73,13 +73,22 @@
       video.viva {
         display: block;
       }
-      #tarjeta {
+      .tarjeta {
         max-width: 560px;
         margin: 16px;
         padding: 20px;
         background: var(--panel);
         border: 1px solid var(--borde);
         border-radius: 12px;
+      }
+      #huella {
+        padding: 14px 8px;
+        text-align: center;
+        font: 600 clamp(20px, 6.4vw, 30px) / 1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--acento);
+        background: #0b0d10;
+        border: 1px solid var(--borde);
+        border-radius: 8px;
       }
       h1 {
         font-size: 17px;
@@ -196,11 +205,21 @@
           autocorrect="off"
           spellcheck="false"
         ></textarea>
-        <div id="tarjeta">
+        <div id="emparejando" class="tarjeta" role="status" hidden>
+          <h1>Compare esta huella con la del PC</h1>
+          <p id="huella" aria-label="Huella de este dispositivo">…</p>
+          <p>
+            En el PC ha aparecido un aviso con una huella. Si es <strong>idéntica</strong>
+            a esta, pulse allí «Coincide, autorizar». Si no lo es, pulse «No coincide».
+          </p>
+          <p>Deje esta página abierta mientras tanto.</p>
+        </div>
+        <div id="tarjeta" class="tarjeta">
           <h1>Este navegador como dispositivo</h1>
           <p>
-            Empareje estos datos en el PC. La clave privada se queda en este
-            navegador y no se puede leer, ni por esta propia página.
+            Para autorizarlo, abra <em>Conexión remota</em> en el PC y escanee su
+            código con la cámara. La clave privada se queda en este navegador y no
+            se puede leer, ni por esta propia página.
           </p>
           <label for="id">Identificador</label>
           <code id="id">…</code>

@@ -107,6 +107,22 @@ export async function cargarIdentidad(): Promise<Identidad> {
   };
 }
 
+/**
+ * La huella corta de una clave publica, la que se compara a ojo con el PC.
+ *
+ * Los primeros 64 bits del SHA-256 de la clave, igual que
+ * `DevicePublicKey::short_fingerprint` en Rust. Se calcula **aqui**, con la
+ * clave de este navegador: una huella que dijera el servidor no probaria nada.
+ */
+export async function huellaCorta(clavePublicaHex: string): Promise<string> {
+  const resumen = await crypto.subtle.digest(
+    "SHA-256",
+    hexABytes(clavePublicaHex) as unknown as BufferSource,
+  );
+  const hex = bytesAHex(new Uint8Array(resumen).slice(0, 8)).toUpperCase();
+  return (hex.match(/.{4}/g) ?? []).join("-");
+}
+
 /** Comprueba una firma Ed25519 contra una clave publica en hexadecimal. */
 export async function verificarFirma(
   clavePublicaHex: string,

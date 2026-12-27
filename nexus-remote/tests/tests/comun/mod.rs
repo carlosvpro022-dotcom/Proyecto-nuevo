@@ -203,6 +203,8 @@ pub struct HostDeProducto {
     eventos: tokio::sync::mpsc::Receiver<nexus_windows_host::runtime::RuntimeEvent>,
     /// Inyector del host, para comprobar que una orden llego al equipo.
     pub inyector: nexus_windows_host::runtime::RecordingInjectors,
+    /// El timbre: quien llama sin acceso desatendido espera aqui respuesta.
+    pub puerta: nexus_windows_host::door::SessionDoor,
     parar: Option<tokio::sync::oneshot::Sender<()>>,
     tarea: tokio::task::JoinHandle<()>,
     id: DeviceId,
@@ -295,12 +297,55 @@ impl HostDeProducto {
             Arc<dyn nexus_windows_host::screen::CapturerSource>,
         )>,
     ) -> Self {
-        let host = Device::host("PC del salon");
         let mut registro = nexus_windows_host::runtime::InMemoryLookup::new();
         for record in emparejados {
             registro.insert(record);
         }
+        Self::poner_en_marcha(
+            server,
+            Device::host("PC del salon"),
+            Arc::new(registro),
+            None,
+            carpetas,
+            pantalla,
+        )
+        .await
+    }
 
+    /// Arranca el bucle sobre un servicio de host entero, con su base de datos.
+    ///
+    /// Es como lo arranca el producto: los dispositivos no se dan por
+    /// emparejados, se emparejan pidiendolo por la red.
+    pub async fn arrancar_con_servicio(
+        server: &TestServer,
+        servicio: &Arc<std::sync::Mutex<nexus_windows_host::HostService>>,
+    ) -> Self {
+        let mut host = Device::host("PC del salon");
+        host.identity = servicio
+            .lock()
+            .expect("sin envenenar")
+            .duplicate_identity()
+            .expect("la misma identidad");
+        host.info.id = host.identity.device_id();
+        let registro = Arc::new(nexus_windows_host::supervisor::StoreLookup::new(
+            Arc::clone(servicio),
+        ));
+        let emparejador = Arc::clone(&registro);
+        Self::poner_en_marcha(server, host, registro, Some(emparejador), Vec::new(), None).await
+    }
+
+    async fn poner_en_marcha(
+        server: &TestServer,
+        host: Device,
+        registro: Arc<dyn nexus_windows_host::runtime::DeviceLookup>,
+        emparejador: Option<Arc<dyn nexus_windows_host::runtime::PairingDesk>>,
+        carpetas: Vec<nexus_file_transfer::SharedRoot>,
+        pantalla: Option<(
+            nexus_core::monitor::MonitorLayout,
+            Arc<dyn nexus_windows_host::screen::CapturerSource>,
+        )>,
+    ) -> Self {
+        let puerta = nexus_windows_host::door::SessionDoor::new();
         let inyector = nexus_windows_host::runtime::RecordingInjectors::default();
         let (tx, eventos) = tokio::sync::mpsc::channel(64);
         let (parar, apagado) = tokio::sync::oneshot::channel();
@@ -318,10 +363,15 @@ impl HostDeProducto {
                 shared_roots: carpetas,
             },
             host.duplicate_identity(),
-            Arc::new(registro),
+            registro,
             Arc::new(inyector.clone()),
             tx,
-        );
+        )
+        .with_door(puerta.clone());
+        let runtime = match emparejador {
+            Some(emparejador) => runtime.with_pairing(emparejador),
+            None => runtime,
+        };
 
         let runtime = match pantalla {
             Some((_, fuente)) => runtime.with_capturers(fuente),
@@ -339,6 +389,7 @@ impl HostDeProducto {
         let mut yo = Self {
             eventos,
             inyector,
+            puerta,
             parar: Some(parar),
             tarea,
             id: host.id(),
@@ -374,6 +425,18 @@ impl HostDeProducto {
             let _ = parar.send(());
         }
         let _ = tokio::time::timeout(STEP_TIMEOUT, self.tarea).await;
+    }
+}
+
+/// Pregunta cada poco hasta que haya respuesta o se agote el plazo.
+pub async fn esperar<T>(que: &str, mut mirar: impl FnMut() -> Option<T>) -> T {
+    let limite = tokio::time::Instant::now() + STEP_TIMEOUT;
+    loop {
+        if let Some(valor) = mirar() {
+            return valor;
+        }
+        assert!(tokio::time::Instant::now() < limite, "no llego: {que}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

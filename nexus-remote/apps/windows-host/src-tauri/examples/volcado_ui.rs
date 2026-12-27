@@ -19,8 +19,21 @@ use nexus_core::{DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PermissionSet
 use nexus_security::DeviceIdentity;
 use nexus_windows_host::HostService;
 use nexus_windows_host::commands::{
-    build_host_summary, feature_matrix, permission_catalog, to_summary,
+    PendingRequests, SessionRequestView, build_host_summary, build_pairing_request,
+    build_pairing_view, feature_matrix, permission_catalog, to_summary,
 };
+use nexus_windows_host::supervisor::permission_names;
+
+fn describir(identity: &DeviceIdentity, name: &str, platform: DevicePlatform) -> DeviceInfo {
+    DeviceInfo {
+        id: identity.device_id(),
+        display_name: name.to_owned(),
+        platform,
+        role: DeviceRole::Controller,
+        os_version: "18.1".to_owned(),
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Host efimero: base de datos en memoria, identidad recien generada.
@@ -45,25 +58,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
     ] {
         let identity = DeviceIdentity::generate(DeviceId::new());
-        let (_, code) = host.open_pairing(permissions, unattended, now)?;
-        host.redeem_pairing(
-            code.as_str(),
-            DeviceInfo {
-                id: identity.device_id(),
-                display_name: name.to_owned(),
-                platform,
-                role: DeviceRole::Controller,
-                os_version: "18.1".to_owned(),
-                app_version: env!("CARGO_PKG_VERSION").to_owned(),
-            },
+        let id = host.open_pairing(permissions, unattended, now)?.id;
+        let _espera = host.request_pairing(
+            id,
+            describir(&identity, name, platform),
             &identity.public_key().to_hex(),
             now,
-        )?;
+        );
+        host.approve_pairing(&identity.public_key().fingerprint(), now)?;
     }
 
-    // Y queda un emparejamiento abierto, para ver tambien esa pantalla.
-    let (session, code) = host.open_pairing(PermissionSet::standard(), false, now)?;
-    let invite = host.current_invite(now)?;
+    // Y queda uno esperando a que alguien compare la huella: es el aviso sin el
+    // que nadie podria emparejar nada.
+    let id = host.open_pairing(PermissionSet::standard(), false, now)?.id;
+    let nuevo = DeviceIdentity::generate(DeviceId::new());
+    let _espera = host.request_pairing(
+        id,
+        describir(&nuevo, "iPhone (navegador)", DevicePlatform::Ios),
+        &nuevo.public_key().to_hex(),
+        now,
+    );
+    let sesion = SessionRequestView {
+        session_id: nexus_core::SessionId::new().to_string(),
+        name: "iPhone de Carlos".to_owned(),
+        permissions: permission_names(&PermissionSet::standard()),
+        expires_at_ms: now.0 + 60_000,
+    };
 
     // Dos carpetas compartidas de verdad, para que la pantalla de archivos se
     // dibuje con datos y no con el caso vacio. Se crean en la carpeta temporal
@@ -131,13 +151,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
             })
             .collect::<Vec<_>>(),
-        "current_pairing": {
-            "pairing_id": session.id.to_string(),
-            "code": code.grouped(),
-            "qr_payload": invite.to_json()?,
-            "expires_at_ms": session.expires_at.0,
-            "ttl_secs": nexus_windows_host::host::pairing_ttl().as_secs(),
-            "remaining_attempts": session.remaining_attempts(),
+        "current_pairing": build_pairing_view(&mut host, now)?,
+        "pending_requests": PendingRequests {
+            pairing: build_pairing_request(&mut host, now),
+            session: Some(sesion),
         },
     });
 

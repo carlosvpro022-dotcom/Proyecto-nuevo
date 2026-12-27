@@ -42,6 +42,9 @@ export const PERMISOS_PEDIDOS = [
   "system_info",
 ];
 
+/** El servidor o el PC dijeron que no. Volver a intentarlo no cambia nada. */
+export class Rechazo extends Error {}
+
 /** Conexion con el servidor de senalizacion. */
 export class Senalizacion {
   private readonly socket: WebSocket;
@@ -138,16 +141,30 @@ export class Senalizacion {
       // El servidor explica por que antes de cerrar. Ignorarlo dejaria la
       // pagina esperando para siempre un mensaje que ya no va a llegar.
       if (mensaje.type === "error") {
-        throw new Error(`el servidor rechazo el mensaje: ${String(mensaje["code"])} (${String(mensaje["message"])})`);
+        throw new Rechazo(`el servidor rechazo el mensaje: ${String(mensaje["code"])} (${String(mensaje["message"])})`);
       }
       if (mensaje.type === "auth_rejected") {
         const reintento = mensaje["retry_after_secs"];
         const espera = typeof reintento === "number" ? `; reintente en ${reintento} s` : "";
-        throw new Error(`autenticacion rechazada: ${String(mensaje["reason"])}${espera}`);
+        throw new Rechazo(`autenticacion rechazada: ${String(mensaje["reason"])}${espera}`);
       }
       if (mensaje.type === "session_rejected") {
-        throw new Error(`el PC rechazo la sesion: ${String(mensaje["reason"])}`);
+        throw new Rechazo(`el PC rechazo la sesion: ${String(mensaje["reason"])}`);
       }
+    }
+  }
+
+  /**
+   * Pide al PC que autorice este dispositivo y espera a que alguien conteste.
+   *
+   * Puede tardar minutos: hay una persona comparando la huella.
+   */
+  async pedirEmparejamiento(hostId: string, emparejamiento: string): Promise<void> {
+    this.enviar({ type: "request_pairing", host_id: hostId, pairing_id: emparejamiento });
+    const respuesta = await this.esperarTipo("pairing_resolved");
+    const resultado = respuesta["outcome"] as { result?: string; reason?: string } | undefined;
+    if (resultado?.result !== "approved") {
+      throw new Rechazo(`no se autorizo este dispositivo: ${resultado?.reason ?? "sin motivo"}`);
     }
   }
 
@@ -222,10 +239,21 @@ export class Senalizacion {
   }
 }
 
+/**
+ * Si esto es un iPad.
+ *
+ * Safari en el iPad se presenta como un Mac. Lo que lo delata es la pantalla
+ * tactil, que ningun Mac tiene.
+ */
+export function esIpad(): boolean {
+  const ua = navigator.userAgent;
+  return /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
 /** Lo que este navegador puede decir honestamente de su plataforma. */
 function plataforma(): string {
   const ua = navigator.userAgent;
-  if (/iPad/.test(ua)) {
+  if (esIpad()) {
     return "ipad_os";
   }
   if (/iPhone|iPod/.test(ua)) {

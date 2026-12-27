@@ -55,11 +55,9 @@ export interface DeviceSummary {
 
 export interface PairingView {
   pairingId: string;
-  code: string;
-  qrPayload: string;
+  /** Enlace que abre el dispositivo. Es el contenido del QR. */
+  link: string;
   expiresAtMs: number;
-  ttlSecs: number;
-  remainingAttempts: number;
 }
 
 /**
@@ -139,6 +137,29 @@ export interface PendingConfirmation {
   prompt: string;
   action: string;
   requested_at_ms: number;
+}
+
+/** Un dispositivo nuevo que pide permiso, con la huella que hay que comparar. */
+export interface PairingRequest {
+  name: string;
+  platform: string;
+  fingerprint: string;
+  /** La huella entera. Es lo que se aprueba, no "el que haya pendiente". */
+  fingerprint_full: string;
+}
+
+/** Un dispositivo ya emparejado que quiere conectarse ahora. */
+export interface SessionRequest {
+  session_id: string;
+  name: string;
+  permissions: string[];
+  expires_at_ms: number;
+}
+
+/** Lo que espera a que alguien decida en este PC. */
+export interface PendingRequests {
+  pairing: PairingRequest | null;
+  session: SessionRequest | null;
 }
 
 /** Como se expone este equipo a la red. */
@@ -277,11 +298,8 @@ interface RawSignalingProbe {
 
 interface RawPairingView {
   pairing_id: string;
-  code: string;
-  qr_payload: string;
+  link: string;
   expires_at_ms: number;
-  ttl_secs: number;
-  remaining_attempts: number;
 }
 
 function mapSummary(raw: RawHostSummary): HostSummary {
@@ -347,11 +365,8 @@ function mapProbe(raw: RawSignalingProbe): SignalingProbe {
 function mapPairing(raw: RawPairingView): PairingView {
   return {
     pairingId: raw.pairing_id,
-    code: raw.code,
-    qrPayload: raw.qr_payload,
+    link: raw.link,
     expiresAtMs: raw.expires_at_ms,
-    ttlSecs: raw.ttl_secs,
-    remainingAttempts: raw.remaining_attempts,
   };
 }
 
@@ -463,6 +478,25 @@ export const api = {
     publicEndpoint: string | null,
   ): Promise<void> {
     return call<void>("set_network_exposure", { udpPort, publicEndpoint });
+  },
+
+  async pendingRequests(): Promise<PendingRequests> {
+    return call<PendingRequests>("pending_requests");
+  },
+
+  /** Autoriza al dispositivo cuya huella completa es esta. */
+  async approvePairing(fingerprintFull: string): Promise<void> {
+    await call<RawDeviceSummary>("approve_pairing", { fingerprintFull });
+  },
+
+  /** Rechaza al dispositivo que espera y cierra el emparejamiento. */
+  async refusePairing(): Promise<boolean> {
+    return call<boolean>("refuse_pairing");
+  },
+
+  /** Acepta o no la sesion que pide un dispositivo emparejado. */
+  async answerSession(sessionId: string, accept: boolean): Promise<boolean> {
+    return call<boolean>("answer_session", { sessionId, accept });
   },
 
   async pendingConfirmation(): Promise<PendingConfirmation | null> {

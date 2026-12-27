@@ -27,9 +27,8 @@ Cada campo está ahí por una razón concreta, documentada en
 controlador) impide el ataque de reflexión: sin él, un atacante podría devolver
 al host su propia firma y hacerse pasar por el otro extremo.
 
-Bibliotecas: `ed25519-dalek` para firmas, `argon2` para los códigos de
-emparejamiento, `sha2` para huellas, `subtle` para comparaciones en tiempo
-constante. **No se implementa ninguna primitiva criptográfica propia.**
+Bibliotecas: `ed25519-dalek` para firmas, `sha2` para huellas, `subtle` para
+comparaciones en tiempo constante. **No se implementa ninguna primitiva criptográfica propia.**
 
 ## Alternativas descartadas
 
@@ -51,12 +50,9 @@ constante. **No se implementa ninguna primitiva criptográfica propia.**
   maleables. Además esas claves se rechazan **al registrar el dispositivo**,
   no solo al verificar: así un dispositivo con una clave inútil no llega a
   emparejarse.
-- El código de emparejamiento son 8 caracteres sobre un alfabeto de 32 sin
-  caracteres confundibles: 40 bits. Lo que de verdad lo protege no es la
-  entropía sino que vive 5 minutos y admite 5 intentos.
-- El código se guarda derivado con Argon2id, nunca en claro, y la derivación
-  incluye el identificador del emparejamiento para que un código observado en
-  uno no sirva en otro.
+- Para emparejar no hay código ni contraseña: una persona compara la huella de la
+  clave en las dos pantallas
+  ([ADR-0010](ADR-0010-emparejamiento-por-red.md)).
 
 ## Consecuencias
 

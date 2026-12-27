@@ -4,7 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-argon2 = "0.6.0"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core", "serde", "zeroize"] }
 hex = "0.4.3"
 nexus-core = { version = "0.1.0", path = "../core" }

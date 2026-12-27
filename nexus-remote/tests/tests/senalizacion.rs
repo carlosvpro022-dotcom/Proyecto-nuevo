@@ -173,25 +173,54 @@ async fn un_host_apagado_no_se_distingue_de_uno_inexistente() {
 }
 
 #[tokio::test]
-async fn el_servidor_no_retransmite_codigos_de_emparejamiento() {
-    // Es una limitacion conocida y declarada, no un fallo silencioso.
+async fn pedir_emparejarse_con_un_host_apagado_se_dice() {
     let server = TestServer::start().await;
     let controller = Device::controller("iPad Pro");
     let (mut client, _) = controller.connect_ok(&server, None).await;
 
     client
-        .send(ClientToServer::RedeemPairingCode {
+        .send(ClientToServer::RequestPairing {
             host_id: nexus_core::DeviceId::new(),
             pairing_id: nexus_core::PairingId::new(),
-            code: "ABCD2345".to_owned(),
-            public_key_hex: controller.identity.public_key().to_hex(),
         })
         .await
         .expect("envia");
 
     match client.recv_timeout(STEP_TIMEOUT).await.expect("contesta") {
-        ServerToClient::Error { code, .. } => assert_eq!(code, "pairing_relay_unavailable"),
+        ServerToClient::Error { code, .. } => assert_eq!(code, "host_unavailable"),
         other => panic!("se esperaba un rechazo explicito, llego {other:?}"),
+    }
+}
+
+/// Un host pasa horas sin que nadie le hable, y tiene que seguir localizable.
+///
+/// Tarda mas que el plazo de inactividad del servidor (90 s) porque eso es lo
+/// que comprueba, asi que no corre con las demas:
+/// `cargo test -p nexus-integration-tests --test senalizacion -- --ignored`
+#[tokio::test]
+#[ignore = "espera mas de 90 segundos"]
+async fn una_conexion_callada_no_se_corta() {
+    let server = TestServer::start().await;
+    let host = Device::host("PC del salon");
+    let (mut client, _) = host.connect_ok(&server, Some(TOKEN)).await;
+    client.register_host(1).await.expect("disponible");
+
+    let callada = nexus_signaling::ws::IDLE_TIMEOUT + std::time::Duration::from_secs(15);
+    let nada = tokio::time::timeout(callada, client.recv()).await;
+    assert!(nada.is_err(), "no deberia llegar nada, llego {nada:?}");
+
+    // Y sigue sirviendo: alguien lo encuentra.
+    let controller = Device::controller("iPad Pro");
+    let (mut otro, _) = controller.connect_ok(&server, None).await;
+    otro.send(ClientToServer::RequestSession {
+        host_id: host.id(),
+        requested_permissions: PermissionSet::standard(),
+    })
+    .await
+    .expect("envia");
+    match client.recv_timeout(STEP_TIMEOUT).await.expect("recibe") {
+        ServerToClient::SessionRequested { .. } => {}
+        other => panic!("se esperaba SessionRequested, llego {other:?}"),
     }
 }
 

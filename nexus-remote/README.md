@@ -20,7 +20,8 @@ entorno real**, y lo que todavía no existe.
 | **Contratos del protocolo** | Mensajes de señalización y de control, permisos por operación, capacidades negociables, perfiles de calidad, monitores, máquina de estados de sesión. Cada petición del canal de control lleva un identificador que el host devuelve en su respuesta: emparejar por orden de llegada no sirve, porque hay peticiones sin respuesta y eventos que el host empuja por el mismo canal. |
 | **Identidad criptográfica** | Ed25519 por dispositivo, persistente entre arranques. Verificación estricta de firmas. |
 | **Autenticación mutua** | Reto de un solo uso firmado por ambas partes, con defensa contra reflexión y contra reenvío. |
-| **Emparejamiento** | Código temporal de 8 caracteres y QR. Derivado con Argon2id, 5 minutos, 5 intentos. |
+| **Emparejamiento** | El iPhone abre el enlace del QR, y una persona compara la huella de su clave en las dos pantallas y lo autoriza en el PC. Ni el servidor ni quien tenga el enlace pueden autorizarse ([ADR-0010](docs/architecture/ADR-0010-emparejamiento-por-red.md)). |
+| **Aceptar la sesión en el PC** | Un dispositivo sin acceso desatendido llama y alguien decide en el PC. Si nadie contesta en un minuto, no entra. |
 | **Lista de autorizados** | SQLite con permisos por dispositivo, revocación, borrado e historial de sesiones. |
 | **Límite de intentos** | Bloqueo progresivo por dispositivo. Esperar a que expire no reinicia la escalada. |
 | **Restricción de acceso al disco** | Solo las carpetas declaradas. Rechaza recorrido de directorios, enlaces que escapan y nombres reservados de Windows. |
@@ -30,7 +31,7 @@ entorno real**, y lo que todavía no existe.
 | **Transferencia de archivos** | Listar, descargar y subir, por un canal binario propio. Un archivo subido se escribe aparte y solo aparece en su ruta cuando su contenido coincide con su `SHA-256`: si la sesión se corta, no queda nada a medias. Comprobado moviendo un archivo de varios trozos por un canal WebRTC real y verificando que llega idéntico ([ADR-0012](docs/architecture/ADR-0012-transferencia-de-archivos.md)). |
 | **Servidor de señalización** | `/v1/signaling` completo: autenticación Ed25519 del dispositivo, directorio de identidades con testigo de alta, límite de intentos por dispositivo y por origen, enrutado entre los dos extremos, registro de conexiones. |
 | **Transmitir la pantalla en una sesión** | La cadena entera en una sesión del producto: el host negocia WebRTC, comprueba quién hay al otro lado, atiende la petición de pantalla, escala, codifica en H.264 de perfil base —el que un iPhone decodifica por hardware—, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia de verdad lo que llega. Sin firmar la atadura de sesión **no sale un solo paquete** ([ADR-0014](docs/architecture/ADR-0014-bombeo-de-pantalla.md)). **Lo único que no es real en la prueba son los píxeles**: la captura solo corre en Windows, así que vienen de un capturador sintético. |
-| **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). Falta emparejar y ejecutarlo en un iPhone. |
+| **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). Falta ejecutarlo en un iPhone. |
 | **Escalado para el ancho de banda** | Una pantalla 4K no cabe en una conexión móvil. Al reducir se promedian los píxeles en lugar de descartarlos: lo que se transmite es texto, y descartar píxeles borra los trazos finos de las letras. |
 | **El vídeo no acapara el PC** | El codificador usa la mitad de los núcleos, nunca más de cuatro: sin decírselo, openh264 coge todos. Y un fotograma codificado nunca se tira, porque en H.264 perder uno estropea los siguientes: si la red se atrasa, la captura espera. |
 | **Conexión cifrada entre dispositivos** | WebRTC de verdad: ICE encuentra camino, DTLS cifra y los canales `control` e `input` transportan órdenes. Comprobado de extremo a extremo: un toque enviado por un par llega al otro y se aplica. |
@@ -85,7 +86,6 @@ Hace falta desplegar el servidor.
 
 | Pieza | Etapa | Qué falta |
 | --- | --- | --- |
-| Emparejar desde fuera de la red local | 3 | El servidor lo rechaza a propósito: el código tiene unos 40 bits y viajaría en claro por él. Falta enviar un verificador Argon2id y confirmar la huella en el host ([ADR-0010](docs/architecture/ADR-0010-emparejamiento-por-red.md)). **Tampoco hay todavía otro camino**: el panel genera el código y el QR y la lógica que los canjea está probada, pero nada del producto la llama. Es lo que bloquea el uso real. |
 | Cliente de iPhone y iPad | 4 | El proyecto entero. **Hace falta un Mac con Xcode.** |
 | Ver la pantalla del PC de verdad | 5 | **Falta ejecutarlo en Windows y tener quien la mire.** La cadena completa ya funciona dentro de una sesión del producto, con una salvedad: los píxeles vienen de un capturador sintético, porque la captura real solo corre en Windows. Lo que falta es arrancar el host en un PC —el `diagnostico` lo comprueba en un comando— y el cliente de iPhone que muestre la imagen. |
 | Audio del sistema | 5 | La captura WASAPI en modo bucle. El formato y el control de volumen están listos. |
@@ -93,8 +93,7 @@ Hace falta desplegar el servidor.
 El panel refleja esta misma distinción con tres estados —*Probado*, *Sin
 probar*, *Pendiente*—, y cuatro pruebas lo sostienen: impiden marcar como
 probado código de Windows que nadie ha ejecutado en Windows, declarar probada
-la conexión entre redes distintas sin haberla desplegado, anunciar como
-disponible algo que el servidor rechaza, y anunciar capacidades que el host no
+la conexión entre redes distintas sin haberla desplegado, y anunciar capacidades que el host no
 tiene implementadas.
 
 Además del estado del proyecto, el panel comprueba **este equipo concreto**:
@@ -107,11 +106,11 @@ de verdad al servidor configurado, y enseña lo que ocurrió.
 ### Verificación
 
 ```
-967 pruebas automatizadas, todas en verde
+952 pruebas automatizadas, todas en verde
 
 cargo fmt            sin diferencias
 clippy::pedantic     sin un solo aviso, con -D warnings, en Linux y en Windows
-panel                8 pantallas verificadas en Chromium con datos reales del backend
+panel                las pantallas y los avisos verificados en Chromium con datos reales del backend
 cruce a Windows      clippy --target x86_64-pc-windows-gnu limpio en todo el workspace
 cliente web          sesión completa en Chromium: ver, controlar, y no entrar sin permiso
 sesión completa      servidor real en un puerto local, ICE, DTLS, canal de datos y
@@ -240,15 +239,15 @@ extremo con DTLS entre los dos dispositivos
 ### Seguridad
 
 No se implementa ninguna primitiva criptográfica propia: `ed25519-dalek`,
-`argon2`, `sha2`, `subtle`. Lo que sí es propio —y está documentado y
+`sha2`, `subtle`. Lo que sí es propio —y está documentado y
 probado— es cómo se combinan:
 
 - La transcripción que se firma incluye el **papel del firmante**, lo que
   impide que un atacante devuelva al host su propia firma.
 - Las claves de orden pequeño se rechazan **al registrar el dispositivo**, no
   solo al verificar.
-- El código de emparejamiento se deriva junto al **identificador del
-  emparejamiento**, así que uno observado no sirve en otro.
+- Para emparejar se aprueba **una huella completa**, no «lo que haya pendiente»:
+  si la petición cambia entre mirar y pulsar, no se autoriza a nadie.
 - Un intento rechazado **no consume memoria** de la guardia antirreenvío.
 - Rotar identificadores para esquivar el límite de intentos **no da intentos
   gratis**.

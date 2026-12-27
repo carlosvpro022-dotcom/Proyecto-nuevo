@@ -15,7 +15,7 @@
 //! Todos los comandos devuelven [`UiError`], con un codigo estable y un
 //! mensaje legible. Los codigos posibles estan enumerados en
 //! [`crate::error::UiError`]: `database`, `io`, `security`, `capture`,
-//! `unknown_device`, `no_pairing_open` e `invalid_input`.
+//! `unknown_device`, `no_pairing_open`, `pairing_changed` e `invalid_input`.
 
 // La firma de un comando de Tauri la impone su macro: el estado se recibe por
 // valor y el resultado debe ser serializable. Ninguno de estos dos lints puede
@@ -30,7 +30,7 @@ use nexus_core::{DeviceId, MonitorLayout, Permission, PermissionSet, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{HostError, UiError};
-use crate::host::{EngineStatus, HostService, pairing_ttl};
+use crate::host::{EngineStatus, HostService};
 use crate::signaling::SignalingProbe;
 
 /// Estado compartido de la aplicacion Tauri.
@@ -49,6 +49,8 @@ pub struct AppState {
     /// confirmacion ocurren en sitios distintos: la pide el dispositivo
     /// remoto y la aprueba una persona en esta ventana.
     pub confirmations: crate::confirmation::SharedConfirmations,
+    /// El timbre: sesiones que esperan a que alguien las acepte aqui.
+    pub door: crate::door::SessionDoor,
 }
 
 impl AppState {
@@ -59,6 +61,7 @@ impl AppState {
             host: std::sync::Arc::new(Mutex::new(host)),
             runtime: Mutex::new(None),
             confirmations: crate::confirmation::SharedConfirmations::new(),
+            door: crate::door::SessionDoor::new(),
         }
     }
 }
@@ -120,16 +123,45 @@ pub struct DeviceSummary {
 pub struct PairingView {
     /// Identificador del emparejamiento.
     pub pairing_id: String,
-    /// Codigo agrupado para mostrar en pantalla.
-    pub code: String,
-    /// Contenido del QR en JSON.
-    pub qr_payload: String,
+    /// Enlace que abre el dispositivo. Es el contenido del QR.
+    pub link: String,
     /// Caducidad en milisegundos.
     pub expires_at_ms: u64,
-    /// Segundos de validez totales.
-    pub ttl_secs: u64,
-    /// Intentos que quedan.
-    pub remaining_attempts: u32,
+}
+
+/// Lo que espera a que una persona de este PC decida.
+#[derive(Debug, Default, Serialize)]
+pub struct PendingRequests {
+    /// Un dispositivo nuevo que pide permiso.
+    pub pairing: Option<PairingRequestView>,
+    /// Un dispositivo ya emparejado que quiere conectarse.
+    pub session: Option<SessionRequestView>,
+}
+
+/// Un dispositivo nuevo que pide permiso.
+#[derive(Debug, Serialize)]
+pub struct PairingRequestView {
+    /// Nombre que declara, ya normalizado.
+    pub name: String,
+    /// Plataforma que declara.
+    pub platform: String,
+    /// Huella que hay que comparar con la del dispositivo.
+    pub fingerprint: String,
+    /// Huella completa: es lo que se aprueba.
+    pub fingerprint_full: String,
+}
+
+/// Un dispositivo emparejado que quiere conectarse.
+#[derive(Debug, Serialize)]
+pub struct SessionRequestView {
+    /// Sesion que pide.
+    pub session_id: String,
+    /// Nombre del dispositivo.
+    pub name: String,
+    /// Permisos que tendria, por nombre.
+    pub permissions: Vec<String>,
+    /// Cuando deja de esperarse respuesta, en milisegundos.
+    pub expires_at_ms: u64,
 }
 
 /// Perfil de permisos que la persona elige al emparejar.
@@ -238,7 +270,7 @@ pub fn list_devices(state: tauri::State<'_, AppState>) -> CmdResult<Vec<DeviceSu
     })
 }
 
-/// Abre un emparejamiento y devuelve el codigo y el QR.
+/// Abre un emparejamiento y devuelve el enlace del QR.
 #[tauri::command]
 pub fn open_pairing(
     state: tauri::State<'_, AppState>,
@@ -247,40 +279,97 @@ pub fn open_pairing(
 ) -> CmdResult<PairingView> {
     with_host(&state, |host| {
         let now = Timestamp::now();
-        let (session, code) = host.open_pairing(profile.into(), unattended_access, now)?;
-        let invite = host.current_invite(now)?;
-
-        Ok(PairingView {
-            pairing_id: session.id.to_string(),
-            code: code.grouped(),
-            qr_payload: invite.to_json()?,
-            expires_at_ms: session.expires_at.0,
-            ttl_secs: pairing_ttl().as_secs(),
-            remaining_attempts: session.remaining_attempts(),
-        })
+        host.open_pairing(profile.into(), unattended_access, now)?;
+        build_pairing_view(host, now)?.ok_or(HostError::NoPairingOpen)
     })
 }
 
 /// Devuelve el emparejamiento abierto, si sigue vigente.
 #[tauri::command]
 pub fn current_pairing(state: tauri::State<'_, AppState>) -> CmdResult<Option<PairingView>> {
-    with_host(&state, |host| {
-        let now = Timestamp::now();
-        let Some(code) = host.current_code(now) else {
-            return Ok(None);
-        };
-        let invite = host.current_invite(now)?;
-        let session = host.current_pairing(now).ok_or(HostError::NoPairingOpen)?;
+    with_host(&state, |host| build_pairing_view(host, Timestamp::now()))
+}
 
-        Ok(Some(PairingView {
-            pairing_id: session.id.to_string(),
-            code: code.grouped(),
-            qr_payload: invite.to_json()?,
-            expires_at_ms: session.expires_at.0,
-            ttl_secs: pairing_ttl().as_secs(),
-            remaining_attempts: session.remaining_attempts(),
-        }))
+/// Construye la vista del emparejamiento abierto, si lo hay.
+///
+/// Separada del comando por lo mismo que [`build_host_summary`].
+///
+/// # Errors
+///
+/// [`HostError::InvalidInput`] si la URL del servidor no sirve para un enlace.
+pub fn build_pairing_view(
+    host: &mut HostService,
+    now: Timestamp,
+) -> crate::error::HostResult<Option<PairingView>> {
+    let Some(window) = host.current_pairing(now).cloned() else {
+        return Ok(None);
+    };
+    Ok(Some(PairingView {
+        pairing_id: window.id.to_string(),
+        link: host.pairing_link(now)?,
+        expires_at_ms: window.expires_at.0,
+    }))
+}
+
+/// Construye la vista del dispositivo que espera permiso, si lo hay.
+pub fn build_pairing_request(host: &mut HostService, now: Timestamp) -> Option<PairingRequestView> {
+    host.pending_pairing(now).map(|r| PairingRequestView {
+        name: r.info.sanitized_name(),
+        platform: r.info.platform.label().to_owned(),
+        fingerprint: r.fingerprint,
+        fingerprint_full: r.fingerprint_full,
     })
+}
+
+/// Lo que espera a que alguien decida en este PC.
+#[tauri::command]
+pub fn pending_requests(state: tauri::State<'_, AppState>) -> CmdResult<PendingRequests> {
+    let now = Timestamp::now();
+    let session = state.door.caller(now).map(|c| SessionRequestView {
+        session_id: c.session_id.to_string(),
+        name: c.name,
+        permissions: crate::supervisor::permission_names(&c.permissions),
+        expires_at_ms: c.expires_at.0,
+    });
+    with_host(&state, |host| {
+        Ok(PendingRequests {
+            pairing: build_pairing_request(host, now),
+            session,
+        })
+    })
+}
+
+/// Autoriza al dispositivo cuya huella completa es esta.
+#[tauri::command]
+pub fn approve_pairing(
+    state: tauri::State<'_, AppState>,
+    fingerprint_full: String,
+) -> CmdResult<DeviceSummary> {
+    with_host(&state, |host| {
+        host.approve_pairing(&fingerprint_full, Timestamp::now())
+            .map(to_summary)
+    })
+}
+
+/// Rechaza al dispositivo que espera y cierra la ventana.
+#[tauri::command]
+pub fn refuse_pairing(state: tauri::State<'_, AppState>) -> CmdResult<bool> {
+    with_host(&state, |host| Ok(host.refuse_pairing()))
+}
+
+/// Acepta o no la sesion que pide un dispositivo emparejado.
+///
+/// Devuelve `false` si ya no esperaba nadie.
+#[tauri::command]
+pub fn answer_session(
+    state: tauri::State<'_, AppState>,
+    session_id: String,
+    accept: bool,
+) -> CmdResult<bool> {
+    let id = session_id
+        .parse()
+        .map_err(|_| HostError::InvalidInput("identificador de sesion no valido".to_owned()))?;
+    Ok(state.door.answer(id, accept, Timestamp::now()))
 }
 
 /// Cancela el emparejamiento abierto.
@@ -366,12 +455,10 @@ fn fundacion() -> Vec<FeatureStatus> {
         },
         FeatureStatus {
             key: "pairing",
-            label: "Emparejamiento por codigo y QR",
-            // La logica esta probada, pero nada del producto la llama: decir
-            // "probado" haria creer que se puede emparejar un dispositivo.
-            state: FeatureState::Pending,
+            label: "Emparejar un dispositivo",
+            state: FeatureState::Working,
             stage: 3,
-            detail: "El codigo, el QR y la logica que los canjea estan listos (Argon2id, 5 intentos, 5 minutos). Falta el camino por el que un dispositivo los presente: hoy ninguno puede emparejarse.",
+            detail: "El dispositivo abre el enlace del QR y pide permiso; una persona compara la huella en las dos pantallas y lo aprueba aqui. Comprobado con un navegador, el servidor y este mismo programa.",
         },
         FeatureStatus {
             key: "devices",
@@ -421,7 +508,7 @@ fn motor_de_windows() -> Vec<FeatureStatus> {
 
 /// Etapa 3: senalizacion y conexion entre dispositivos.
 fn comunicacion() -> Vec<FeatureStatus> {
-    use FeatureState::{Pending, Unverified, Working};
+    use FeatureState::{Unverified, Working};
 
     vec![
         FeatureStatus {
@@ -469,13 +556,6 @@ fn comunicacion() -> Vec<FeatureStatus> {
             state: Unverified,
             stage: 3,
             detail: "El codigo esta escrito y probado en bucle local, donde ICE encuentra camino                      directo. Falta desplegar el servidor con dominio y certificado, y un Coturn                      en marcha, para comprobarlo entre dos redes de verdad.",
-        },
-        FeatureStatus {
-            key: "pairing_relay",
-            label: "Emparejar un dispositivo desde fuera de casa",
-            state: Pending,
-            stage: 3,
-            detail: "El servidor lo rechaza a proposito: el codigo tiene unos 40 bits y viajaria                      en claro por el servidor. Falta enviar un verificador Argon2id y confirmar                      la huella en el host. Tampoco hay todavia otro camino, ni en la red local.",
         },
     ]
 }
@@ -665,7 +745,11 @@ pub fn start_host(
         std::sync::Arc::new(crate::runtime::PlatformInjectors),
         events,
     )
-    .with_confirmations(state.confirmations.clone());
+    .with_confirmations(state.confirmations.clone())
+    .with_pairing(std::sync::Arc::new(crate::supervisor::StoreLookup::new(
+        std::sync::Arc::clone(&state.host),
+    )))
+    .with_door(state.door.clone());
 
     let compartido = std::sync::Arc::clone(&state.host);
     let estado = std::sync::Arc::clone(&status);
@@ -1064,24 +1148,6 @@ mod tests {
             "debe decir que falta: {}",
             internet.detail
         );
-    }
-
-    #[test]
-    fn lo_que_el_servidor_rechaza_figura_como_pendiente() {
-        // Si el relevo de emparejamiento apareciese como terminado, alguien
-        // intentaria emparejar desde fuera y no entenderia el rechazo.
-        let pairing = feature_matrix()
-            .into_iter()
-            .find(|f| f.key == "pairing_relay")
-            .expect("debe figurar el emparejamiento por red");
-        assert_eq!(pairing.state, FeatureState::Pending);
-        // Y el emparejamiento en si tampoco figura como probado mientras ningun
-        // camino del producto llame a la logica que canjea el codigo.
-        let local = feature_matrix()
-            .into_iter()
-            .find(|f| f.key == "pairing")
-            .expect("debe figurar el emparejamiento");
-        assert_eq!(local.state, FeatureState::Pending);
     }
 
     #[test]

@@ -226,20 +226,26 @@ export function Icon({ name }: { name: string }) {
 }
 
 /**
- * Aviso de una operacion que espera decision en este PC.
+ * Aviso de algo que espera decision en este PC.
  *
- * Se dibuja encima de todo lo demas a proposito: reiniciar o apagar no puede
- * quedarse esperando en una pestana que nadie mire. Las dos respuestas pesan
+ * Se dibuja encima de todo lo demas a proposito: al otro lado hay alguien
+ * esperando, y no puede quedarse en una pestana que nadie mire. Las dos respuestas pesan
  * lo mismo en la pantalla porque ninguna es la «normal»: quien decide tiene
  * que leer antes de pulsar.
  */
 export function ConfirmationBanner({
-  prompt,
+  title,
+  children,
+  approveLabel,
+  refuseLabel,
   onApprove,
   onRefuse,
   busy,
 }: {
-  prompt: string;
+  title: string;
+  children: ReactNode;
+  approveLabel: string;
+  refuseLabel: string;
   onApprove: () => void;
   onRefuse: () => void;
   busy: boolean;
@@ -247,7 +253,7 @@ export function ConfirmationBanner({
   return (
     <div
       role="alertdialog"
-      aria-label="Confirmacion pendiente"
+      aria-label={title}
       style={{
         border: "1px solid var(--warn, #c2821a)",
         borderRadius: "var(--radius-md, 10px)",
@@ -262,12 +268,8 @@ export function ConfirmationBanner({
       }}
     >
       <div>
-        <div style={{ fontWeight: 600, marginBottom: 4 }}>
-          Un dispositivo remoto pide permiso
-        </div>
-        <div style={{ color: "var(--text-secondary)" }}>
-          {prompt}. No se hara nada hasta que usted decida aqui.
-        </div>
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>{title}</div>
+        <div style={{ color: "var(--text-secondary)" }}>{children}</div>
       </div>
       <div className="row" style={{ gap: "var(--space-2, 8px)" }}>
         <button
@@ -276,7 +278,7 @@ export function ConfirmationBanner({
           disabled={busy}
           onClick={onRefuse}
         >
-          No permitir
+          {refuseLabel}
         </button>
         <button
           type="button"
@@ -284,7 +286,7 @@ export function ConfirmationBanner({
           disabled={busy}
           onClick={onApprove}
         >
-          Permitir
+          {approveLabel}
         </button>
       </div>
     </div>

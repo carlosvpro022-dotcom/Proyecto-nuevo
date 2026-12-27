@@ -70,7 +70,7 @@ anótelo como incidencia en el repositorio o corríjalo.
 ## Principios que se siguen
 
 1. **No se implementa criptografía propia.** Solo se combinan bibliotecas
-   mantenidas: `ed25519-dalek`, `argon2`, `sha2`, `subtle`.
+   mantenidas: `ed25519-dalek`, `sha2`, `subtle`.
 2. **Lista blanca, nunca lista negra.** Lo que no se concede, no se puede
    hacer. Un conjunto de permisos vacío deniega absolutamente todo, y hay una
    prueba que lo comprueba operación por operación.

@@ -110,6 +110,7 @@ export class Sesion {
       host_id: host.id,
       requested_permissions: PERMISOS_PEDIDOS,
     });
+    observador.paso("esperando al PC; si pide aceptar la sesion, hagalo alli");
     const aceptada = await sig.esperarTipo("session_accepted");
     const sesionId = String(aceptada["session_id"]);
     observador.paso(`el PC acepto la sesion ${sesionId.slice(0, 8)}`);

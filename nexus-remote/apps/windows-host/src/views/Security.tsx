@@ -27,8 +27,9 @@ const IMPLEMENTED = [
     module: "nexus-security::identity",
   },
   {
-    name: "Emparejamiento con codigo temporal",
-    detail: "Codigo de 40 bits derivado con Argon2id, 5 minutos de validez y 5 intentos.",
+    name: "Emparejamiento aprobado por una persona",
+    detail:
+      "Se autoriza comparando la huella de la clave en las dos pantallas, en una ventana de 5 minutos. Ni el servidor ni quien tenga el enlace pueden autorizarse.",
     module: "nexus-security::pairing",
   },
   {
@@ -103,13 +104,6 @@ const PENDING = [
     detail:
       "El servidor delega el TLS en un proxy inverso. La configuracion esta escrita, " +
       "pero nadie la ha desplegado todavia: hace falta un dominio y un certificado.",
-    stage: 3,
-  },
-  {
-    name: "Emparejar dispositivos",
-    detail:
-      "El servidor lo rechaza a proposito: el codigo tiene unos 40 bits y viajaria en " +
-      "claro por el. Tampoco hay todavia otro camino.",
     stage: 3,
   },
   {

@@ -37,6 +37,10 @@ pub enum HostError {
     #[error("no hay ningun emparejamiento abierto")]
     NoPairingOpen,
 
+    /// El dispositivo que se iba a aprobar ya no es el que espera.
+    #[error("ese dispositivo ya no esta esperando; compruebe de nuevo la huella")]
+    PairingChanged,
+
     /// Un valor recibido de la interfaz no es valido.
     #[error("valor invalido: {0}")]
     InvalidInput(String),
@@ -76,6 +80,7 @@ impl From<HostError> for UiError {
             HostError::Capture(_) => "capture",
             HostError::UnknownDevice { .. } => "unknown_device",
             HostError::NoPairingOpen => "no_pairing_open",
+            HostError::PairingChanged => "pairing_changed",
             HostError::InvalidInput(_) => "invalid_input",
             HostError::Protocol(_) => "protocol",
         };

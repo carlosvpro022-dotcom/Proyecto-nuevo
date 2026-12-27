@@ -314,6 +314,20 @@ impl crate::runtime::DeviceLookup for StoreLookup {
     }
 }
 
+impl crate::runtime::PairingDesk for StoreLookup {
+    fn request(
+        &self,
+        pairing_id: nexus_core::PairingId,
+        controller: nexus_core::DeviceInfo,
+        public_key_hex: &str,
+    ) -> crate::host::PairingAnswer {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .request_pairing(pairing_id, controller, public_key_hex, Timestamp::now())
+    }
+}
+
 /// Permisos de una sesion en el formato que espera el panel.
 #[must_use]
 pub fn permission_names(permissions: &PermissionSet) -> Vec<String> {

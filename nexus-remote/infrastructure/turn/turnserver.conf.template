@@ -37,12 +37,17 @@ static-auth-secret=${NEXUS_TURN_SHARED_SECRET}
 realm=${NEXUS_DOMAIN}
 
 # --- TLS --------------------------------------------------------------------
-cert=/etc/coturn/certs/fullchain.pem
-pkey=/etc/coturn/certs/privkey.pem
+cert=/run/turn-certs/fullchain.pem
+pkey=/run/turn-certs/privkey.pem
 
 # Se desactivan los protocolos antiguos y los cifrados debiles.
-no-tlsv1
-no-tlsv1_1
+# TLS 1.0 y 1.1 no hace falta desactivarlos: esta version de Coturn ya no los
+# tiene, y rechaza las opciones que lo hacian.
+
+# Arranca como root para poder leer los certificados de Caddy, y se queda sin
+# privilegios antes de atender a nadie.
+proc-user=nobody
+proc-group=nogroup
 cipher-list="ECDHE+AESGCM:ECDHE+CHACHA20:!aNULL:!MD5:!DSS"
 
 # --- Restricciones de uso ---------------------------------------------------

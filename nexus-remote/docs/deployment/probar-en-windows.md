@@ -137,13 +137,11 @@ escribir. Guarde.
 
 ---
 
-## 4. Emparejar (sin servidor todavía)
+## 4. Conexión remota, sin servidor todavía
 
-En **Conexión remota**, genere un código. Debería aparecer un código de 8
-caracteres y un QR, con su cuenta atrás de 5 minutos.
-
-No hay nada que lo canjee todavía —el cliente de iPhone es la etapa 4— así que
-esto solo comprueba que la pantalla y la generación funcionan.
+En **Conexión remota**, el botón *Empezar* tiene que estar desactivado y un aviso
+debe pedirle que configure antes la dirección del servidor. El emparejamiento va a
+través de él.
 
 ---
 
@@ -161,6 +159,20 @@ retransmisión (TURN).
 
 Sin TURN dirá que no, y es correcto: el montaje en su propio PC no lleva relay.
 Lo que **sí** tiene que decir que sí es «alcanzable desde otra red».
+
+---
+
+## 6. Emparejar el iPhone y conectarse
+
+1. En el **Panel**, pulse *Empezar a atender* y espere a que diga disponible.
+2. En **Conexión remota**, elija qué podrá hacer y pulse *Empezar*.
+3. Escanee el QR con la cámara del iPhone y abra el enlace en **Safari**.
+4. El iPhone enseña una huella y en el PC sale un aviso con otra. **Compárelas
+   enteras** y, si son idénticas, pulse *Coincide, autorizar*.
+5. El iPhone se conecta solo. Si no marcó acceso desatendido, sale otro aviso en
+   el PC: acéptelo.
+
+**Debería:** ver la pantalla del PC en el iPhone, y mover el ratón con el dedo.
 
 ---
 
@@ -182,11 +194,7 @@ que este proyecto no mezcla.
 
 Aunque todo lo anterior salga bien:
 
-- **Ver la pantalla desde el iPhone.** El [cliente web](cliente-web.md) ya la
-  muestra, pero todavía no hay forma de emparejar un dispositivo.
-- **El ratón y el teclado de verdad**, por lo mismo: hacen falta los dos
-  extremos.
 - **Apagar y reiniciar.** El paso 2 comprueba que la cuenta *podría*; probarlo
   de verdad apaga el PC, y eso lo decide usted.
-- **Todo lo que necesita el iPhone**, que es la etapa 4 y necesita un Mac con
-  Xcode.
+- **La aplicación nativa de iPhone**, que necesita un Mac con Xcode. Mientras
+  tanto se usa el [cliente web](cliente-web.md) desde Safari.

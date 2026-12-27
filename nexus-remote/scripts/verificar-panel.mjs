@@ -68,7 +68,9 @@ const VIEWS = [
   // apagado y la confirmacion se quedaria esperando para siempre.
   { id: "dashboard", nav: "Panel", expect: "Un dispositivo remoto pide permiso" },
   { id: "devices", nav: "Mis dispositivos", expect: "Dispositivos autorizados" },
-  { id: "pairing", nav: "Conexion remota", expect: "Codigo de emparejamiento activo" },
+  { id: "pairing", nav: "Conexion remota", expect: "Copiar el enlace" },
+  { id: "aviso-emparejar", nav: "Conexion remota", expect: "Coincide, autorizar" },
+  { id: "aviso-sesion", nav: "Mis dispositivos", expect: "Aceptar la sesion" },
   { id: "desktop", nav: "Escritorio remoto", expect: "Motor de escritorio remoto" },
   { id: "files", nav: "Archivos", expect: "Carpetas que se comparten ahora mismo" },
   { id: "history", nav: "Historial", expect: "Historial de sesiones" },

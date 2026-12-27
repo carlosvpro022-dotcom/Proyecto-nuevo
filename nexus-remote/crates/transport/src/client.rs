@@ -322,7 +322,8 @@ const fn message_name(message: &ServerToClient) -> &'static str {
         ServerToClient::IceCandidate { .. } => "ice_candidate",
         ServerToClient::PeerAuth { .. } => "peer_auth",
         ServerToClient::PeerGone { .. } => "peer_gone",
-        ServerToClient::PairingCompleted { .. } => "pairing_completed",
+        ServerToClient::PairingRequested { .. } => "pairing_requested",
+        ServerToClient::PairingResolved { .. } => "pairing_resolved",
         ServerToClient::Error { .. } => "error",
         ServerToClient::Pong => "pong",
     }

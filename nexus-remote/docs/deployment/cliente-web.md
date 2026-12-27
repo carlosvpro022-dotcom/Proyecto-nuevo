@@ -15,7 +15,9 @@ node scripts/verificar-cliente-web.mjs
 | Pieza | Comprobado |
 | --- | --- |
 | **Identidad** | El navegador se genera una clave Ed25519 con `crypto.subtle`. La privada no es extraíble: ni la propia página puede leerla. Sobrevive a recargar. |
-| **El PC comprueba al navegador** | Un navegador sin emparejar no entra. |
+| **Emparejar** | El navegador abre el enlace del QR y enseña su huella; el PC enseña la misma. Autorizado, se conecta solo. Si se rechaza no entra, y el enlace deja de servir. |
+| **Aceptar en el PC** | Sin acceso desatendido no se ve nada hasta que alguien acepta. Si rechaza, el navegador lo dice. |
+| **El PC comprueba al navegador** | Un navegador sin emparejar no entra, ni molesta a quien esté en el PC. |
 | **El navegador comprueba al PC** | Verifica la firma del PC contra su clave pública, que no viene del servidor. Si no cuadra corta, lo dice, y no sale ni una tecla. |
 | **Pantalla** | Decodifica H.264 a unos 29 fotogramas por segundo con el perfil de 30, y la imagen cambia cuando cambia la del PC. |
 | **Ratón** | Clic izquierdo y derecho, arrastre, rueda. Soltar fuera de la imagen también suelta. |
@@ -29,19 +31,17 @@ pantalla, en lugar de aplicarla.
 
 ## Lo que falta para usarlo
 
-- **Emparejar.** Es lo que bloquea el uso real. El panel genera el código y el
-  QR, y la lógica que lo canjea está probada, pero **ningún camino del producto
-  la llama**: hoy un dispositivo solo queda autorizado en las pruebas. Ver
-  [ADR-0010](../architecture/ADR-0010-emparejamiento-por-red.md).
-- **Servir la página.** Tiene que llegar por HTTPS: sin contexto seguro el
-  navegador no da ni claves ni WebRTC. Falta que el servidor propio la sirva.
+- **Un servidor con dominio.** La página la sirve Caddy junto al canal de
+  señalización ([despliegue](despliegue.md), o [en el mismo
+  PC](en-el-mismo-pc.md)). Tiene que ser HTTPS: sin él el navegador no da ni
+  claves ni WebRTC.
 - **Ejecutarlo en un iPhone.** Lo comprobado es Chromium con toques simulados.
 
 ## Un límite que conviene conocer
 
 La página la sirve un servidor, y quien controle ese servidor puede cambiarla.
-La comprobación del PC protege de un servidor de **señalización** manipulado, no
-de una **página** manipulada. Una aplicación instalada no tiene ese problema; es
+Comparar la huella y comprobar la firma del PC protegen de un servidor de
+**señalización** manipulado, no de una **página** manipulada. Una aplicación instalada no tiene ese problema; es
 la razón de fondo para hacer algún día la nativa.
 
 ## Corrección

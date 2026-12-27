@@ -11,7 +11,7 @@
 //!   el raton.
 //! - Que uno que no esta emparejado no entra, y que el motivo no le dice nada.
 //! - Que uno revocado se rechaza igual que uno desconocido.
-//! - Que uno sin acceso desatendido no entra solo.
+//! - Que uno sin acceso desatendido entra solo si alguien lo acepta en el PC.
 //! - Que no se concede mas de lo concedido, aunque lo pida.
 //! - Y lo mas importante: que **nada toca el equipo antes de comprobar quien
 //!   hay al otro lado**.
@@ -20,7 +20,7 @@ mod comun;
 
 use std::time::Duration;
 
-use comun::{Device, HostDeProducto, STEP_TIMEOUT, TestServer};
+use comun::{Device, HostDeProducto, STEP_TIMEOUT, TestServer, esperar};
 use nexus_core::protocol::Envelope;
 use nexus_core::protocol::control::{ControlMessage, ControlRequest};
 use nexus_core::protocol::input::{InputEvent, KeyState, PointerButton};
@@ -302,8 +302,70 @@ async fn un_dispositivo_revocado_se_rechaza_igual_que_uno_desconocido() {
     host.parar().await;
 }
 
+/// Pide sesion mientras una persona contesta en el PC.
+async fn llamar_y_contestar(
+    controlador: &mut Controlador,
+    host: &HostDeProducto,
+    aceptar: bool,
+) -> ServerToClient {
+    let persona = async {
+        let quien = esperar("la llamada", || {
+            host.puerta.caller(nexus_core::Timestamp::now())
+        })
+        .await;
+        assert_eq!(quien.name, "iPad sin desatendido");
+        assert!(
+            host.puerta
+                .answer(quien.session_id, aceptar, nexus_core::Timestamp::now())
+        );
+    };
+    tokio::join!(
+        controlador.pedir(host.id(), PermissionSet::standard()),
+        persona
+    )
+    .0
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn sin_acceso_desatendido_el_host_lo_dice_en_lugar_de_dejar_esperando() {
+async fn sin_acceso_desatendido_decide_quien_este_delante_del_pc() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad sin desatendido");
+    let mut host = HostDeProducto::arrancar(
+        &server,
+        vec![emparejado(&ipad, PermissionSet::standard(), false)],
+    )
+    .await;
+    let mut controlador = Controlador::conectar(&server, ipad).await;
+
+    // Que no: no entra, y el dispositivo recibe una explicacion.
+    match llamar_y_contestar(&mut controlador, &host, false).await {
+        ServerToClient::SessionRejected { reason, .. } => assert!(!reason.is_empty()),
+        otro => panic!("deberia rechazarse, llego {otro:?}"),
+    }
+    match host.siguiente_evento().await {
+        RuntimeEvent::SessionDecided { accepted, .. } => assert!(!accepted),
+        otro => panic!("se esperaba la decision, llego {otro:?}"),
+    }
+
+    // Que si: la sesion se abre y funciona igual que una desatendida.
+    let session_id = match llamar_y_contestar(&mut controlador, &host, true).await {
+        ServerToClient::SessionAccepted { session_id, .. } => session_id,
+        otro => panic!("deberia aceptarse, llego {otro:?}"),
+    };
+    let identidad = controlador.device.duplicate_identity();
+    let enviado = tokio::time::timeout(
+        TIMEOUT,
+        controlador.sesionar(session_id, host.id(), &identidad),
+    )
+    .await
+    .expect("la sesion deberia completarse");
+    assert!(enviado);
+    assert_eq!(host.inyector.recorded().len(), 2, "el toque llega");
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn si_quien_llama_se_va_la_llamada_desaparece() {
     let server = TestServer::start().await;
     let ipad = Device::controller("iPad sin desatendido");
     let host = HostDeProducto::arrancar(
@@ -311,20 +373,28 @@ async fn sin_acceso_desatendido_el_host_lo_dice_en_lugar_de_dejar_esperando() {
         vec![emparejado(&ipad, PermissionSet::standard(), false)],
     )
     .await;
-
     let mut controlador = Controlador::conectar(&server, ipad).await;
-    match controlador
-        .pedir(host.id(), PermissionSet::standard())
+    controlador
+        .sig
+        .send(ClientToServer::RequestSession {
+            host_id: host.id(),
+            requested_permissions: PermissionSet::standard(),
+        })
         .await
-    {
-        ServerToClient::SessionRejected { reason, .. } => {
-            assert!(
-                reason.contains("aceptar la sesion en el PC"),
-                "el usuario tiene que entender que le falta: {reason}"
-            );
-        }
-        otro => panic!("deberia rechazarse con explicacion, llego {otro:?}"),
-    }
+        .expect("pide sesion");
+    esperar("la llamada", || {
+        host.puerta.caller(nexus_core::Timestamp::now())
+    })
+    .await;
+
+    drop(controlador);
+    esperar("que se retire la llamada", || {
+        host.puerta
+            .caller(nexus_core::Timestamp::now())
+            .is_none()
+            .then_some(())
+    })
+    .await;
     host.parar().await;
 }
 
