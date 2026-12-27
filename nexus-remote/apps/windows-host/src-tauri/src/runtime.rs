@@ -93,6 +93,14 @@ pub struct RuntimeConfig {
 pub trait DeviceLookup: Send + Sync {
     /// Busca un dispositivo emparejado.
     fn get(&self, device_id: DeviceId) -> Option<DeviceRecord>;
+
+    /// Avisa cada vez que cambia el registro.
+    ///
+    /// Por omision no avisa nunca, que es lo correcto para un registro que no
+    /// cambia.
+    fn changes(&self) -> watch::Receiver<u64> {
+        watch::Sender::new(0).subscribe()
+    }
 }
 
 /// Quien contesta a un dispositivo que pide emparejarse.
@@ -175,6 +183,13 @@ pub enum RuntimeEvent {
         /// Permisos efectivos.
         permissions: PermissionSet,
     },
+    /// Cambiaron los permisos de la sesion en curso.
+    PermissionsChanged {
+        /// Sesion.
+        session_id: SessionId,
+        /// Permisos efectivos a partir de ahora.
+        permissions: PermissionSet,
+    },
     /// La sesion termino.
     SessionEnded {
         /// Sesion.
@@ -210,6 +225,13 @@ pub const BINDING_TIMEOUT: Duration = Duration::from_secs(30);
 /// Un hilo de captura atascado o una red muerta no pueden dejar la sesion a
 /// medio cerrar, con el equipo contando que sigue abierta.
 const CLOSE_STEP: Duration = Duration::from_secs(2);
+
+/// Lo mas que se retrasa un corte decidido aqui para explicarle el motivo al
+/// otro extremo.
+const GOODBYE_LIMIT: Duration = Duration::from_millis(200);
+
+/// Lo que se le da a la despedida para salir a la red antes de cerrar.
+const GOODBYE_FLUSH: Duration = Duration::from_millis(50);
 
 /// Lo mas que se espera al dejar de atender con una sesion abierta.
 const STOP_LIMIT: Duration = Duration::from_secs(8);
@@ -601,6 +623,9 @@ impl HostRuntime {
         controller_capabilities: &CapabilitySet,
         requested_permissions: &PermissionSet,
     ) -> Result<(), TransportError> {
+        // Antes de leer el registro, para que ningun cambio se cuele entre
+        // decidir la sesion y empezar a vigilarla.
+        let cambios = self.lookup.changes();
         let record = self.lookup.get(controller.id);
         let decision = admission::decide(
             record.as_ref(),
@@ -691,7 +716,13 @@ impl HostRuntime {
         })
         .await?;
 
-        self.serve_session(sig, ice, session_id, &controller, permissions, &peer_key)
+        let trato = Trato {
+            controller,
+            capabilities: controller_capabilities.clone(),
+            requested: requested_permissions.clone(),
+            peer_key,
+        };
+        self.serve_session(sig, ice, session_id, &trato, permissions, cambios)
             .await
     }
 
@@ -726,12 +757,12 @@ impl HostRuntime {
         sig: &mut SignalingClient,
         ice: &nexus_transport::IceConfiguration,
         session_id: SessionId,
-        controller: &DeviceInfo,
+        trato: &Trato,
         permissions: PermissionSet,
-        peer_key: &DevicePublicKey,
+        cambios: watch::Receiver<u64>,
     ) -> Result<(), TransportError> {
         let mut viva = Viva {
-            estado: SessionState::new(session_id, controller.id, self.identity.device_id()),
+            estado: SessionState::new(session_id, trato.controller.id, self.identity.device_id()),
             permissions,
             peer: None,
             handler: None,
@@ -739,13 +770,18 @@ impl HostRuntime {
             bombeo: None,
         };
         let mut parar = self.stopping.subscribe();
+        // Se vigila desde fuera del bucle de la sesion: aunque ese bucle
+        // estuviera esperando a una red atascada, retirar la autorizacion corta
+        // en el acto.
+        let retirada = retirada(Arc::clone(&self.lookup), trato, cambios.clone());
 
         let resultado = tokio::select! {
             biased;
             () = avisado(&mut parar) => {
                 Ok((CloseReason::HostPolicy, "este equipo dejo de atender sesiones"))
             }
-            resultado = self.conducir(sig, ice, &mut viva, peer_key) => resultado,
+            motivo = retirada => Ok(motivo),
+            resultado = self.conducir(sig, ice, &mut viva, trato, cambios) => resultado,
         };
 
         let (motivo, enlace) = match resultado {
@@ -784,7 +820,18 @@ impl HostRuntime {
 
         cerrar_trabajos(handler.as_mut(), &mut envios, bombeo).await;
         let counts = recuento(handler.as_ref());
+        // Solo se le explica a quien ya demostro quien es.
+        let autenticado = handler.is_some();
         drop(handler);
+        if autenticado
+            && matches!(
+                motivo.0,
+                CloseReason::HostPolicy | CloseReason::DeviceRevoked
+            )
+            && let Some(peer) = &peer
+        {
+            despedir(peer, motivo.1).await;
+        }
 
         let adios = sig.send(ClientToServer::Bye {
             session_id: estado.session_id,
@@ -809,7 +856,8 @@ impl HostRuntime {
         sig: &mut SignalingClient,
         ice: &nexus_transport::IceConfiguration,
         viva: &mut Viva,
-        peer_key: &DevicePublicKey,
+        trato: &Trato,
+        mut cambios: watch::Receiver<u64>,
     ) -> Result<Motivo, Fallo> {
         let Viva {
             estado,
@@ -863,6 +911,17 @@ impl HostRuntime {
                         return Ok(fin);
                     }
                 }
+                () = cambio(&mut cambios) => {
+                    match vigentes(self.lookup.as_ref(), trato) {
+                        Ok(nuevos) if nuevos == *permissions => {}
+                        Ok(nuevos) => {
+                            *permissions = nuevos;
+                            self.cambiar_permisos(estado, permissions, peer, handler.as_mut())
+                                .await;
+                        }
+                        Err(motivo) => return Ok(motivo),
+                    }
+                }
                 Some(respuesta) = self.pairings.join_next() => {
                     answer_pairing(sig, respuesta).await.map_err(Fallo::Enlace)?;
                 }
@@ -891,7 +950,7 @@ impl HostRuntime {
             // La atadura se comprueba en cuanto se tienen las dos piezas, y es
             // lo unico que da paso al manejador.
             if handler.is_none() {
-                match self.autorizar(estado, peer_key, permissions).await {
+                match self.autorizar(estado, &trato.peer_key, permissions).await {
                     Ok(nuevo) => *handler = nuevo,
                     Err(motivo) => return Ok(motivo),
                 }
@@ -940,6 +999,32 @@ impl HostRuntime {
         .await;
 
         Ok(Some(handler))
+    }
+
+    /// Pone en vigor otros permisos en la sesion en curso y lo cuenta.
+    async fn cambiar_permisos(
+        &self,
+        estado: &SessionState,
+        permissions: &PermissionSet,
+        peer: &PeerSession,
+        handler: Option<&mut SessionHandler>,
+    ) {
+        // Sin manejador todavia no hay nada en marcha: nacera ya con estos.
+        let Some(handler) = handler else { return };
+        tracing::info!("cambian los permisos de la sesion en curso");
+        match handler.set_permissions(permissions.clone()) {
+            Ok(avisos) => {
+                for aviso in avisos {
+                    responder(peer, &aviso).await;
+                }
+            }
+            Err(error) => tracing::error!(%error, "no se pudo avisar del cambio de permisos"),
+        }
+        self.emit(RuntimeEvent::PermissionsChanged {
+            session_id: estado.session_id,
+            permissions: permissions.clone(),
+        })
+        .await;
     }
 
     /// Pone en marcha el envio de la pantalla de una sesion ya autenticada.
@@ -1229,6 +1314,93 @@ async fn answer_pairing(
 async fn responder(peer: &PeerSession, respuesta: &str) {
     if let Err(error) = peer.send(CONTROL_CHANNEL, respuesta.as_bytes()).await {
         tracing::warn!(%error, "no se pudo contestar por el canal de control");
+    }
+}
+
+/// Dice al otro extremo por que se corta, sin dejar que eso retrase el corte.
+async fn despedir(peer: &PeerSession, motivo: &str) {
+    let aviso = SessionHandler::event(HostEvent::Closing {
+        reason: motivo.to_owned(),
+    });
+    match aviso {
+        Ok(aviso) => {
+            let envio = async {
+                responder(peer, &aviso).await;
+                // Enviar es dejarlo en la cola: cerrar en el mismo instante la
+                // tiraria antes de que saliera a la red.
+                tokio::time::sleep(GOODBYE_FLUSH).await;
+            };
+            if tokio::time::timeout(GOODBYE_LIMIT, envio).await.is_err() {
+                tracing::debug!("no dio tiempo a explicar el cierre");
+            }
+        }
+        Err(error) => tracing::error!(%error, "no se pudo codificar la despedida"),
+    }
+}
+
+/// Lo que se acordo al abrir la sesion, para poder volver a comprobarlo.
+struct Trato {
+    controller: DeviceInfo,
+    capabilities: CapabilitySet,
+    /// Lo que pidio el otro extremo. Los permisos en vigor son siempre esto
+    /// cruzado con lo concedido: ampliar lo concedido no da nada que no pidiera.
+    requested: PermissionSet,
+    peer_key: DevicePublicKey,
+}
+
+/// Con que permisos sigue la sesion segun el registro de ahora mismo.
+///
+/// Pasa por la misma decision que al abrirla. Lo que no bastaria para empezar
+/// una sesion no basta para seguir con ella.
+fn vigentes(lookup: &dyn DeviceLookup, trato: &Trato) -> Result<PermissionSet, Motivo> {
+    let record = lookup.get(trato.controller.id);
+    if !record
+        .as_ref()
+        .is_some_and(|r| r.is_active() && r.public_key == trato.peer_key)
+    {
+        return Err((
+            CloseReason::DeviceRevoked,
+            "este equipo retiro la autorizacion de este dispositivo",
+        ));
+    }
+    match admission::decide(
+        record.as_ref(),
+        &trato.controller,
+        &trato.requested,
+        &trato.capabilities,
+        &admission::host_capabilities(),
+    ) {
+        // Que ahora haga falta aceptarla en el PC es para la proxima: esta ya
+        // la acepto quien podia.
+        Decision::Accept { permissions, .. } | Decision::NeedsConfirmation { permissions, .. } => {
+            Ok(permissions)
+        }
+        Decision::Reject { .. } => Err((
+            CloseReason::HostPolicy,
+            "este dispositivo ya no tiene permiso para ver la pantalla",
+        )),
+    }
+}
+
+/// Termina cuando la sesion deja de estar autorizada, con el motivo.
+async fn retirada(
+    lookup: Arc<dyn DeviceLookup>,
+    trato: &Trato,
+    mut cambios: watch::Receiver<u64>,
+) -> Motivo {
+    loop {
+        cambio(&mut cambios).await;
+        if let Err(motivo) = vigentes(lookup.as_ref(), trato) {
+            return motivo;
+        }
+    }
+}
+
+/// Espera al siguiente cambio del registro.
+async fn cambio(cambios: &mut watch::Receiver<u64>) {
+    if cambios.changed().await.is_err() {
+        // El registro no avisa de cambios: no los habra.
+        std::future::pending::<()>().await;
     }
 }
 

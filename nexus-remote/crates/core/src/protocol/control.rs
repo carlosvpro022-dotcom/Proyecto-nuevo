@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{RequestId, TransferId};
 use crate::monitor::MonitorLayout;
-use crate::permissions::Permission;
+use crate::permissions::{Permission, PermissionSet};
 use crate::protocol::input::InputEvent;
 use crate::quality::QualityProfile;
 use crate::time::Timestamp;
@@ -389,6 +389,14 @@ pub enum HostEvent {
     ScreenStopped {
         /// Motivo legible.
         reason: String,
+    },
+    /// En el host cambiaron los permisos de este dispositivo.
+    ///
+    /// Ya estan en vigor cuando llega. Es informativo: quien decide cada orden
+    /// sigue siendo el host.
+    PermissionsChanged {
+        /// Lo que se puede hacer a partir de ahora.
+        permissions: PermissionSet,
     },
     /// El host va a cerrar la sesion.
     Closing {

@@ -241,7 +241,7 @@ fn apply(
             estado.active_session = Some(ActiveSession {
                 session_id: session_id.to_string(),
                 controller: controller.to_string(),
-                permissions: permissions.iter().map(|p| p.name().to_owned()).collect(),
+                permissions: permission_names(permissions),
                 started_at_ms: now.0,
             });
             estado.sessions_served = estado.sessions_served.saturating_add(1);
@@ -249,6 +249,19 @@ fn apply(
             drop(estado);
 
             return log_start(host, *session_id, *controller, now);
+        }
+        RuntimeEvent::PermissionsChanged {
+            session_id,
+            permissions,
+        } => {
+            let session_id = session_id.to_string();
+            if let Some(activa) = estado
+                .active_session
+                .as_mut()
+                .filter(|activa| activa.session_id == session_id)
+            {
+                activa.permissions = permission_names(permissions);
+            }
         }
         RuntimeEvent::SessionEnded {
             session_id,
@@ -316,6 +329,13 @@ impl std::fmt::Debug for StoreLookup {
 }
 
 impl crate::runtime::DeviceLookup for StoreLookup {
+    fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .changes()
+    }
+
     fn get(&self, device_id: DeviceId) -> Option<nexus_security::registry::DeviceRecord> {
         let host = self
             .0
@@ -543,6 +563,33 @@ mod tests {
                 .contains(&Permission::ViewScreen.name().to_owned())
         );
         assert_eq!(estado.sessions_served, 1);
+    }
+
+    #[test]
+    fn el_resumen_sigue_los_permisos_de_la_sesion() {
+        let compartido = estado_compartido();
+        let controller = DeviceId::new();
+        let servicio = servicio_con_dispositivo(controller);
+        let session_id = SessionId::new();
+        for event in [
+            RuntimeEvent::SessionStarted {
+                session_id,
+                controller,
+                permissions: PermissionSet::full(),
+            },
+            RuntimeEvent::PermissionsChanged {
+                session_id,
+                permissions: PermissionSet::view_only(),
+            },
+        ] {
+            aplicar_con(&event, &compartido, &servicio);
+        }
+
+        let estado = compartido.lock().expect("sin envenenar").clone();
+        assert_eq!(
+            estado.active_session.expect("hay sesion").permissions,
+            permission_names(&PermissionSet::view_only())
+        );
     }
 
     #[test]

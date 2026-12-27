@@ -25,7 +25,7 @@ use nexus_security::DeviceIdentity;
 use nexus_security::identity::DevicePublicKey;
 use nexus_security::pairing::{DEFAULT_PAIRING_TTL, PairingInvite, PairingWindow};
 use nexus_security::registry::DeviceRecord;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::error::{HostError, HostResult};
 use crate::store::Store;
@@ -170,6 +170,8 @@ pub struct HostService {
     key_state: crate::identity::KeyState,
     store: Store,
     pairing: Option<OpenPairing>,
+    /// Sube cada vez que cambia algo del registro de dispositivos.
+    changes: watch::Sender<u64>,
 }
 
 impl HostService {
@@ -201,6 +203,7 @@ impl HostService {
             key_state: cargada.key,
             store,
             pairing: None,
+            changes: watch::Sender::new(0),
         })
     }
 
@@ -228,6 +231,7 @@ impl HostService {
             },
             store: Store::open_in_memory()?,
             pairing: None,
+            changes: watch::Sender::new(0),
         })
     }
 
@@ -504,6 +508,7 @@ impl HostService {
             return Err(error);
         }
         self.pairing = None;
+        self.registry_changed();
         candidate.reply(PairingOutcome::Approved {
             permissions: record.permissions.clone(),
         });
@@ -525,6 +530,19 @@ impl HostService {
         self.close_pairing("en el PC no se autorizo este dispositivo")
     }
 
+    /// Avisa cada vez que cambia el registro de dispositivos.
+    ///
+    /// Es lo que permite que una revocacion corte la sesion que ya estaba
+    /// abierta, y no solo la siguiente.
+    #[must_use]
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn registry_changed(&self) {
+        self.changes.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
     /// Lista los dispositivos autorizados.
     ///
     /// # Errors
@@ -539,7 +557,7 @@ impl HostService {
             .collect())
     }
 
-    /// Revoca un dispositivo.
+    /// Revoca un dispositivo y corta la sesion que tenga abierta.
     ///
     /// # Errors
     ///
@@ -552,6 +570,7 @@ impl HostService {
         }
         if self.store.revoke_device(device_id, now)? {
             tracing::warn!(%device_id, "dispositivo revocado");
+            self.registry_changed();
         }
         Ok(())
     }
@@ -564,6 +583,7 @@ impl HostService {
     pub fn delete_device(&mut self, device_id: DeviceId) -> HostResult<()> {
         if self.store.delete_device(device_id)? {
             tracing::warn!(%device_id, "dispositivo borrado");
+            self.registry_changed();
             Ok(())
         } else {
             Err(HostError::UnknownDevice {
@@ -572,7 +592,8 @@ impl HostService {
         }
     }
 
-    /// Cambia los permisos de un dispositivo.
+    /// Cambia los permisos de un dispositivo, tambien en la sesion que tenga
+    /// abierta.
     ///
     /// # Errors
     ///
@@ -590,6 +611,7 @@ impl HostService {
                 })?;
         record.permissions = permissions;
         self.store.save_device(device_id, &record)?;
+        self.registry_changed();
         Ok(record)
     }
 

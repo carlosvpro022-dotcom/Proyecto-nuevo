@@ -18,7 +18,9 @@ use nexus_core::protocol::Envelope;
 use nexus_core::protocol::control::PowerAction;
 use nexus_core::protocol::control::{ControlMessage, ControlRequest, ControlResponse, HostEvent};
 use nexus_core::protocol::input::InputEvent;
-use nexus_core::{CoreError, PermissionSet, QualityPreset, QualityProfile, RequestId, Timestamp};
+use nexus_core::{
+    CoreError, Permission, PermissionSet, QualityPreset, QualityProfile, RequestId, Timestamp,
+};
 use nexus_file_transfer::AccessPolicy;
 use nexus_file_transfer::error::FileError;
 use nexus_input::{InputInjector, resolve};
@@ -90,8 +92,9 @@ impl std::fmt::Debug for SessionHandler {
 impl SessionHandler {
     /// Crea el manejador con los permisos que concedio el host.
     ///
-    /// Los permisos no se vuelven a negociar durante la sesion: son los que el
-    /// host decidio al aceptarla, a partir de su registro de dispositivos.
+    /// Son los que el host decidio al aceptar la sesion, a partir de su registro
+    /// de dispositivos. El otro extremo no puede cambiarlos; el host si, con
+    /// [`Self::set_permissions`].
     pub fn new(
         permissions: PermissionSet,
         monitors: MonitorLayout,
@@ -452,6 +455,40 @@ impl SessionHandler {
             Some(event) => Self::event(event).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// Pone en vigor otros permisos, y para lo que ya no se puede hacer.
+    ///
+    /// Quitar un permiso no es solo rechazar la siguiente orden: una tecla que
+    /// se pulso antes seguiria pulsada, y un archivo a medias seguiria
+    /// viajando. Devuelve los avisos para el otro extremo.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Protocol`] si un aviso no se puede codificar.
+    pub fn set_permissions(&mut self, permissions: PermissionSet) -> HostResult<Vec<String>> {
+        let antes = std::mem::replace(&mut self.permissions, permissions);
+        let ahora = &self.permissions;
+        let perdido = |p: Permission| antes.has(p) && !ahora.has(p);
+        let now = Timestamp::now();
+
+        if (perdido(Permission::ControlPointer) || perdido(Permission::ControlKeyboard))
+            && let Err(error) = self.injector.release_all()
+        {
+            tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
+        }
+        let mut avisos = Vec::new();
+        if perdido(Permission::FileRead) {
+            self.pending_downloads.clear();
+            avisos.extend(self.files.cancel_downloads(now));
+        }
+        if perdido(Permission::FileWrite) {
+            avisos.extend(self.files.cancel_uploads(now));
+        }
+        avisos.push(HostEvent::PermissionsChanged {
+            permissions: self.permissions.clone(),
+        });
+        avisos.into_iter().map(Self::event).collect()
     }
 
     /// Cierra las transferencias al terminar la sesion.
@@ -909,6 +946,52 @@ mod tests {
             .filter(|name| name != "dato.txt")
             .collect();
         assert!(restos.is_empty(), "quedaron restos: {restos:?}");
+    }
+
+    #[test]
+    fn retirar_el_permiso_de_escribir_corta_la_subida_en_curso() {
+        let (mut probe, _temp, compartida) = probe_con_carpetas(PermissionSet::full());
+        let destino = compartida.join("a-medias.bin");
+        probe
+            .send(ControlRequest::UploadStart {
+                path: destino.to_string_lossy().into_owned(),
+                size_bytes: 4,
+            })
+            .expect("deberia contestar");
+        assert_eq!(probe.handler.active_transfers(), 1);
+
+        let mut menos = PermissionSet::full();
+        menos.revoke(Permission::FileWrite);
+        let avisos = probe.handler.set_permissions(menos).expect("cambia");
+
+        assert_eq!(probe.handler.active_transfers(), 0);
+        assert!(avisos[0].contains("cancelled"), "{avisos:?}");
+        assert!(avisos[1].contains("permissions_changed"), "{avisos:?}");
+        let archivos = std::fs::read_dir(&compartida).expect("lee").count();
+        assert_eq!(archivos, 1, "solo queda el que ya estaba");
+    }
+
+    #[test]
+    fn retirar_el_permiso_de_leer_corta_la_descarga_en_curso() {
+        let (mut probe, _temp, compartida) = probe_con_carpetas(PermissionSet::full());
+        probe
+            .send(ControlRequest::DownloadStart {
+                path: compartida.join("dato.txt").to_string_lossy().into_owned(),
+            })
+            .expect("deberia contestar");
+        let en_marcha = probe.handler.take_pending_download().expect("hay descarga");
+
+        let mut menos = PermissionSet::full();
+        menos.revoke(Permission::FileRead);
+        probe.handler.set_permissions(menos).expect("cambia");
+
+        assert!(
+            en_marcha
+                .cancelled
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "la tarea que envia tiene que enterarse"
+        );
+        assert_eq!(probe.handler.active_transfers(), 0);
     }
 
     /// Manejador con un portapapeles en memoria que la prueba puede mirar.

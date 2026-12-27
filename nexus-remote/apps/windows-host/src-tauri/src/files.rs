@@ -282,6 +282,24 @@ impl FileService {
         })
     }
 
+    /// Cancela todas las subidas en curso y borra lo que hubieran escrito.
+    pub fn cancel_uploads(&mut self, now: Timestamp) -> Vec<HostEvent> {
+        let ids: Vec<_> = self.uploads.keys().copied().collect();
+        self.cancel_each(ids, now)
+    }
+
+    /// Cancela todas las descargas en curso.
+    pub fn cancel_downloads(&mut self, now: Timestamp) -> Vec<HostEvent> {
+        let ids: Vec<_> = self.downloads.keys().copied().collect();
+        self.cancel_each(ids, now)
+    }
+
+    fn cancel_each(&mut self, ids: Vec<TransferId>, now: Timestamp) -> Vec<HostEvent> {
+        ids.into_iter()
+            .filter_map(|id| self.cancel(id, now).ok())
+            .collect()
+    }
+
     /// Atiende un marco recibido por el canal de archivos.
     ///
     /// Devuelve el evento de progreso que toque enviar, o `None` cuando no toca

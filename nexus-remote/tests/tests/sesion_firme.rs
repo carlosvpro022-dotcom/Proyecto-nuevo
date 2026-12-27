@@ -5,6 +5,7 @@
 
 mod comun;
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use comun::{
@@ -12,13 +13,17 @@ use comun::{
     enviar_candidato,
 };
 use nexus_core::protocol::Envelope;
-use nexus_core::protocol::control::{ControlMessage, ControlRequest};
+use nexus_core::protocol::control::{ControlMessage, ControlRequest, HostEvent};
 use nexus_core::protocol::input::{InputEvent, KeyState, PointerButton};
 use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
-use nexus_core::{CloseReason, DeviceId, PermissionSet, RequestId, SessionId};
+use nexus_core::{
+    CloseReason, DeviceId, Permission, PermissionSet, RequestId, SessionId, Timestamp,
+};
+use nexus_security::DeviceIdentity;
 use nexus_security::registry::DeviceRecord;
 use nexus_transport::client::SignalingClient;
 use nexus_transport::peer::{CONTROL_CHANNEL, LinkPhase, PeerEvent, PeerRole, PeerSession};
+use nexus_windows_host::HostService;
 use nexus_windows_host::runtime::RuntimeEvent;
 
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -133,6 +138,43 @@ impl Abierta {
             .expect("envia por el canal de control");
     }
 
+    /// Espera a un aviso del host por el canal de control.
+    async fn aviso(&mut self) -> HostEvent {
+        tokio::time::timeout(STEP_TIMEOUT, async {
+            loop {
+                if let PeerEvent::Message { data, .. } =
+                    self.peer.next_event().await.expect("la conexion vive")
+                    && let Ok(sobre) = Envelope::<ControlMessage>::decode(
+                        std::str::from_utf8(&data).expect("texto"),
+                    )
+                    && let ControlMessage::Event(aviso) = sobre.payload
+                {
+                    return aviso;
+                }
+            }
+        })
+        .await
+        .expect("el host deberia avisar")
+    }
+
+    /// Si el host contesta todavia a una peticion.
+    async fn sigue_viva(&mut self) -> bool {
+        self.mandar(ControlRequest::ListMonitors).await;
+        let pregunta = async {
+            while let Some(evento) = self.peer.next_event().await {
+                if let PeerEvent::Message { data, .. } = evento
+                    && String::from_utf8_lossy(&data).contains("monitors")
+                {
+                    return true;
+                }
+            }
+            false
+        };
+        tokio::time::timeout(STEP_TIMEOUT, pregunta)
+            .await
+            .unwrap_or(false)
+    }
+
     /// Espera a enterarse, por donde sea, de que la sesion acabo.
     async fn hasta_el_final(&mut self) -> Duration {
         let empezo = Instant::now();
@@ -167,7 +209,7 @@ fn emparejado(device: &Device, permisos: PermissionSet) -> DeviceRecord {
         device.identity.public_key(),
         permisos,
         true,
-        nexus_core::Timestamp::now(),
+        Timestamp::now(),
     )
 }
 
@@ -290,5 +332,204 @@ async fn dejar_de_atender_cierra_la_sesion_en_orden() {
         CloseReason::HostPolicy
     );
     assert_eq!(host.inyector.releases(), 1, "lo pulsado se suelta");
+    host.parar().await;
+}
+
+/// El servicio del host tal como lo usa el producto, con estos dispositivos ya
+/// emparejados.
+fn servicio_con(dispositivos: &[DeviceRecord]) -> Arc<Mutex<HostService>> {
+    let servicio = HostService::open_ephemeral(DeviceIdentity::generate(DeviceId::new()))
+        .expect("host en memoria");
+    for record in dispositivos {
+        servicio
+            .store()
+            .save_device(record.info.id, record)
+            .expect("guarda el dispositivo");
+    }
+    Arc::new(Mutex::new(servicio))
+}
+
+/// Lo mas que puede tardar un corte en notarse en el otro extremo.
+const CORTE: Duration = Duration::from_secs(1);
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revocar_corta_la_sesion_abierta_en_menos_de_un_segundo() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let servicio = servicio_con(&[emparejado(&ipad, PermissionSet::standard())]);
+    let mut host = HostDeProducto::arrancar_con_servicio(&server, &servicio).await;
+    let quien = ipad.id();
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .revoke_device(quien, Timestamp::now())
+        .expect("revoca");
+    let tardo = abierta.hasta_el_final().await;
+
+    assert!(tardo < CORTE, "tardo {tardo:?}");
+    assert_eq!(
+        fin_de(&mut host, abierta.session_id).await,
+        CloseReason::DeviceRevoked
+    );
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn borrar_un_dispositivo_tambien_corta_su_sesion() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let servicio = servicio_con(&[emparejado(&ipad, PermissionSet::standard())]);
+    let mut host = HostDeProducto::arrancar_con_servicio(&server, &servicio).await;
+    let quien = ipad.id();
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .delete_device(quien)
+        .expect("borra");
+
+    match abierta.aviso().await {
+        HostEvent::Closing { reason } => assert!(reason.contains("autorizacion"), "{reason}"),
+        otro => panic!("deberia despedirse, llego {otro:?}"),
+    }
+    assert_eq!(
+        fin_de(&mut host, abierta.session_id).await,
+        CloseReason::DeviceRevoked
+    );
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn revocar_a_otro_no_toca_la_sesion_en_curso() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let iphone = Device::controller("iPhone");
+    let servicio = servicio_con(&[
+        emparejado(&ipad, PermissionSet::standard()),
+        emparejado(&iphone, PermissionSet::standard()),
+    ]);
+    let host = HostDeProducto::arrancar_con_servicio(&server, &servicio).await;
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .revoke_device(iphone.id(), Timestamp::now())
+        .expect("revoca");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert!(abierta.sigue_viva().await);
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quitar_el_raton_se_nota_en_la_sesion_abierta() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let servicio = servicio_con(&[emparejado(&ipad, PermissionSet::standard())]);
+    let mut host = HostDeProducto::arrancar_con_servicio(&server, &servicio).await;
+    let quien = ipad.id();
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+    let pulsar = || ControlRequest::Input {
+        event: InputEvent::PointerButton {
+            button: PointerButton::Left,
+            state: KeyState::Down,
+        },
+    };
+    abierta.mandar(pulsar()).await;
+    comun::esperar("el boton pulsado", || {
+        (host.inyector.recorded().len() == 1).then_some(())
+    })
+    .await;
+
+    let mut menos = PermissionSet::standard();
+    menos.revoke(Permission::ControlPointer);
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .set_device_permissions(quien, menos)
+        .expect("cambia los permisos");
+
+    match abierta.aviso().await {
+        HostEvent::PermissionsChanged { permissions } => {
+            assert!(!permissions.has(Permission::ControlPointer));
+            assert!(permissions.has(Permission::ViewScreen));
+        }
+        otro => panic!("deberia avisar del cambio, llego {otro:?}"),
+    }
+    assert_eq!(host.inyector.releases(), 1, "el boton pulsado se suelta");
+
+    abierta.mandar(pulsar()).await;
+    assert!(abierta.sigue_viva().await, "la sesion sigue");
+    assert_eq!(host.inyector.recorded().len(), 1, "el raton ya no obedece");
+
+    // Devolverlo tambien vale en el acto.
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .set_device_permissions(quien, PermissionSet::full())
+        .expect("cambia los permisos");
+    match abierta.aviso().await {
+        HostEvent::PermissionsChanged { permissions } => {
+            assert!(permissions.has(Permission::ControlPointer));
+            assert!(
+                !permissions.has(Permission::Shutdown),
+                "lo que no se pidio al abrir no se regala"
+            );
+        }
+        otro => panic!("deberia avisar del cambio, llego {otro:?}"),
+    }
+
+    // Y el panel se entera de las dos cosas.
+    let mut avisos = 0;
+    while avisos < 2 {
+        if let RuntimeEvent::PermissionsChanged { .. } = host.siguiente_evento().await {
+            avisos += 1;
+        }
+    }
+    host.parar().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sin_permiso_de_pantalla_la_sesion_se_acaba() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let servicio = servicio_con(&[emparejado(&ipad, PermissionSet::standard())]);
+    let mut host = HostDeProducto::arrancar_con_servicio(&server, &servicio).await;
+    let quien = ipad.id();
+    let mut abierta = Cliente::conectar(&server, ipad)
+        .await
+        .abrir(host.id(), PermissionSet::standard())
+        .await;
+
+    let mut ciego = PermissionSet::standard();
+    ciego.revoke(Permission::ViewScreen);
+    servicio
+        .lock()
+        .expect("sin envenenar")
+        .set_device_permissions(quien, ciego)
+        .expect("cambia los permisos");
+    let tardo = abierta.hasta_el_final().await;
+
+    assert!(tardo < CORTE, "tardo {tardo:?}");
+    assert_eq!(
+        fin_de(&mut host, abierta.session_id).await,
+        CloseReason::HostPolicy
+    );
     host.parar().await;
 }

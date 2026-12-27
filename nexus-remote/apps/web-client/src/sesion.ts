@@ -329,6 +329,9 @@ export class Sesion {
     if (carga["event"] === "screen_stopped") {
       this.reanudar(String(carga["reason"]));
     }
+    if (carga["event"] === "closing") {
+      this.terminar(`el PC cerro la sesion: ${String(carga["reason"])}`);
+    }
     this.observador.evento?.(carga);
   }
 
