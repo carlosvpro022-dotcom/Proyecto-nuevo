@@ -575,7 +575,7 @@ impl HostService {
         Ok(())
     }
 
-    /// Borra un dispositivo y su historial.
+    /// Borra un dispositivo. Lo que hizo sigue en el historial.
     ///
     /// # Errors
     ///

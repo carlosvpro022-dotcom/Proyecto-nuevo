@@ -26,6 +26,7 @@ import {
   type PendingRequests,
   type SharedFolder,
   type RuntimeStatus,
+  type RefusalRow,
   type SessionRow,
   type SignalingProbe,
   type SystemStatus,
@@ -111,6 +112,7 @@ export function App() {
   const [checking, setChecking] = useState(false);
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [refusals, setRefusals] = useState<RefusalRow[]>([]);
   const [exposure, setExposure] = useState<NetworkExposure | null>(null);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
@@ -128,6 +130,7 @@ export function App() {
         engine,
         runtimeStatus,
         history,
+        refused,
         network,
         shared,
       ] = await Promise.all([
@@ -140,11 +143,13 @@ export function App() {
         api.engineStatus(),
         api.runtimeStatus(),
         api.sessionHistory(),
+        api.refusedAttempts(),
         api.networkExposure(),
         api.sharedFolders(),
       ]);
       setRuntime(runtimeStatus);
       setSessions(history);
+      setRefusals(refused);
       setExposure(network);
       setFolders(shared);
 
@@ -470,7 +475,7 @@ export function App() {
         />
       )}
       {view === "files" && <Files features={data.features} folders={folders} />}
-      {view === "history" && <History sessions={sessions} />}
+      {view === "history" && <History sessions={sessions} refusals={refusals} />}
 
       {view === "security" && <Security devices={data.devices} catalog={data.catalog} />}
 

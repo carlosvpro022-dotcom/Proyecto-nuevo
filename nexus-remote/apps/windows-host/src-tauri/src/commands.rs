@@ -392,7 +392,7 @@ pub fn revoke_device(state: tauri::State<'_, AppState>, device_id: String) -> Cm
     })
 }
 
-/// Borra un dispositivo y su historial.
+/// Borra un dispositivo. Lo que hizo sigue en el historial.
 #[tauri::command]
 pub fn delete_device(state: tauri::State<'_, AppState>, device_id: String) -> CmdResult<()> {
     with_host(&state, |host| {
@@ -1040,6 +1040,18 @@ pub fn session_history(
     state: tauri::State<'_, AppState>,
 ) -> CmdResult<Vec<crate::store::SessionRow>> {
     with_host(&state, |host| host.store().list_sessions(100))
+}
+
+/// Devuelve los intentos de entrar que no salieron adelante.
+///
+/// # Errors
+///
+/// [`HostError::Database`] si la lectura falla.
+#[tauri::command]
+pub fn refused_attempts(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<Vec<crate::store::RefusalRow>> {
+    with_host(&state, |host| host.store().list_refusals(100))
 }
 
 /// Devuelve el catalogo de permisos para la pantalla de seguridad.

@@ -85,20 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         expires_at_ms: now.0 + 60_000,
     };
 
-    // Dos carpetas compartidas de verdad, para que la pantalla de archivos se
-    // dibuje con datos y no con el caso vacio. Se crean en la carpeta temporal
-    // del sistema porque `set_shared_roots` comprueba que existan: el volcado
-    // no puede inventarse rutas que el host rechazaria.
-    let base = std::env::temp_dir().join("nexus-volcado-ui");
-    let lectura = base.join("Documentos");
-    let escritura = base.join("Intercambio");
-    for dir in [&lectura, &escritura] {
-        std::fs::create_dir_all(dir)?;
-    }
-    host.set_shared_roots(&[
-        nexus_file_transfer::SharedRoot::read_only("Documentos", &lectura),
-        nexus_file_transfer::SharedRoot::writable("Intercambio", &escritura),
-    ])?;
+    compartir_carpetas(&mut host)?;
 
     // Una confirmacion pendiente de verdad, pedida a traves de la misma puerta
     // que usa el bucle del host. Asi la verificacion del panel comprueba que
@@ -118,6 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     });
 
+    anotar_historial(&host, now)?;
     let devices: Vec<_> = host.list_devices()?.into_iter().map(to_summary).collect();
     let summary = build_host_summary(&mut host)?;
 
@@ -135,6 +123,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // el panel pinta bien ese caso, que es el primero que vera cualquiera.
         "runtime_status": atendiendo(),
         "session_history": host.store().list_sessions(100)?,
+        "refused_attempts": host.store().list_refusals(100)?,
         "network_exposure": {
             "udp_port": host.network_exposure()?.0,
             "public_endpoint": host.network_exposure()?.1,
@@ -177,4 +166,54 @@ fn atendiendo() -> nexus_windows_host::supervisor::RuntimeStatus {
         sessions_served: 1,
         ..nexus_windows_host::supervisor::RuntimeStatus::stopped()
     }
+}
+
+/// Una sesion de cada clase de final, y dos intentos que no entraron.
+fn anotar_historial(host: &HostService, now: Timestamp) -> Result<(), Box<dyn std::error::Error>> {
+    use nexus_core::{CloseReason, SessionId};
+
+    let store = host.store();
+    let quien = host.list_devices()?[0].info.id;
+    let hace = |minutos: u64| Timestamp(now.0 - minutos * 60_000);
+    for (empezo, reason) in [
+        (300, CloseReason::PeerClosed),
+        (200, CloseReason::NetworkLost),
+        (100, CloseReason::HostPolicy),
+    ] {
+        let sesion = SessionId::new();
+        store.log_session_start(sesion, quien, hace(empezo), None)?;
+        store.log_session_end(sesion, hace(empezo - 25), reason)?;
+    }
+    store.touch_device(quien, hace(100))?;
+    for minutos in [52, 51, 50] {
+        store.log_refusal(
+            quien,
+            hace(minutos),
+            "nadie acepto la sesion en el PC a tiempo",
+        )?;
+    }
+    store.log_refusal(
+        DeviceId::new(),
+        hace(10),
+        "este dispositivo no esta emparejado",
+    )?;
+    Ok(())
+}
+
+fn compartir_carpetas(host: &mut HostService) -> Result<(), Box<dyn std::error::Error>> {
+    // Dos carpetas compartidas de verdad, para que la pantalla de archivos se
+    // dibuje con datos y no con el caso vacio. Se crean en la carpeta temporal
+    // del sistema porque `set_shared_roots` comprueba que existan: el volcado
+    // no puede inventarse rutas que el host rechazaria.
+    let base = std::env::temp_dir().join("nexus-volcado-ui");
+    let lectura = base.join("Documentos");
+    let escritura = base.join("Intercambio");
+    for dir in [&lectura, &escritura] {
+        std::fs::create_dir_all(dir)?;
+    }
+    host.set_shared_roots(&[
+        nexus_file_transfer::SharedRoot::read_only("Documentos", &lectura),
+        nexus_file_transfer::SharedRoot::writable("Intercambio", &escritura),
+    ])?;
+    Ok(())
 }

@@ -14,6 +14,7 @@
 import {
   formatMoment,
   type FeatureStatus,
+  type RefusalRow,
   type SessionRow,
   type SharedFolder,
 } from "../api";
@@ -128,7 +129,62 @@ export function Files({
   );
 }
 
-export function History({ sessions }: { sessions: SessionRow[] }) {
+export function History({
+  sessions,
+  refusals,
+}: {
+  sessions: SessionRow[];
+  refusals: RefusalRow[];
+}) {
+  return (
+    <div className="stack">
+      <Sessions sessions={sessions} />
+      {refusals.length > 0 && <Refusals refusals={refusals} />}
+    </div>
+  );
+}
+
+/** Quien quiso entrar y no entro. */
+function Refusals({ refusals }: { refusals: RefusalRow[] }) {
+  return (
+    <Card
+      title="Intentos que no entraron"
+      hint="Del mas reciente al mas antiguo. Los iguales y seguidos van en una linea."
+    >
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Dispositivo</th>
+            <th>Cuando</th>
+            <th>Veces</th>
+            <th>Por que</th>
+          </tr>
+        </thead>
+        <tbody>
+          {refusals.map((intento) => (
+            <tr key={`${intento.device_id}-${intento.first_at_ms}-${intento.detail}`}>
+              <td>
+                <div style={{ fontWeight: 560 }}>
+                  {intento.device_name ?? "No emparejado"}
+                </div>
+                <div className="mono" style={{ color: "var(--text-muted)", fontSize: 11 }}>
+                  {intento.device_id.slice(0, 8)}
+                </div>
+              </td>
+              <td style={{ color: "var(--text-secondary)" }}>
+                {formatMoment(intento.last_at_ms)}
+              </td>
+              <td className="mono">{intento.times}</td>
+              <td style={{ color: "var(--text-secondary)" }}>{intento.detail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+function Sessions({ sessions }: { sessions: SessionRow[] }) {
   if (sessions.length === 0) {
     return (
       <Card

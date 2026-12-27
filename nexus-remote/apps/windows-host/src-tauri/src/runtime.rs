@@ -198,6 +198,8 @@ pub enum RuntimeEvent {
     SessionEnded {
         /// Sesion.
         session_id: SessionId,
+        /// Quien la tenia.
+        controller: DeviceId,
         /// Motivo, para el historial.
         reason: CloseReason,
         /// Explicacion en lenguaje llano.
@@ -843,8 +845,14 @@ impl HostRuntime {
             tracing::warn!("la conexion cifrada tardo demasiado en cerrarse");
         }
 
-        self.end_session(estado.session_id, estado.dropped, counts, motivo)
-            .await;
+        self.end_session(
+            estado.session_id,
+            estado.controller,
+            estado.dropped,
+            counts,
+            motivo,
+        )
+        .await;
     }
 
     /// Levanta la conexion cifrada y atiende la sesion hasta saber por que
@@ -1322,6 +1330,7 @@ impl HostRuntime {
     async fn end_session(
         &self,
         session_id: SessionId,
+        controller: DeviceId,
         dropped: u64,
         counts: (u64, u64),
         motivo: Motivo,
@@ -1335,6 +1344,7 @@ impl HostRuntime {
         let (applied, refused) = counts;
         self.emit(RuntimeEvent::SessionEnded {
             session_id,
+            controller,
             reason: motivo.0,
             detail: motivo.1,
             applied,

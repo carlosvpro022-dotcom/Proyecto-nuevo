@@ -73,7 +73,7 @@ const VIEWS = [
   { id: "aviso-sesion", nav: "Mis dispositivos", expect: "Aceptar la sesion" },
   { id: "desktop", nav: "Escritorio remoto", expect: "Motor de escritorio remoto" },
   { id: "files", nav: "Archivos", expect: "Carpetas que se comparten ahora mismo" },
-  { id: "history", nav: "Historial", expect: "Historial de sesiones" },
+  { id: "history", nav: "Historial", expect: "Intentos que no entraron" },
   { id: "security", nav: "Seguridad", expect: "Medidas implementadas" },
   { id: "settings", nav: "Configuracion", expect: "Servidor de senalizacion" },
 ];

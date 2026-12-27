@@ -198,6 +198,17 @@ export interface SessionRow {
   close_reason: string | null;
 }
 
+/** Alguien que quiso entrar y no entro. */
+export interface RefusalRow {
+  device_id: string;
+  /** Solo si es o fue uno de los emparejados. */
+  device_name: string | null;
+  first_at_ms: number;
+  last_at_ms: number;
+  times: number;
+  detail: string;
+}
+
 /** Resultado de intentar conectarse al servidor de senalizacion. */
 export interface SignalingProbe {
   connected: boolean;
@@ -474,6 +485,10 @@ export const api = {
 
   async sessionHistory(): Promise<SessionRow[]> {
     return call<SessionRow[]>("session_history");
+  },
+
+  async refusedAttempts(): Promise<RefusalRow[]> {
+    return call<RefusalRow[]>("refused_attempts");
   },
 
   async networkExposure(): Promise<NetworkExposure> {

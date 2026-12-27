@@ -165,9 +165,9 @@ export function Devices({
 
       <Notice>
         <strong>Revocar</strong> deja el dispositivo en la lista para que quede
-        constancia, pero le impide conectarse. <strong>Borrar</strong> elimina tambien
-        su historial de sesiones y no se puede deshacer: para volver a usarlo habria
-        que emparejarlo de nuevo.
+        constancia, pero le impide conectarse. <strong>Borrar</strong> lo quita de la
+        lista y no se puede deshacer: para volver a usarlo habria que emparejarlo de
+        nuevo. Lo que hizo sigue en el historial.
       </Notice>
     </div>
   );

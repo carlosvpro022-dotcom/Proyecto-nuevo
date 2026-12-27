@@ -212,13 +212,7 @@ fn apply(
             estado.available = false;
             // La sesion abierta no se toca: no depende del servidor, y si
             // terminara llegaria su propio aviso.
-            estado.detail = match retry_in {
-                Some(espera) => format!(
-                    "Sin conexion con el servidor ({detail}). Reintentando en {} s.",
-                    espera.as_secs().max(1)
-                ),
-                None => format!("Sin conexion con el servidor ({detail})."),
-            };
+            estado.detail = sin_enlace(detail, *retry_in);
         }
         RuntimeEvent::GaveUp { attempts } => {
             estado.running = false;
@@ -229,11 +223,21 @@ fn apply(
             );
         }
         RuntimeEvent::SessionDecided {
-            accepted, detail, ..
+            controller,
+            accepted,
+            detail,
         } => {
             if !accepted {
                 estado.sessions_refused = estado.sessions_refused.saturating_add(1);
-                estado.detail = format!("Sesion rechazada: {detail}");
+                // Con otra sesion abierta, lo que importa decir es que sigue.
+                if estado.active_session.is_none() {
+                    estado.detail = format!("Sesion rechazada: {detail}");
+                }
+                drop(estado);
+
+                return servicio(host)
+                    .store()
+                    .log_refusal(*controller, Timestamp::now(), detail);
             }
         }
         RuntimeEvent::SessionStarted {
@@ -269,6 +273,7 @@ fn apply(
         }
         RuntimeEvent::SessionEnded {
             session_id,
+            controller,
             reason,
             detail,
             applied,
@@ -279,11 +284,26 @@ fn apply(
                 format!("Sesion terminada: {detail}. {applied} ordenes, {refused} rechazadas.");
             drop(estado);
 
-            return log_end(host, *session_id, *reason);
+            return log_end(host, *session_id, *controller, *reason, detail);
         }
     }
 
     Ok(())
+}
+
+fn sin_enlace(detail: &str, retry_in: Option<std::time::Duration>) -> String {
+    match retry_in {
+        Some(espera) => format!(
+            "Sin conexion con el servidor ({detail}). Reintentando en {} s.",
+            espera.as_secs().max(1)
+        ),
+        None => format!("Sin conexion con el servidor ({detail})."),
+    }
+}
+
+fn servicio(host: &Arc<Mutex<HostService>>) -> std::sync::MutexGuard<'_, HostService> {
+    host.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn log_start(
@@ -292,23 +312,27 @@ fn log_start(
     controller: DeviceId,
     now: Timestamp,
 ) -> HostResult<()> {
-    let host = host
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let host = servicio(host);
     host.store()
-        .log_session_start(session_id, controller, now, None)
+        .log_session_start(session_id, controller, now, None)?;
+    host.store().touch_device(controller, now)
 }
 
 fn log_end(
     host: &Arc<Mutex<HostService>>,
     session_id: SessionId,
+    controller: DeviceId,
     reason: CloseReason,
+    detail: &str,
 ) -> HostResult<()> {
-    let host = host
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    host.store()
-        .log_session_end(session_id, Timestamp::now(), reason)
+    let host = servicio(host);
+    let now = Timestamp::now();
+    if host.store().log_session_end(session_id, now, reason)? {
+        return Ok(());
+    }
+    // No llego a abrirse: se acepto, y luego no demostro quien era o no hubo
+    // camino. Es justo lo que alguien querria ver en el historial.
+    host.store().log_refusal(controller, now, detail)
 }
 
 /// Consulta el registro de dispositivos del host, en vivo.
@@ -395,7 +419,7 @@ mod tests {
         }))
     }
 
-    fn servicio() -> Arc<Mutex<HostService>> {
+    fn servicio_vacio() -> Arc<Mutex<HostService>> {
         Arc::new(Mutex::new(
             HostService::open_ephemeral(nexus_security::DeviceIdentity::generate(DeviceId::new()))
                 .expect("host en memoria"),
@@ -411,7 +435,7 @@ mod tests {
         use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
         use nexus_security::registry::DeviceRecord;
 
-        let servicio = servicio();
+        let servicio = servicio_vacio();
         let info = DeviceInfo {
             id: controller,
             display_name: "iPad Pro".to_owned(),
@@ -437,7 +461,7 @@ mod tests {
     }
 
     fn aplicar(event: &RuntimeEvent, status: &Arc<Mutex<RuntimeStatus>>) -> RuntimeStatus {
-        aplicar_con(event, status, &servicio())
+        aplicar_con(event, status, &servicio_vacio())
     }
 
     fn aplicar_con(
@@ -643,6 +667,7 @@ mod tests {
         apply(
             &RuntimeEvent::SessionEnded {
                 session_id,
+                controller,
                 reason: CloseReason::PeerClosed,
                 detail: "el otro extremo se desconecto",
                 applied: 12,
@@ -689,6 +714,66 @@ mod tests {
     }
 
     #[test]
+    fn quien_no_entra_queda_anotado() {
+        let compartido = estado_compartido();
+        let controller = DeviceId::new();
+        let host = servicio_con_dispositivo(controller);
+        // Uno al que se le dice que no, y uno que se acepta y luego no
+        // demuestra ser quien dice.
+        for event in [
+            RuntimeEvent::SessionDecided {
+                controller,
+                accepted: false,
+                detail: "nadie acepto la sesion en el PC a tiempo".to_owned(),
+            },
+            RuntimeEvent::SessionEnded {
+                session_id: SessionId::new(),
+                controller,
+                reason: CloseReason::AuthenticationFailed,
+                detail: "la atadura de sesion no cuadra: posible interceptacion",
+                applied: 0,
+                refused: 0,
+            },
+        ] {
+            aplicar_con(&event, &compartido, &host);
+        }
+
+        let host = servicio(&host);
+        let intentos = host.store().list_refusals(10).expect("lista");
+        assert_eq!(intentos.len(), 2);
+        assert!(intentos[0].detail.contains("interceptacion"));
+        assert!(intentos[1].detail.contains("nadie acepto"));
+        assert_eq!(intentos[0].device_name.as_deref(), Some("iPad Pro"));
+        assert!(host.store().list_sessions(10).expect("lista").is_empty());
+    }
+
+    #[test]
+    fn entrar_actualiza_cuando_se_vio_por_ultima_vez() {
+        let compartido = estado_compartido();
+        let controller = DeviceId::new();
+        let host = servicio_con_dispositivo(controller);
+        let visto = || {
+            servicio(&host)
+                .store()
+                .load_device(controller)
+                .expect("lee")
+                .expect("existe")
+                .last_seen
+        };
+        assert_eq!(visto(), None);
+        aplicar_con(
+            &RuntimeEvent::SessionStarted {
+                session_id: SessionId::new(),
+                controller,
+                permissions: PermissionSet::standard(),
+            },
+            &compartido,
+            &host,
+        );
+        assert!(visto().is_some());
+    }
+
+    #[test]
     fn si_el_historial_falla_el_resumen_se_actualiza_igual() {
         // Si el dispositivo se borro entre que se decidio la sesion y se anoto,
         // la escritura falla. Eso no puede tumbar la sesion en curso.
@@ -700,7 +785,7 @@ mod tests {
                 permissions: PermissionSet::standard(),
             },
             &compartido,
-            &servicio(),
+            &servicio_vacio(),
         );
 
         assert!(resultado.is_err(), "la escritura deberia fallar");

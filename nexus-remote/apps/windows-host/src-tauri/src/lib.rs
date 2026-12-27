@@ -134,6 +134,7 @@ pub fn run() {
             commands::set_attend_on_open,
             commands::runtime_status,
             commands::session_history,
+            commands::refused_attempts,
             commands::set_network_exposure,
             commands::network_exposure,
             commands::set_shared_folders,
