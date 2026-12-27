@@ -38,8 +38,19 @@
 //!   dispositivos emparejados, y si no lo esta, la sesion no ocurre. Pedir
 //!   testigo aqui obligaria a repartir un secreto del servidor a cada iPad
 //!   para no ganar nada.
+//!
+//! # Que se recuerda entre arranques
+//!
+//! Solo los hosts, y solo si se configura un archivo. Sin el, un servidor que
+//! se reinicia vuelve a pedir el testigo a un PC que ya lo presento, y nadie
+//! tiene por que estar delante para escribirlo.
+//!
+//! Los controladores no se guardan: cualquiera puede darse de alta como tal, y
+//! guardarlos dejaria que un desconocido llenara el archivo para siempre. El
+//! archivo lleva claves publicas, ningun secreto.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use nexus_core::device::DeviceRole;
 use nexus_core::{DeviceId, DeviceInfo, PermissionSet, Timestamp};
@@ -100,6 +111,7 @@ pub struct EnrollmentStore {
     devices: HashMap<DeviceId, DeviceRecord>,
     host_enrollment_token: String,
     max_devices: usize,
+    hosts_file: Option<PathBuf>,
 }
 
 impl EnrollmentStore {
@@ -110,7 +122,59 @@ impl EnrollmentStore {
             devices: HashMap::new(),
             host_enrollment_token,
             max_devices: DEFAULT_MAX_DEVICES,
+            hosts_file: None,
         }
+    }
+
+    /// Recuerda los hosts en un archivo, y recupera los que ya hubiera.
+    ///
+    /// # Errors
+    ///
+    /// Si el archivo existe y no se puede leer o entender. No se empieza de cero
+    /// en silencio: eso volveria a pedir el testigo a todos los equipos sin
+    /// decir por que.
+    pub fn remember_hosts_in(mut self, path: &Path) -> std::io::Result<Self> {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let hosts: Vec<DeviceRecord> = serde_json::from_slice(&bytes)?;
+                self.devices.extend(
+                    hosts
+                        .into_iter()
+                        .filter(|host| host.info.role == DeviceRole::Host)
+                        .map(|host| (host.info.id, host)),
+                );
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        self.hosts_file = Some(path.to_owned());
+        // Se escribe ya: una carpeta sin permisos se descubre al arrancar, y no
+        // el dia que el PC se reinicia sin nadie delante.
+        self.save_hosts()?;
+        Ok(self)
+    }
+
+    /// Guarda los hosts, si hay donde.
+    ///
+    /// Se llama cuando un host nuevo ya demostro tener su clave. Se escribe
+    /// aparte y se sustituye de una vez, para que un corte a mitad no deje un
+    /// archivo a medias.
+    ///
+    /// # Errors
+    ///
+    /// Si el archivo no se puede escribir.
+    pub fn save_hosts(&self) -> std::io::Result<()> {
+        let Some(path) = &self.hosts_file else {
+            return Ok(());
+        };
+        let hosts: Vec<&DeviceRecord> = self
+            .devices
+            .values()
+            .filter(|device| device.info.role == DeviceRole::Host)
+            .collect();
+        let temporary = path.with_extension("nuevo");
+        std::fs::write(&temporary, serde_json::to_vec_pretty(&hosts)?)?;
+        std::fs::rename(&temporary, path)
     }
 
     /// Crea el directorio indicando tambien el tope de identidades.
@@ -120,6 +184,7 @@ impl EnrollmentStore {
             devices: HashMap::new(),
             host_enrollment_token,
             max_devices,
+            hosts_file: None,
         }
     }
 
@@ -249,6 +314,50 @@ mod tests {
 
     const NOW: Timestamp = Timestamp(1_730_000_000_000);
     const TOKEN: &str = "testigo-de-alta-del-servidor";
+
+    #[test]
+    fn a_known_host_does_not_need_the_token_after_a_restart() {
+        let dir = tempfile::tempdir().expect("carpeta");
+        let path = dir.path().join("hosts.json");
+        let abrir = || {
+            EnrollmentStore::new(TOKEN.to_owned())
+                .remember_hosts_in(&path)
+                .expect("abre")
+        };
+        let pc = info(DeviceRole::Host);
+        let clave = DeviceIdentity::generate(pc.id).public_key();
+        let ipad = info(DeviceRole::Controller);
+        let clave_ipad = DeviceIdentity::generate(ipad.id).public_key();
+
+        let mut antes = abrir();
+        antes.admit(&pc, &clave, Some(TOKEN), NOW).expect("alta");
+        antes.admit(&ipad, &clave_ipad, None, NOW).expect("alta");
+        antes.save_hosts().expect("guarda");
+
+        let mut despues = abrir();
+        assert_eq!(despues.len(), 1, "los controladores no se guardan");
+        assert_eq!(despues.admit(&pc, &clave, None, NOW), Ok(Admission::Known));
+        // Y sigue sin poder apropiarse nadie de su identificador.
+        assert_eq!(
+            despues.admit(&pc, &clave_ipad, Some(TOKEN), NOW),
+            Err(Refusal::KeyMismatch)
+        );
+        let texto = std::fs::read_to_string(&path).expect("lee");
+        assert!(!texto.contains(TOKEN), "el testigo no se guarda");
+    }
+
+    #[test]
+    fn a_damaged_hosts_file_is_not_ignored() {
+        let dir = tempfile::tempdir().expect("carpeta");
+        let path = dir.path().join("hosts.json");
+        std::fs::write(&path, "{esto no es").expect("escribe");
+        assert!(
+            EnrollmentStore::new(TOKEN.to_owned())
+                .remember_hosts_in(&path)
+                .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).expect("lee"), "{esto no es");
+    }
 
     fn info(role: DeviceRole) -> DeviceInfo {
         DeviceInfo {

@@ -61,10 +61,27 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Crea el estado a partir de la configuracion.
+    /// Crea el estado a partir de la configuracion, sin leer nada del disco.
     #[must_use]
     pub fn new(config: Config) -> Self {
         let store = EnrollmentStore::new(config.host_enrollment_token.clone());
+        Self::with_store(config, store)
+    }
+
+    /// Igual, recuperando los hosts que recuerde el archivo configurado.
+    ///
+    /// # Errors
+    ///
+    /// Si ese archivo no se puede leer o escribir.
+    pub fn open(config: Config) -> std::io::Result<Self> {
+        let mut store = EnrollmentStore::new(config.host_enrollment_token.clone());
+        if let Some(path) = &config.hosts_file {
+            store = store.remember_hosts_in(path)?;
+        }
+        Ok(Self::with_store(config, store))
+    }
+
+    fn with_store(config: Config, store: EnrollmentStore) -> Self {
         Self {
             started_at: Instant::now(),
             shared: Mutex::new(Shared {

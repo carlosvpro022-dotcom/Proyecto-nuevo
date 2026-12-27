@@ -82,6 +82,9 @@ pub struct Config {
     /// Con Caddy delante no hace falta: la sirve el. Existe para montarlo todo
     /// en un PC sin instalar nada mas.
     pub web_root: Option<PathBuf>,
+    /// Archivo donde recordar los hosts dados de alta. Sin el, cada reinicio
+    /// del servidor vuelve a pedirles el testigo.
+    pub hosts_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -205,6 +208,10 @@ impl Config {
             None => None,
         };
 
+        let hosts_file = lookup("NEXUS_HOSTS_FILE")
+            .filter(|v| !v.trim().is_empty())
+            .map(|raw| PathBuf::from(raw.trim()));
+
         Ok(Self {
             bind_address,
             public_url,
@@ -215,6 +222,7 @@ impl Config {
             host_enrollment_token,
             trust_proxy_header,
             web_root,
+            hosts_file,
         })
     }
 }

@@ -64,7 +64,8 @@ export function Settings({
           <span className="field__hint">
             Debe empezar por <span className="mono">wss://</span>. Sin TLS, la
             senalizacion expondria los identificadores de los dispositivos y los
-            candidatos de red.
+            candidatos de red. La unica excepcion es un servidor en este mismo
+            PC: <span className="mono">ws://127.0.0.1:8443/v1/signaling</span>.
           </span>
         </div>
 
@@ -133,8 +134,8 @@ export function Settings({
               onChange={(event) => setEndpoint(event.target.value)}
             />
             <span className="field__hint">
-              Un nombre de DNS dinamico, mejor que una IP: la que da su
-              operador cambia y el nombre no. Se resuelve en cada sesion.
+              Un nombre de DNS dinamico, no una IP: la que da su operador
+              cambia y el nombre no. Es tambien la direccion que llevara el QR.
             </span>
           </div>
         </div>

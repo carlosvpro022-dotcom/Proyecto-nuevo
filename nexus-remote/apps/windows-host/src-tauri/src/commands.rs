@@ -93,6 +93,8 @@ pub struct HostSummary {
     pub key_protected: bool,
     /// Como esta protegida, o por que no lo esta.
     pub key_detail: String,
+    /// Si empieza a atender sola al abrirse.
+    pub attend_on_open: bool,
 }
 
 /// Dispositivo tal como lo ve el panel.
@@ -253,6 +255,7 @@ pub fn build_host_summary(host: &mut HostService) -> crate::error::HostResult<Ho
         revoked_devices: devices.iter().filter(|d| !d.is_active()).count(),
         key_protected: host.key_state().protected,
         key_detail: host.key_state().detail.clone(),
+        attend_on_open: host.attend_on_open()?,
     })
 }
 
@@ -699,6 +702,39 @@ pub fn start_host(
     state: tauri::State<'_, AppState>,
     enrollment_token: Option<String>,
 ) -> CmdResult<crate::supervisor::RuntimeStatus> {
+    start_attending(&state, enrollment_token)
+}
+
+/// Decide si la aplicacion empieza a atender sola al abrirse.
+///
+/// # Errors
+///
+/// [`HostError::Database`] si la escritura falla.
+#[tauri::command]
+pub fn set_attend_on_open(state: tauri::State<'_, AppState>, attend: bool) -> CmdResult<()> {
+    with_host(&state, |host| host.set_attend_on_open(attend))
+}
+
+/// Empieza a atender si asi se dejo configurado.
+///
+/// No falla: un arranque que no puede atender deja la ventana abierta, que es
+/// donde se arregla.
+pub fn attend_if_configured(state: &AppState) {
+    match with_host(state, |host| host.attend_on_open()) {
+        Ok(false) => {}
+        Ok(true) => {
+            if let Err(error) = start_attending(state, None) {
+                tracing::warn!(?error, "no se pudo empezar a atender al abrir");
+            }
+        }
+        Err(error) => tracing::warn!(?error, "no se pudo leer la configuracion"),
+    }
+}
+
+fn start_attending(
+    state: &AppState,
+    enrollment_token: Option<String>,
+) -> CmdResult<crate::supervisor::RuntimeStatus> {
     {
         let marcha = lock(&state.runtime);
         if marcha.as_ref().is_some_and(|h| h.status().running) {
@@ -706,7 +742,7 @@ pub fn start_host(
         }
     }
 
-    let (config, identity) = with_host(&state, |host| {
+    let (config, identity) = with_host(state, |host| {
         let url = host.signaling_url()?.ok_or_else(|| {
             HostError::InvalidInput(
                 "falta configurar la direccion del servidor de senalizacion".to_owned(),
@@ -994,7 +1030,7 @@ fn lock<T>(cerrojo: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn with_host<T, F>(state: &tauri::State<'_, AppState>, action: F) -> CmdResult<T>
+fn with_host<T, F>(state: &AppState, action: F) -> CmdResult<T>
 where
     F: FnOnce(&mut HostService) -> crate::error::HostResult<T>,
 {

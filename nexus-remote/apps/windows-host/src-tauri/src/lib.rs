@@ -81,6 +81,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(state)
+        .setup(|app| {
+            commands::attend_if_configured(&tauri::Manager::state::<commands::AppState>(app));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::host_summary,
             commands::system_status,
@@ -101,6 +105,7 @@ pub fn run() {
             commands::check_signaling,
             commands::start_host,
             commands::stop_host,
+            commands::set_attend_on_open,
             commands::runtime_status,
             commands::session_history,
             commands::set_network_exposure,

@@ -61,7 +61,11 @@ services:
       # que volver a false: creer la cabecera estando expuesto permitiria
       # falsear la direccion de origen y burlar el limite de intentos.
       NEXUS_TRUST_PROXY_HEADER: ${NEXUS_TRUST_PROXY_HEADER:-true}
+      # Para que un reinicio no vuelva a pedir el testigo a los PC ya conocidos.
+      NEXUS_HOSTS_FILE: /var/lib/nexus/hosts.json
       NEXUS_LOG: ${NEXUS_LOG:-info}
+    volumes:
+      - signaling_data:/var/lib/nexus
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -95,6 +99,7 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  signaling_data:
 
 networks:
   interna:

@@ -29,6 +29,7 @@ export interface HostSummary {
   keyProtected: boolean;
   /** Como esta protegida, o por que no lo esta. */
   keyDetail: string;
+  attendOnOpen: boolean;
 }
 
 export interface SystemStatus {
@@ -257,6 +258,7 @@ interface RawHostSummary {
   revoked_devices: number;
   key_protected: boolean;
   key_detail: string;
+  attend_on_open: boolean;
 }
 
 interface RawDeviceSummary {
@@ -316,6 +318,7 @@ function mapSummary(raw: RawHostSummary): HostSummary {
     revokedDevices: raw.revoked_devices,
     keyProtected: raw.key_protected,
     keyDetail: raw.key_detail,
+    attendOnOpen: raw.attend_on_open,
   };
 }
 
@@ -449,6 +452,11 @@ export const api = {
         enrollmentToken: enrollmentToken ?? null,
       }),
     );
+  },
+
+  /** Decide si la aplicacion empieza a atender sola al abrirse. */
+  async setAttendOnOpen(attend: boolean): Promise<void> {
+    return call<void>("set_attend_on_open", { attend });
   },
 
   async stopHost(): Promise<RuntimeStatus> {

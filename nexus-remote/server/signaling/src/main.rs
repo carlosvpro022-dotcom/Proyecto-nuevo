@@ -33,7 +33,13 @@ async fn main() -> std::process::ExitCode {
         stun_servers = config.stun_urls.len(),
         "arrancando NEXUS REMOTE signaling"
     );
-    let state = Arc::new(AppState::new(config));
+    let state = match AppState::open(config) {
+        Ok(state) => Arc::new(state),
+        Err(error) => {
+            tracing::error!(%error, "no se pudo usar el archivo de NEXUS_HOSTS_FILE");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
 
     let listener = match tokio::net::TcpListener::bind(bind_address).await {
         Ok(listener) => listener,

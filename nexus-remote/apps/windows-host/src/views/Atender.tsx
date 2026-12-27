@@ -17,12 +17,16 @@ export function Atender({
   busy,
   onStart,
   onStop,
+  attendOnOpen,
+  onAttendOnOpen,
 }: {
   status: RuntimeStatus | null;
   configured: boolean;
   busy: boolean;
   onStart: (enrollmentToken: string) => void;
   onStop: () => void;
+  attendOnOpen: boolean;
+  onAttendOnOpen: (attend: boolean) => void;
 }) {
   const [token, setToken] = useState("");
   const marcha = status?.running ?? false;
@@ -110,6 +114,22 @@ export function Atender({
           </span>
         )}
       </div>
+
+      <label className="row" style={{ marginTop: "var(--space-4)" }}>
+        <input
+          type="checkbox"
+          checked={attendOnOpen}
+          disabled={busy}
+          onChange={(event) => onAttendOnOpen(event.target.checked)}
+        />
+        <span>
+          Empezar a atender al abrir la aplicacion
+          <span className="field__hint" style={{ display: "block" }}>
+            Para que el PC siga localizable despues de reiniciarse. No cambia
+            quien puede entrar ni si hay que aceptar la sesion aqui.
+          </span>
+        </span>
+      </label>
     </Card>
   );
 }

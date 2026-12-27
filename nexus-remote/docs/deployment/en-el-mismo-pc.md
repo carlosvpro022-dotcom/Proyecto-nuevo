@@ -62,8 +62,9 @@ número. Hace falta un nombre que se actualice solo.
 
 **Gratis:** regístrese en [DuckDNS](https://www.duckdns.org) o
 [No-IP](https://www.noip.com) y cree un nombre, por ejemplo
-`micasa.duckdns.org`. Instale su pequeño actualizador en el PC; se encarga de
-que el nombre apunte siempre a su IP actual.
+`micasa.duckdns.org`. Apunte también el
+*token* que le da DuckDNS: con él, el propio servidor avisa cada cinco minutos de
+su IP y no hay que instalar nada más. (Con No-IP sí hace falta su actualizador.)
 
 **Con dominio propio:** si prefiere algo como `remoto.suapellido.com`, compre
 el dominio (unos 10-15 € al año) y use el DNS dinámico de su proveedor.
@@ -106,168 +107,79 @@ virtuales**, y añada tres reglas apuntando a la IP que acaba de fijar:
 El 51820 es una elección libre; use el que quiera por encima de 1024, pero
 anótelo porque luego hay que ponerlo en el panel.
 
-> **Windows le preguntará** si permite que cada programa acepte conexiones la
-> primera vez. Diga que sí para redes privadas y públicas.
+El cortafuegos de Windows lo abre después `configurar-servidor.bat`, solo para
+estos programas.
 
 ---
 
-## 4. Los dos programas
+## 4. Los programas
 
-Cree una carpeta, por ejemplo `C:\NexusRemote\servidor`, y ponga dentro:
+Todo va en un `.zip` que prepara, desde Linux, `scripts/empaquetar-windows.sh`: la
+aplicación, el servidor, Caddy (con su suma comprobada) y la página del iPhone.
+Descomprímalo en una carpeta fija, por ejemplo `C:\NexusRemote`.
 
-- **`nexus-signaling.exe`**, que sale de compilar este proyecto:
-  ```bash
-  cargo build --release -p nexus-signaling
-  ```
-  El ejecutable queda en `target/release/nexus-signaling.exe`.
-
-- **`caddy.exe`**, que se descarga de <https://caddyserver.com/download>
-  (elija Windows / amd64).
-
-- **La carpeta `web`**, con la página que abrirá el iPhone. Sale de compilar el
-  cliente web y copiar el resultado:
-  ```powershell
-  cd apps\web-client
-  npm ci
-  npm run build
-  Copy-Item -Recurse dist C:\NexusRemote\servidor\web
-  ```
-
-### El archivo `Caddyfile`
-
-En la misma carpeta, cree un archivo llamado `Caddyfile` **sin extensión**:
-
-```caddyfile
-{
-	email usted@sucorreo.com
-	admin off
-}
-
-micasa.duckdns.org {
-	encode zstd gzip
-
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "no-referrer"
-		-Server
-	}
-
-	handle /v1/* {
-		reverse_proxy 127.0.0.1:8443
-	}
-	handle /health {
-		reverse_proxy 127.0.0.1:8443
-	}
-	handle /signaling* {
-		rewrite * /v1/signaling
-		reverse_proxy 127.0.0.1:8443
-	}
-
-	# La pagina del iPhone. Solo puede ejecutar su propio codigo y hablar con
-	# este servidor.
-	handle {
-		root * web
-		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://micasa.duckdns.org; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-		header ?Cache-Control "no-cache"
-		header /assets/* Cache-Control "public, max-age=31536000, immutable"
-		file_server
-	}
-}
-```
-
-Cambie `micasa.duckdns.org` por su nombre **en los dos sitios** y el correo por
-el suyo.
-
-### El archivo `arrancar.bat`
-
-```bat
-@echo off
-cd /d "%~dp0"
-
-rem El canal escucha SOLO en la propia maquina. Desde internet se llega a el
-rem a traves de Caddy, que es quien pone el cifrado.
-set NEXUS_BIND_ADDRESS=127.0.0.1:8443
-set NEXUS_PUBLIC_URL=wss://micasa.duckdns.org/v1/signaling
-
-rem Testigo que este PC debe presentar la primera vez. Generelo una vez con
-rem una contrasena larga y aleatoria, y no lo reutilice para nada mas.
-set NEXUS_HOST_ENROLLMENT_TOKEN=PEGUE_AQUI_UN_SECRETO_LARGO_Y_ALEATORIO
-
-rem Sin relay TURN, a proposito: este equipo se alcanza directamente.
-set NEXUS_ALLOW_NO_RELAY=true
-
-rem Caddy va delante y es quien sabe de donde viene cada conexion.
-set NEXUS_TRUST_PROXY_HEADER=true
-
-set NEXUS_LOG=info
-
-start "Caddy" caddy.exe run --config Caddyfile
-start "Senalizacion" nexus-signaling.exe
-```
-
-Para generar el testigo, en PowerShell:
-
-```powershell
-[Convert]::ToBase64String((1..36 | ForEach-Object { Get-Random -Max 256 }))
-```
-
-Guárdelo donde guarde sus contraseñas. Lo necesitará una sola vez.
+Haga antes la prueba sin puertos de `LEAME.txt` (`iniciar.bat`). Si la captura o el
+ratón no funcionan ahí, tampoco lo harán desde fuera.
 
 ---
 
-## 5. Arrancar y comprobar
+## 5. Configurar
 
-Haga doble clic en `arrancar.bat`. Se abren dos ventanas; déjelas abiertas.
+Abra **`configurar-servidor.bat`**. Pregunta el nombre, el puerto UDP y el token de
+DuckDNS, y ofrece, preguntando cada cosa:
 
-La primera vez, Caddy tarda unos segundos en conseguir el certificado. Después:
+- abrir el cortafuegos de Windows para estos programas (pide permiso de
+  administrador);
+- que el PC no se suspenda mientras esté enchufado;
+- arrancar el servidor al iniciar sesión en Windows. Es un acceso directo a la
+  vista en *Administrador de tareas → Aplicaciones de arranque*.
 
-```powershell
-curl https://micasa.duckdns.org/health
-```
+Genera además el **testigo de alta**, que su PC presenta una sola vez para que nadie
+más pueda ocupar su identificador. El testigo y el token de DuckDNS se guardan
+cifrados con su cuenta de Windows, en la carpeta `datos`.
 
-Debe contestar `{"status":"ok", ...}`. Si da un error de certificado, espere un
-minuto y repita; si persiste, mire la ventana de Caddy.
-
-**Desde fuera de casa** (con el móvil en datos, no en el WiFi), abra
-`https://micasa.duckdns.org/v1/info` en el navegador. Si ve el JSON del
-servicio, el reenvío de puertos funciona.
+Se puede repetir cuando quiera: conserva el testigo y propone lo que ya había.
 
 ---
 
-## 6. Configurar el host
+## 6. Arrancar y comprobar
 
-En el panel de NEXUS REMOTE, pantalla **Configuración**:
+1. Abra **`iniciar-servidor.bat`** y deje la ventana abierta. Vigila el servidor y
+   Caddy, y los vuelve a levantar si se caen. Abre también la aplicación.
+2. Abra **`comprobar-servidor.bat`**. Revisa por orden el servidor, su IP pública, si
+   su operador comparte la IP (CGNAT), el nombre y el certificado.
+3. **Desde fuera de casa**, con el móvil en datos y no en el WiFi, abra
+   `https://micasa.duckdns.org/health`. Si ve `"status":"ok"`, el reenvío de los
+   puertos TCP funciona. El UDP solo se comprueba abriendo una sesión.
+
+---
+
+## 7. La aplicación
+
+Pantalla **Configuración**:
 
 | Campo | Valor |
 | --- | --- |
-| URL del servidor | `wss://micasa.duckdns.org/v1/signaling` |
+| URL del servidor | `ws://127.0.0.1:8443/v1/signaling` |
 | Puerto UDP | `51820` (el que abrió en el router) |
 | Dirección pública | `micasa.duckdns.org` |
 
-Los dos últimos son lo que hace que funcione desde fuera: con un puerto al azar
-no habría nada que reenviar, y sin la dirección pública su PC anunciaría su
-dirección privada, que desde internet no lleva a ninguna parte.
+La URL es la de dentro del PC a propósito: muchos routers no dejan que un equipo se
+llame a sí mismo por su dirección pública. El QR lleva la pública, con TLS, porque la
+saca del tercer campo.
 
-Pulse **Probar conexión** y pegue el testigo de alta. Debe decir *Conectado y
-disponible*. Avisará de que no hay relay TURN: en este montaje es correcto.
+En el **Panel**, pegue el testigo, pulse **Empezar a atender** y marque **Empezar a
+atender al abrir la aplicación**. Siga con el [paso 6 de la lista de
+pruebas](probar-en-windows.md#6-emparejar-el-iphone-y-conectarse) para emparejar el
+iPhone.
 
-Después, en el **Panel**, pulse **Empezar a atender**, y siga con el [paso 6 de la
-lista de pruebas](probar-en-windows.md#6-emparejar-el-iphone-y-conectarse) para
-emparejar el iPhone.
+### Si el PC se reinicia
 
----
-
-## 7. Que arranque solo con el PC
-
-Pulse <kbd>Win</kbd>+<kbd>R</kbd>, escriba `shell:startup` y copie ahí un
-acceso directo a `arrancar.bat`.
-
-Para algo más serio —que arranque sin iniciar sesión y se reinicie si falla—
-use el Programador de tareas: tarea nueva, disparador *Al iniciar el equipo*,
-acción *Iniciar programa* → `arrancar.bat`, y marque *Ejecutar tanto si el
-usuario inició sesión como si no*.
+Con el arranque automático y esa casilla, vuelve a estar localizable solo, sin
+testigo y sin emparejar otra vez. **Pero alguien tiene que iniciar sesión en
+Windows**: la captura necesita un escritorio, y antes de la contraseña no lo hay. Y un
+dispositivo sin *acceso desatendido* sigue necesitando que alguien acepte la sesión en
+el PC.
 
 ---
 
@@ -296,6 +208,10 @@ y, detrás, el canal de señalización, que:
 Aun así, un puerto abierto es un puerto abierto. Mantenga el PC actualizado y el
 testigo de alta donde guarda sus contraseñas.
 
+**En el WiFi de casa puede no funcionar.** El teléfono busca su PC por la dirección
+pública, y hay routers que no saben devolver esa conexión hacia dentro (*NAT
+loopback* o *hairpin*). Si le pasa, use los datos móviles.
+
 **Si su IP cambia**, el DNS dinámico lo arregla solo, pero una sesión que
 estuviera abierta en ese momento se cae y hay que volver a conectar.
 
@@ -305,8 +221,21 @@ estuviera abierta en ese momento se cae y hay que volver a conectar.
 
 | Síntoma | Dónde mirar |
 | --- | --- |
-| `curl` al `/health` falla desde el propio PC | ¿Están las dos ventanas abiertas? Mire la de señalización. |
+| No sabe qué falla | `comprobar-servidor.bat`. Los registros están en `datos\servidor.log` y `datos\caddy.err.log`. |
 | Funciona en casa pero no desde fuera | Reenvío de puertos, o CGNAT (apartado inicial). |
-| Error de certificado | El puerto 80 tiene que llegar hasta Caddy. Mire su ventana. |
-| *Probar conexión* dice que rechazó la identidad | Falta el testigo de alta, o no coincide con el del `.bat`. |
+| Error de certificado | Los puertos 80 y 443 tienen que llegar hasta Caddy. Mire `datos\caddy.err.log`. |
+| *Probar conexión* dice que rechazó la identidad | Falta el testigo de alta. `configurar-servidor.bat` lo vuelve a enseñar. |
 | Conecta pero la sesión no llega a abrirse | El puerto UDP del router y el del panel tienen que ser el mismo. |
+
+---
+
+## Qué está probado y qué no
+
+`scripts/verificar-servidor-en-casa.mjs` ejecuta estos mismos programas en Linux, con
+PowerShell 7, Caddy, el servidor y Chromium: entrar por el nombre público con el PC
+conectado por dentro, recuperarse de una caída y volver a entrar tras un reinicio sin
+testigo.
+
+**Sin probar todavía:** Windows PowerShell 5.1, el cortafuegos de Windows, el cifrado
+de los secretos con DPAPI desde estos guiones, un router real, DuckDNS, el certificado
+de Let's Encrypt y el iPhone.

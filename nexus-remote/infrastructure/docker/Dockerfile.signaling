@@ -30,7 +30,8 @@ FROM debian:bookworm-slim
 
 # El servicio no corre como root: si alguien lograra ejecutar codigo dentro del
 # contenedor, no tendria privilegios.
-RUN useradd --system --create-home --uid 10001 nexus
+RUN useradd --system --create-home --uid 10001 nexus && \
+    install -d -o nexus -g nexus /var/lib/nexus
 USER nexus
 WORKDIR /home/nexus
 

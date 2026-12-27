@@ -3,12 +3,16 @@
 # sin instalar nada: la aplicación, el servidor, la página y un arranque de doble
 # clic. Deja el .zip en `target/`.
 #
-# Es para probar en el propio PC. El servidor escucha solo en 127.0.0.1, así que
-# desde otro dispositivo no se llega a él: para eso está `docs/deployment/`.
+# `iniciar.bat` es para probar en el propio PC, sin nada abierto. Los
+# `*-servidor.bat` montan el acceso desde fuera: `docs/deployment/en-el-mismo-pc.md`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 objetivo=x86_64-pc-windows-gnu
+# Caddy es lo que da a internet: al subir de versión, copie también su suma, del
+# `checksums.txt` de la misma publicación.
+caddy=2.11.9
+caddy_sha512=98753d5d42650383d00619ac70917a217141f9e92314185bf6c1b8b439cfcfdf8393da0ebb4675c8cb3b23d29a19aabe99dc5aca64fa1bfc3a1ba22509b06871
 salida=target/$objetivo/release
 carpeta=target/NexusRemote-prueba
 
@@ -35,13 +39,21 @@ for exe in nexus-host.exe nexus-signaling.exe; do
   fi
 done
 
+descarga=target/caddy_${caddy}_windows_amd64.zip
+[ -f "$descarga" ] || curl -fsSL -o "$descarga" \
+  "https://github.com/caddyserver/caddy/releases/download/v$caddy/$(basename "$descarga")"
+echo "$caddy_sha512  $descarga" | sha512sum -c -
+
 rm -rf "$carpeta" "$carpeta.zip"
 mkdir -p "$carpeta"
 cp "$salida"/{nexus-host.exe,nexus-signaling.exe,WebView2Loader.dll} "$carpeta/"
 cp "$salida/examples/diagnostico.exe" "$carpeta/nexus-diagnostico.exe"
 cp -r apps/web-client/dist "$carpeta/web"
+unzip -qo "$descarga" caddy.exe -d "$carpeta"
+unzip -qp "$descarga" LICENSE > "$carpeta/caddy-LICENSE.txt"
 # Windows exige fin de línea CRLF en los .bat.
-sed 's/$/\r/' infrastructure/windows/iniciar.bat > "$carpeta/iniciar.bat"
-sed 's/$/\r/' infrastructure/windows/LEAME.txt > "$carpeta/LEAME.txt"
+for archivo in infrastructure/windows/*; do
+  sed 's/$/\r/' "$archivo" > "$carpeta/$(basename "$archivo")"
+done
 (cd target && zip -qr NexusRemote-prueba.zip NexusRemote-prueba)
 ls -l "$carpeta" "$carpeta.zip"

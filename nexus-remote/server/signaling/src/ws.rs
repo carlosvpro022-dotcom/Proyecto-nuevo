@@ -359,6 +359,15 @@ impl Connection {
             );
         }
 
+        // Ya demostro tener la clave: desde aqui se le puede recordar. Que no se
+        // pueda guardar no es motivo para dejarlo fuera ahora.
+        if provisional
+            && info.role == DeviceRole::Host
+            && let Err(error) = shared.auth.registry().save_hosts()
+        {
+            tracing::error!(%error, "no se pudo guardar el alta del host");
+        }
+
         let signaling_session = SessionId::new();
         let attachment = shared.hub.attach((*info).clone(), self.outbound.clone());
         shared.origins.register_success(&self.remote);

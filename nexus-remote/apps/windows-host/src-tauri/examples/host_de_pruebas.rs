@@ -171,37 +171,30 @@ async fn main() {
         .with_writer(std::io::stderr)
         .init();
 
-    // El servidor de senalizacion de verdad, en un puerto libre.
-    let config = Config::from_lookup(|name| match name {
-        "NEXUS_PUBLIC_URL" => Some("ws://127.0.0.1/v1/signaling".to_owned()),
-        "NEXUS_TURN_SHARED_SECRET" => Some("secreto-de-turn-del-host-de-pruebas".to_owned()),
-        "NEXUS_TURN_URLS" => Some("turn:127.0.0.1:3478".to_owned()),
-        "NEXUS_STUN_URLS" => Some("stun:127.0.0.1:3478".to_owned()),
-        "NEXUS_HOST_ENROLLMENT_TOKEN" => Some(TESTIGO.to_owned()),
-        _ => None,
-    })
-    .expect("la configuracion del servidor de pruebas es valida");
-
-    let state = Arc::new(AppState::new(config));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("un puerto libre en la maquina local");
-    let address = listener.local_addr().expect("direccion de escucha");
-    let url = format!("ws://{address}/v1/signaling");
-
-    let servido = Arc::clone(&state);
-    tokio::spawn(async move {
-        let _ = nexus_signaling::serve(listener, servido, std::future::pending()).await;
-    });
-
-    // El servicio del host tal como lo abre el producto, con la base de datos en
-    // memoria. No hay nadie emparejado.
-    let host_id = DeviceId::new();
-    let service = HostService::open_ephemeral(DeviceIdentity::generate(host_id))
-        .expect("el servicio en memoria se abre");
+    // Con `NEXUS_PRUEBAS_SERVIDOR` se usa un servidor que ya esta en marcha, con
+    // la identidad guardada en `NEXUS_PRUEBAS_DATOS`: es el montaje de casa. Sin
+    // el, todo es efimero.
+    let casa = std::env::var("NEXUS_PRUEBAS_SERVIDOR").ok();
+    let (url, service, testigo) = if let Some(url) = casa {
+        let datos = std::env::var_os("NEXUS_PRUEBAS_DATOS").expect("falta NEXUS_PRUEBAS_DATOS");
+        let service = HostService::open(std::path::Path::new(&datos)).expect("el servicio se abre");
+        let nombre = std::env::var("NEXUS_PRUEBAS_NOMBRE").ok();
+        service
+            .set_network_exposure(51820, nombre.as_deref())
+            .expect("guarda el nombre publico");
+        (url, service, std::env::var("NEXUS_PRUEBAS_TESTIGO").ok())
+    } else {
+        // El servicio del host tal como lo abre el producto, con la base de
+        // datos en memoria. No hay nadie emparejado.
+        let service = HostService::open_ephemeral(DeviceIdentity::generate(DeviceId::new()))
+            .expect("el servicio en memoria se abre");
+        (servidor_propio().await, service, Some(TESTIGO.to_owned()))
+    };
     service
         .set_signaling_url(&url)
         .expect("un servidor en esta misma maquina se admite");
+    let host_id = service.device_id();
+    let (udp_port, public_endpoint) = service.network_exposure().expect("lee la red");
     let identity = service.duplicate_identity().expect("la misma identidad");
     let clave_del_host = service.public_key().to_hex();
     let servicio: Servicio = Arc::new(Mutex::new(service));
@@ -232,12 +225,12 @@ async fn main() {
                 os_version: std::env::consts::OS.to_owned(),
                 app_version: env!("CARGO_PKG_VERSION").to_owned(),
             },
-            enrollment_token: Some(TESTIGO.to_owned()),
+            enrollment_token: testigo,
             monitors: pantalla(),
-            udp_port: 0,
-            // Sin reescritura de direccion: el navegador esta en esta misma
-            // maquina y los candidatos reales le sirven.
-            public_endpoint: None,
+            udp_port,
+            // Por omision sin reescritura de direccion: el navegador esta en esta
+            // misma maquina y los candidatos reales le sirven.
+            public_endpoint,
             shared_roots: Vec::new(),
         },
         identity,
@@ -260,4 +253,29 @@ async fn main() {
     );
 
     runtime.run(std::future::pending()).await;
+}
+
+/// El servidor de senalizacion de verdad, en un puerto libre.
+async fn servidor_propio() -> String {
+    let config = Config::from_lookup(|name| match name {
+        "NEXUS_PUBLIC_URL" => Some("ws://127.0.0.1/v1/signaling".to_owned()),
+        "NEXUS_TURN_SHARED_SECRET" => Some("secreto-de-turn-del-host-de-pruebas".to_owned()),
+        "NEXUS_TURN_URLS" => Some("turn:127.0.0.1:3478".to_owned()),
+        "NEXUS_STUN_URLS" => Some("stun:127.0.0.1:3478".to_owned()),
+        "NEXUS_HOST_ENROLLMENT_TOKEN" => Some(TESTIGO.to_owned()),
+        _ => None,
+    })
+    .expect("la configuracion del servidor de pruebas es valida");
+
+    let state = Arc::new(AppState::new(config));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("un puerto libre en la maquina local");
+    let address = listener.local_addr().expect("direccion de escucha");
+    let servido = Arc::clone(&state);
+    tokio::spawn(async move {
+        let _ = nexus_signaling::serve(listener, servido, std::future::pending()).await;
+    });
+
+    format!("ws://{address}/v1/signaling")
 }

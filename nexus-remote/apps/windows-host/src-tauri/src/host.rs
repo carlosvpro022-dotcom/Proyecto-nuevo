@@ -30,6 +30,9 @@ use tokio::sync::oneshot;
 use crate::error::{HostError, HostResult};
 use crate::store::Store;
 
+/// Si la aplicacion empieza a atender sola al abrirse.
+pub const SETTING_ATTEND_ON_OPEN: &str = "attend_on_open";
+
 /// Clave del ajuste que guarda la URL del servidor de senalizacion.
 pub const SETTING_SIGNALING_URL: &str = "signaling_url";
 
@@ -316,7 +319,7 @@ impl HostService {
             .cloned()
             .ok_or(HostError::NoPairingOpen)?;
         PairingInvite {
-            signaling_url: self.signaling_url()?.unwrap_or_default(),
+            signaling_url: self.url_for_devices()?,
             host_id: window.host_id,
             pairing_id: window.id,
             host_public_key: self.identity.public_key(),
@@ -325,6 +328,30 @@ impl HostService {
         .ok_or_else(|| {
             HostError::InvalidInput("la direccion del servidor no es utilizable".to_owned())
         })
+    }
+
+    /// La direccion del servidor tal como la ve un dispositivo.
+    ///
+    /// Con el servidor en este mismo PC no es la que usa el host. El host le
+    /// habla por dentro, porque muchos routers no dejan que un equipo se llame a
+    /// si mismo por su direccion publica; el dispositivo entra por el nombre
+    /// publico, donde Caddy pone el TLS.
+    fn url_for_devices(&self) -> HostResult<String> {
+        let url = self.signaling_url()?.unwrap_or_default();
+        let (_, public) = self.network_exposure()?;
+        match public {
+            Some(name) if url.starts_with("ws://") => {
+                if name.parse::<std::net::IpAddr>().is_ok() {
+                    return Err(HostError::InvalidInput(
+                        "la direccion publica tiene que ser un nombre, como \
+                         micasa.duckdns.org: el telefono no acepta una pagina segura en una IP"
+                            .to_owned(),
+                    ));
+                }
+                Ok(format!("wss://{name}/v1/signaling"))
+            }
+            _ => Ok(url),
+        }
     }
 
     /// Cancela el emparejamiento abierto. Devuelve `true` si habia uno.
@@ -577,6 +604,29 @@ impl HostService {
             )
         })?;
         self.store.set_setting(SETTING_SIGNALING_URL, trimmed)
+    }
+
+    /// Decide si la aplicacion empieza a atender sola al abrirse.
+    ///
+    /// Viene apagado: que el equipo quede localizable sin que nadie pulse nada
+    /// tiene que ser una decision. No cambia quien puede entrar ni si hay que
+    /// aceptar la sesion.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Database`] si la escritura falla.
+    pub fn set_attend_on_open(&self, attend: bool) -> HostResult<()> {
+        self.store
+            .set_setting(SETTING_ATTEND_ON_OPEN, if attend { "si" } else { "no" })
+    }
+
+    /// Si la aplicacion empieza a atender sola al abrirse.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Database`] si la lectura falla.
+    pub fn attend_on_open(&self) -> HostResult<bool> {
+        Ok(self.store.get_setting(SETTING_ATTEND_ON_OPEN)?.as_deref() == Some("si"))
     }
 
     /// Guarda como se expone este equipo a la red.
@@ -1223,6 +1273,43 @@ mod tests {
 
         let reloaded = &host.list_devices().expect("lista")[0];
         assert_eq!(reloaded.permissions, PermissionSet::standard());
+    }
+
+    #[test]
+    fn attending_on_open_is_off_until_someone_turns_it_on() {
+        let host = service();
+        assert!(!host.attend_on_open().expect("lee"));
+        host.set_attend_on_open(true).expect("guarda");
+        assert!(host.attend_on_open().expect("lee"));
+        host.set_attend_on_open(false).expect("guarda");
+        assert!(!host.attend_on_open().expect("lee"));
+    }
+
+    #[test]
+    fn with_the_server_on_this_pc_the_link_uses_the_public_name() {
+        let mut host = service();
+        host.set_signaling_url("ws://127.0.0.1:8443/v1/signaling")
+            .expect("guarda");
+        host.open_pairing(PermissionSet::standard(), false, NOW)
+            .expect("abre");
+
+        // Sin nombre publico es una prueba en este PC.
+        let link = host.pairing_link(NOW).expect("enlace");
+        assert!(link.starts_with("http://127.0.0.1:8443/#"), "{link}");
+
+        host.set_network_exposure(51820, Some("micasa.duckdns.org"))
+            .expect("guarda");
+        let link = host.pairing_link(NOW).expect("enlace");
+        assert!(
+            link.starts_with(
+                "https://micasa.duckdns.org/#servidor=wss%3A%2F%2Fmicasa.duckdns.org%2Fv1%2Fsignaling&"
+            ),
+            "{link}"
+        );
+
+        host.set_network_exposure(51820, Some("198.51.100.7"))
+            .expect("guarda");
+        assert!(host.pairing_link(NOW).is_err());
     }
 
     #[test]

@@ -426,6 +426,8 @@ export function App() {
                 setRuntime(await api.stopHost());
               })
             }
+            attendOnOpen={data.summary.attendOnOpen}
+            onAttendOnOpen={(attend) => void run(() => api.setAttendOnOpen(attend))}
           />
         </div>
       )}

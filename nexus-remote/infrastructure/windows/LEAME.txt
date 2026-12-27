@@ -2,8 +2,8 @@ NEXUS REMOTE - prueba en su propio PC
 =====================================
 
 Sirve para comprobar que la captura, el raton y el teclado funcionan en su
-equipo. No hace falta dominio ni abrir puertos. Tampoco sirve todavia para
-entrar desde el iPhone: para eso hace falta el servidor con dominio.
+equipo. No hace falta dominio ni abrir puertos. Haga esto primero. Para entrar
+desde el iPhone, vea el final.
 
 ARRANCAR
 
@@ -39,3 +39,23 @@ Ejecute nexus-diagnostico.exe y mande su informe, junto con el mensaje exacto y
 el numero del paso.
 Si la aplicacion no llega a abrirse, instale "WebView2 Runtime" de Microsoft
 (Windows 11 ya lo trae).
+
+
+ENTRAR DESDE EL IPHONE
+======================
+
+Cuando lo anterior funcione. Hace falta un nombre (gratis en duckdns.org) y
+abrir tres puertos en su router. La guia completa, con el router paso a paso,
+esta en docs/deployment/en-el-mismo-pc.md del proyecto.
+
+1. Cierre la ventana negra de la prueba.
+2. Abra configurar-servidor.bat y conteste. Al final le dice que puertos abrir y
+   que escribir en la aplicacion.
+3. Abra iniciar-servidor.bat y dejelo abierto.
+4. Abra comprobar-servidor.bat: dice que falta, si falta algo.
+5. En la aplicacion, ponga lo que le indico el paso 2. Pegue el testigo, pulse
+   "Empezar a atender" y marque "Empezar a atender al abrir la aplicacion".
+6. En Conexion remota pulse "Empezar" y escanee el QR con el iPhone.
+
+La carpeta "datos" guarda la configuracion. El testigo y el token de DuckDNS van
+cifrados con su cuenta de Windows. No la copie a otro sitio ni la comparta.
