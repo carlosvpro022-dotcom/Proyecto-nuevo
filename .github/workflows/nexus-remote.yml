@@ -260,6 +260,12 @@ jobs:
         run: |
           $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
           npm install --no-save --no-package-lock playwright
+          # El WebView2 reciente, abierto como administrador (y aqui todo lo es),
+          # solo hace caso a una directiva del equipo para abrir el puerto con el
+          # que se manejan los botones. La maquina es de usar y tirar.
+          $directiva = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item -Force $directiva | Out-Null
+          New-ItemProperty -Force $directiva -Name nexus-host.exe -Value "--remote-debugging-port=9222" | Out-Null
           node scripts/verificar-en-windows.mjs ..\paquete capturas
       - name: Los guiones del servidor en casa
         if: always()
