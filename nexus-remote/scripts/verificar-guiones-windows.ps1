@@ -52,6 +52,8 @@ $acceso = Join-Path ([Environment]::GetFolderPath('Startup')) 'NEXUS REMOTE serv
 Comprobar (Test-Path $acceso) 'crea el acceso directo del inicio, a la vista'
 
 Write-Host 'iniciar-servidor.ps1'
+# Las maquinas de GitHub traen un IIS en el puerto 80, el que necesita Caddy.
+Stop-Service W3SVC -Force -ErrorAction SilentlyContinue
 # Un certificado propio en lugar de Let's Encrypt, que exigiria un dominio real.
 $caddyfile = "$carpeta\datos\Caddyfile"
 (Get-Content -Raw $caddyfile).Replace('admin off', "admin off`n`tskip_install_trust`n`tlocal_certs") | Set-Content -Encoding ASCII $caddyfile

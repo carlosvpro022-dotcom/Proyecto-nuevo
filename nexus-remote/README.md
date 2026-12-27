@@ -8,8 +8,9 @@ exclusivo a los dispositivos previamente autorizados.
 
 ## Estado real del proyecto
 
-**Etapas 1 y 3 terminadas. Etapa 2 escrita y compilada, pendiente de probar en
-Windows.** Lo que sigue es exacto, y distingue tres cosas: lo que se ha
+**La [auditoría de diciembre de 2026](docs/auditoria-2026-12.md) es la referencia:
+qué funciona, qué falla y el plan.** El recorrido completo (abrir, emparejar, ver la
+pantalla, ratón y teclado) ya se ha visto en un Windows Server 2022 real. Lo que sigue es exacto, y distingue tres cosas: lo que se ha
 ejecutado y probado, lo que está escrito pero **nadie ha ejecutado en su
 entorno real**, y lo que todavía no existe.
 
@@ -58,8 +59,8 @@ Son dos cosas distintas, y conviene no confundirlas.
 
 **El motor de Windows (etapa 2).** El compilador verificó tipos, nombres de API
 y firmas mediante compilación en cruce a `x86_64-pc-windows-gnu`, con clippy
-pedantic y los avisos como errores. **Nadie lo ha ejecutado en un PC con
-Windows**, así que el comportamiento está sin comprobar.
+pedantic y los avisos como errores. Captura, ratón, teclado y cifrado se han visto
+funcionar en Windows Server; en el PC al que va destinado, todavía no.
 
 | Pieza | Cómo está implementada |
 | --- | --- |
