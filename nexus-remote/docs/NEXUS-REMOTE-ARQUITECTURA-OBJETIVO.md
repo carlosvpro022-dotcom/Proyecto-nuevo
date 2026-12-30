@@ -96,7 +96,7 @@ flowchart LR
 | Transporte (`transport`) | WebRTC directo, probado en CI con dos redes simuladas. **TURN está escrito, pero nunca probado** | IPv6; probar TURN; mostrar el camino usado |
 | Señalización (`server/signaling`) | Hecha y probada. Solo deja pasar a los conocidos (P-14) | Arrancar como servicio |
 | Captura (`capture`) | Windows Graphics Capture, 29 fps en Windows real | Otro capturador para el escritorio seguro |
-| Vídeo (`video`) | H.264 por software | Más rápido (P-08) y adaptable a la red (P-09) |
+| Vídeo (`video`) | H.264 por software | Más rápido (P-08, hecho) y adaptable a la red (P-09) |
 | Entrada (`input`) | `SendInput` en el escritorio normal | Seguir el cambio de escritorio |
 | Archivos, portapapeles | Hechos en el PC | Ejecutarse con la cuenta del usuario, no con la del servicio |
 | Energía (`power`) | Bloquear. Reiniciar y apagar están escritos y **excluidos** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |
@@ -515,7 +515,7 @@ usted prefiere.
 | **4. Sin nadie delante** | Agente seguro: bloqueo, después inicio de sesión, después UAC, **por separado** | Reiniciar su PC de verdad | P-06. P-07 deja de aplicar: energía excluida |
 | **5. Conectividad** | IPv6, diagnóstico de CGNAT, camino visible, reconexión al cambiar de red | Probar con datos móviles | P-10 |
 | **6. iOS nativo** | Clave P-256, Face ID, conectar, pantalla, ratón y teclado; después archivos, portapapeles y revocar | D5, iPhone y iPad | P-15 |
-| **7. Fluidez y audio** | Vídeo rápido, calidad adaptable, ratón sin esperas, monitores, audio | Medir en su PC | P-08, 09, 11, 13 |
+| **7. Fluidez y audio** | Vídeo rápido, calidad adaptable, ratón sin esperas, monitores, audio | Medir en su PC | P-08 (adelantado y hecho), 09, 11, 13 |
 
 ### Fase 1 en detalle
 

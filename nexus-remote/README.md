@@ -49,7 +49,7 @@ máquinas con Windows real, no el PC del propietario.
 | **Autenticación mutua atada al canal** | Cada extremo firma las dos huellas DTLS de la sesión. Si el servidor sustituye una para interceptar, la sesión se aborta ([ADR-0009](docs/architecture/ADR-0009-atadura-de-sesion.md)). |
 | **Credenciales TURN temporales** | Derivación HMAC-SHA1 compatible con Coturn, verificada contra un vector de prueba público. |
 | **Panel del host** | Aplicación Tauri con 8 pantallas. Muestra datos reales del equipo, y comprueba contra el servidor de verdad. |
-| **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. La imagen va a **12 por segundo** (P-08, fase 7) |
+| **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. La imagen va a **28 por segundo**; antes de P-08, a 12 |
 
 ### Escrito, pero nadie lo ha visto en su entorno real
 
@@ -92,7 +92,7 @@ de verdad al servidor configurado, y enseña lo que ocurrió.
 ### Verificación
 
 ```
-999 pruebas automatizadas en Linux, todas en verde
+1003 pruebas automatizadas en Linux, todas en verde
 
 cargo fmt            sin diferencias
 clippy::pedantic     sin un solo aviso, con -D warnings, en Linux y en Windows
