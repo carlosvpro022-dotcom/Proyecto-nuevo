@@ -11,6 +11,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | [03 · Modelo de datos](03-modelo-de-datos.md) | Tablas, relaciones y restricciones |
 | [04 · Plan y aceptación](04-plan-y-aceptacion.md) | Ocho fases, pruebas y criterios de aceptación |
 | [05 · Informe de la fase 2](05-informe-fase-2.md) | Qué se construyó, qué se probó y qué no |
+| [06 · Informe de la fase 3](06-informe-fase-3.md) | Lo mismo, con la lista de lo que hacía el gestor anterior |
 
 ## Estado
 
@@ -18,7 +19,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 |---|---|
 | 1. Auditoría y planificación | Aceptada por el propietario el 30/12/2026 |
 | 2. Cimientos, seguridad y aprobación | Aceptada por el propietario el 30/12/2026 ([informe](05-informe-fase-2.md)) |
-| 3. Atención por WhatsApp | Autorizada el 30/12/2026. En curso |
+| 3. Atención por WhatsApp | Entregada el 30/12/2026 ([informe](06-informe-fase-3.md)). **Pendiente de aceptación** |
 | 4 a 8 | **No autorizadas** |
 
 No se escribe código de producto de una fase sin autorización expresa del

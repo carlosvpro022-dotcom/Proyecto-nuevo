@@ -55,8 +55,7 @@ Un recorrido en Chromium cubre instalar, invitar, aprobar, detener y salir.
   el freno por dirección y la IP del registro se pueden falsear; el freno por
   cuenta no.
 - La API no debe ser accesible directamente desde internet; solo desde la web.
-- El gestor anterior sigue en el repositorio hasta la fase 3, con los defectos de
-  la auditoría. No debe publicarse.
+- El gestor anterior se retiró en la fase 3.
 
 ## 6. Qué necesita la fase 3
 

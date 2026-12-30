@@ -27,7 +27,7 @@ erDiagram
   conversations ||--o{ messages : "contiene"
   users |o--o{ conversations : "atiende"
   messages ||--o{ message_status_events : "registra"
-  messages ||--o{ media_files : "adjunta"
+  messages }o--o| files : "adjunta"
   pipeline_stages ||--o{ opportunities : "sitúa"
   opportunities ||--o{ tasks : "requiere"
   opportunities ||--o{ sales : "cierra en"
@@ -144,8 +144,9 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 | `labels`, `contact_labels` | Etiquetas | Se conservan las actuales |
 | `conversations`, `messages` | Bandeja única | Mensaje saliente exige ejecución aprobada |
 | `message_status_events` | Estados recibidos | Se guardan aunque el mensaje aún no exista (A-09) |
-| `media_files` | Adjuntos en almacén privado | Tipo comprobado, no declarado |
-| `draft_rules` | Antiguas respuestas automáticas | Solo generan propuestas |
+| `files` | Adjuntos en almacén privado | Tipo comprobado, no declarado |
+| `draft_rules`, `rule_firings` | Antiguas respuestas automáticas y cuándo actuaron | Solo generan propuestas |
+| `meta_cache` | Copia de plantillas, catálogo y estado del número | La escribe solo el worker |
 | `pipeline_stages`, `opportunities` | Embudo de ventas | Motivo obligatorio al perder |
 | `tasks` | Seguimientos con responsable y fecha | |
 | `products` | Catálogo propio | |
@@ -176,4 +177,5 @@ una sola aprobación la cubre; cada destinatario lleva su propio estado.
 | `broadcast_lists`, `broadcast_members` | Lista guardada. **No** implica consentimiento |
 | `processed_events`, `settings` | No se migran |
 
-Solo se escribe el migrador si hay datos reales que conservar (pregunta P2 del plan).
+No se ha escrito el migrador: P2 sigue sin respuesta. El código del gestor anterior
+queda en el historial de git, así que se puede hacer si aparecen datos.

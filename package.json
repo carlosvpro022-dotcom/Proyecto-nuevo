@@ -1,14 +1,12 @@
 {
   "name": "nexus-business-ai",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Plataforma privada para administrar un único negocio, con aprobación humana obligatoria",
   "workspaces": [
     "packages/contracts",
     "apps/server",
-    "apps/web",
-    "server",
-    "web"
+    "apps/web"
   ],
   "scripts": {
     "claves:local": "node scripts/claves-locales.mjs",
@@ -23,16 +21,13 @@
     "typecheck": "npm run build -w @nexus/contracts && npm run typecheck -w @nexus/server && npm run typecheck -w @nexus/web && tsc -p tsconfig.json",
     "lint": "eslint .",
     "test": "npm run test -w @nexus/server",
-    "e2e": "playwright test",
-    "gestor:dev": "concurrently -n server,web -c green,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
-    "gestor:build": "npm run build -w server && npm run build -w web"
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@next/eslint-plugin-next": "^16.5.3",
     "@playwright/test": "1.63.0",
     "@types/node": "^22.20.8",
-    "concurrently": "^9.1.2",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "jose": "^6.3.1",

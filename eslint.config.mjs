@@ -5,8 +5,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import ts from 'typescript-eslint';
 
 export default defineConfig([
-  // `server/` y `web/` son el gestor anterior: se retiran en la fase 3.
-  globalIgnores(['**/dist/', '**/.next/', '**/next-env.d.ts', 'server/', 'web/', 'test-results/', 'playwright-report/']),
+  globalIgnores(['**/dist/', '**/.next/', '**/next-env.d.ts', 'test-results/', 'playwright-report/']),
   js.configs.recommended,
   {
     files: ['**/*.{ts,tsx}'],

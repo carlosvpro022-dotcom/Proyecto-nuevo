@@ -9,7 +9,7 @@ son procesos independientes, no microservicios: comparten módulos y base de dat
 ```mermaid
 flowchart LR
   P["Equipo del negocio"] --> W["apps/web<br/>Next.js"]
-  W -->|"HTTPS y WebSocket"| A["apps/server · modo api<br/>NestJS"]
+  W -->|"HTTPS y avisos en directo"| A["apps/server · modo api<br/>NestJS"]
   M["Meta<br/>WhatsApp · Messenger · Pages · Ads"] -->|"webhooks firmados"| A
   A --> DB[("PostgreSQL<br/>Supabase")]
   A --> R[("Redis<br/>BullMQ")]
@@ -49,7 +49,9 @@ Cada módulo es dueño de sus tablas; los demás lo usan por su interfaz públic
 | `ai` | Inteligencia artificial | Tareas de Claude, instrucciones versionadas, conocimiento, gasto |
 | `settings` | Configuración y seguridad | Usuarios, roles, perfil del negocio, límites, parada de emergencia |
 | `approvals` | Transversal | Propuestas, aprobaciones, ejecuciones. **Única vía de salida** |
-| `meta` | Transversal | Cliente único de Graph API y webhooks |
+| `files` | Transversal | Adjuntos en el almacén privado |
+| `outbound` | Transversal | Pasarela: **único código que escribe en Meta** |
+| `meta` | Transversal | Webhooks y lectura de Graph API |
 | `audit` | Transversal | Registro inalterable de acciones |
 
 ```mermaid
@@ -59,8 +61,8 @@ flowchart TB
   CRM["crm"] --> AP
   MK["marketing"] --> AP
   AI["ai"] -->|"solo propone"| AP
-  AP -->|"ejecuta lo aprobado"| ME["meta"]
-  ME -->|"mensajes entrantes"| CV
+  AP -->|"ejecuta lo aprobado"| OU["outbound"]
+  ME["meta"] -->|"mensajes entrantes"| CV
   ST["settings"] -->|"permisos y límites"| AP
   AP --> AU["audit"]
 ```
@@ -214,7 +216,8 @@ esos anuncios. Debe indicarse antes de la fase 7.
 | Sesión | Cookie que el código de la página no puede leer; nada en `localStorage` ni en la dirección web. Caduca a los 15 minutos y se renueva sola |
 | Recuperar el acceso | El propietario genera un enlace de un solo uso. Al generarlo, la persona queda fuera hasta usarlo: se borra su doble factor y ni las sesiones abiertas ni la contraseña antigua sirven. Volver de una desactivación exige también un enlace nuevo. El propietario lo hace para sí mismo desde el servidor con `npm run crear-propietario` |
 | Secretos | En el gestor del alojamiento, nunca en la base de datos ni en el repositorio |
-| Archivos | Almacén privado, enlaces temporales y otro dominio; lo no visualizable se descarga (corrige A-04) |
+| Archivos | Almacén privado, servido por la API con los permisos de la conversación. Solo se muestran los tipos de foto, vídeo y audio de una lista cerrada; el resto se descarga (corrige A-04) |
+| Credencial de Meta | Solo en el worker. La API y la web no la conocen |
 | Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |
 | Datos personales | Consentimiento, baja inmediata, exportación, borrado y plazos de conservación. La norma aplicable depende del país |
 | Copias | Diarias, con una restauración ensayada antes de publicar |

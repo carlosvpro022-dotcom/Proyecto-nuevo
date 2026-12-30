@@ -69,16 +69,16 @@ cómo: [informe de la fase 2](05-informe-fase-2.md).
 
 ### Fase 3 · Atención por WhatsApp
 
-- [ ] 3.1 Se conserva todo lo que hoy hace el chat, comprobado con una lista.
-- [ ] 3.2 Un mensaje sin teléfono se recibe, se muestra y se puede responder (A-02).
-- [ ] 3.3 Si la base de datos falla al recibir, Meta reintenta y el mensaje aparece una sola vez (A-03).
-- [ ] 3.4 Los estados desordenados o anticipados terminan en el valor correcto (A-09).
-- [ ] 3.5 Un adjunto HTML o SVG no se ejecuta en el panel (A-04).
-- [ ] 3.6 Una regla crea un borrador y **cero** mensajes salen sin aprobación (A-01).
-- [ ] 3.7 No se puede escribir a un contacto bloqueado (A-07) ni con texto libre fuera de 24 h.
-- [ ] 3.8 Un corte tras enviar no provoca un segundo envío.
-- [ ] 3.9 Una conversación asignada muestra responsable, y dos asesores no se pisan sin aviso.
-- [ ] 3.10 `server/` y `web/` antiguos se han eliminado.
+- [x] 3.1 Se conserva todo lo que hoy hace el chat, comprobado con una lista.
+- [x] 3.2 Un mensaje sin teléfono se recibe, se muestra y se puede responder (A-02).
+- [x] 3.3 Si la base de datos falla al recibir, Meta reintenta y el mensaje aparece una sola vez (A-03).
+- [x] 3.4 Los estados desordenados o anticipados terminan en el valor correcto (A-09).
+- [x] 3.5 Un adjunto HTML o SVG no se ejecuta en el panel (A-04).
+- [x] 3.6 Una regla crea un borrador y **cero** mensajes salen sin aprobación (A-01).
+- [x] 3.7 No se puede escribir a un contacto bloqueado (A-07) ni con texto libre fuera de 24 h.
+- [x] 3.8 Un corte tras enviar no provoca un segundo envío.
+- [x] 3.9 Una conversación asignada muestra responsable, y dos asesores no se pisan sin aviso.
+- [x] 3.10 `server/` y `web/` antiguos se han eliminado.
 
 ### Fase 4 · Messenger y página de Facebook
 
