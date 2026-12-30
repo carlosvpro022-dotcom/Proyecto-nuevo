@@ -10,13 +10,15 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | [02 · Arquitectura](02-arquitectura.md) | Módulos, procesos, aprobación humana, seguridad, diagramas |
 | [03 · Modelo de datos](03-modelo-de-datos.md) | Tablas, relaciones y restricciones |
 | [04 · Plan y aceptación](04-plan-y-aceptacion.md) | Ocho fases, pruebas y criterios de aceptación |
+| [05 · Informe de la fase 2](05-informe-fase-2.md) | Qué se construyó, qué se probó y qué no |
 
 ## Estado
 
 | Fase | Estado |
 |---|---|
-| 1. Auditoría y planificación | Entregada, **pendiente de aceptación del propietario** |
-| 2 a 8 | **No autorizadas** |
+| 1. Auditoría y planificación | Aceptada por el propietario el 30/12/2026 |
+| 2. Cimientos, seguridad y aprobación | Autorizada el 30/12/2026. Entregada el 30/12/2026, **pendiente de aceptación** ([informe](05-informe-fase-2.md)) |
+| 3 a 8 | **No autorizadas** |
 
 No se escribe código de producto de una fase sin autorización expresa del
 propietario. La autorización se anota en esta tabla con su fecha.

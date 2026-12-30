@@ -1,8 +1,34 @@
+# Nexus Business AI
+
+Plataforma privada para administrar un único negocio, con aprobación humana
+obligatoria. Decisiones, arquitectura, plan y estado de cada fase: [`docs/`](docs/README.md).
+
+## Ponerlo en marcha en local
+
+Requiere Node 22 y Docker.
+
+```bash
+npm ci
+npm run claves:local     # crea infra/.env con claves propias de este equipo
+npm run servicios        # PostgreSQL, Redis y el servidor de identidad de Supabase
+npm run build
+npm run migrar
+npm run crear-propietario -- tu@correo.com "Tu nombre"   # imprime tu enlace de acceso
+```
+
+Después, en tres terminales, `npm run start:api`, `npm run start:worker` y
+`npm run start:web`, y abre el enlace.
+
+Comprobaciones: `npm run typecheck`, `npm run lint`, `npm test`, `npm run e2e`.
+
+---
+
+El resto de este documento describe el **gestor anterior** (`server/` y `web/`),
+que se retira en la fase 3.
+
 # Gestor de WhatsApp (estilo WhatsApp Web)
 
-> **Este gestor es el punto de partida de Nexus Business AI.** Las decisiones,
-> la auditoría, la arquitectura y el plan están en [`docs/`](docs/README.md).
-> No lo expongas a internet ni actives sus respuestas automáticas: la
+> **Gestor anterior.** No lo expongas a internet ni actives sus respuestas automáticas: la
 > [auditoría](docs/01-auditoria.md) explica por qué.
 
 Panel web para gestionar los mensajes de tu número de **WhatsApp Business** sobre la
@@ -82,14 +108,14 @@ Clave de acceso**.
 ### 3. Arranque
 
 ```bash
-npm run dev     # backend en :3001 y frontend en :5173
+npm run gestor:dev     # backend en :3001 y frontend en :5173
 ```
 
 Para producción:
 
 ```bash
-npm run build
-npm start       # sirve API y frontend juntos en :3001
+npm run gestor:build
+npm run start -w server       # sirve API y frontend juntos en :3001
 ```
 
 ### 4. Ver el panel antes de tener credenciales (opcional)
@@ -99,7 +125,7 @@ ejemplo (cinco conversaciones con adjuntos, etiquetas, reglas y una lista de
 difusión):
 
 ```bash
-npm run dev            # déjalo arrancar una vez para crear la base de datos
+npm run gestor:dev     # déjalo arrancar una vez para crear la base de datos
 npm run seed:demo -w server
 ```
 

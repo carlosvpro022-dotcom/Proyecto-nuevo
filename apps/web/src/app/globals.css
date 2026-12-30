@@ -1,0 +1,15 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-marca: oklch(0.45 0.13 255);
+  --color-marca-fuerte: oklch(0.38 0.13 255);
+}
+
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-marca;
+  }
+}

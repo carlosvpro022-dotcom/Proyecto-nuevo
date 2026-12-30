@@ -48,23 +48,24 @@ cuentas de prueba, y con autorización.
 
 ### Fase 1 · Auditoría y planificación
 
-- [ ] 1.1 El propietario acepta estos documentos.
-- [ ] 1.2 Las interpretaciones I1–I5 están confirmadas o corregidas.
-- [ ] 1.3 Las preguntas marcadas «antes de la fase 2» están respondidas.
+- [x] 1.1 El propietario acepta estos documentos (30/12/2026).
+- [ ] 1.2 Las interpretaciones I1–I5 están confirmadas o corregidas. *Aceptadas con el conjunto; sin confirmación expresa una a una.*
+- [ ] 1.3 Las preguntas marcadas «antes de la fase 2» están respondidas. *Sin respuesta. La fase 2 no dependía de ellas; la 3 sí depende de P2, P5 y P7.*
 
 ### Fase 2 · Cimientos, seguridad y aprobación
 
 Estructura del repositorio, NestJS, Next.js, PostgreSQL, Redis, CI, usuarios,
-roles, auditoría y módulo de aprobación con un destino simulado.
+roles, auditoría y módulo de aprobación con un destino simulado. Qué se probó y
+cómo: [informe de la fase 2](05-informe-fase-2.md).
 
-- [ ] 2.1 Sin sesión, ninguna ruta devuelve datos, salvo salud y webhook.
-- [ ] 2.2 Cada rol accede solo a lo suyo; hay una prueba por cada ruta y rol.
-- [ ] 2.3 Propietario y marketing no entran sin doble factor.
-- [ ] 2.4 Los siete casos del candado ([03 §3](03-modelo-de-datos.md)) pasan en CI, y con 50 ejecuciones simultáneas solo una prospera.
-- [ ] 2.5 CI falla si un módulo distinto de la pasarela escribe en Meta.
-- [ ] 2.6 La parada de emergencia detiene los trabajos ya encolados.
-- [ ] 2.7 Vaciar Redis no pierde ningún trabajo.
-- [ ] 2.8 Los datos de Meta de la [auditoría §5](01-auditoria.md) se han contrastado con la fuente oficial.
+- [x] 2.1 Sin sesión, ninguna ruta devuelve datos, salvo salud y webhook.
+- [x] 2.2 Cada rol accede solo a lo suyo; hay una prueba por cada ruta y rol.
+- [x] 2.3 Propietario y marketing no entran sin doble factor.
+- [x] 2.4 Los siete casos del candado ([03 §3](03-modelo-de-datos.md)) pasan en CI, y con 50 ejecuciones simultáneas solo una prospera.
+- [x] 2.5 CI falla si un módulo distinto de la pasarela escribe en Meta.
+- [x] 2.6 La parada de emergencia detiene los trabajos ya encolados.
+- [x] 2.7 Vaciar Redis no pierde ningún trabajo.
+- [x] 2.8 Los datos de Meta de la [auditoría §5](01-auditoria.md) se han contrastado con la fuente oficial.
 
 ### Fase 3 · Atención por WhatsApp
 

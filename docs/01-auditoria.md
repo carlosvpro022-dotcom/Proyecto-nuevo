@@ -55,9 +55,9 @@ a Meta simuladas. **Leído** = deducido del código.
 | A-08 | La difusión envía a toda la lista con un clic, sin consentimiento registrado, sin baja y dentro de la propia petición: si se corta, no se sabe a quién llegó | Leído | `server/src/routes/directory.ts:250` |
 | A-09 | Un estado (entregado/leído) que llega antes que el identificador del mensaje se pierde para siempre | Reproducido | `webhook.ts:173`, `server/src/services/store.ts:175` |
 | A-10 | La clave viaja en la dirección web, donde puede quedar en registros e historial | Leído | `index.ts:46`, `server/src/realtime/hub.ts:23` |
-| A-11 | La versión de Meta configurada, v23.0, habría caducado el 09/06/2026 | Buscador | `.env.example:24` |
+| A-11 | La versión de Meta configurada, v23.0, caducó el 09/06/2026 | Fuente oficial | `.env.example:24` |
 | A-12 | Las llamadas a Meta no tienen tiempo límite ni reintentos | Leído | `server/src/whatsapp/client.ts:59` |
-| A-13 | El código 131051 se interpreta como «ventana de 24 h cerrada»; según nuestro conocimiento significa «tipo de mensaje no admitido» | Leído, por confirmar | `client.ts:22` |
+| A-13 | El código 131051 se interpreta como «ventana de 24 h cerrada», y significa «tipo de mensaje no admitido» | Fuente oficial | `client.ts:22` |
 | A-14 | Borrar una conversación es definitivo e inmediato, sin rastro | Leído | `conversations.ts:156` |
 | A-15 | Dependencias con avisos: `vite` (crítico, servidor de desarrollo), `ws` (alto), `semver` (moderado) | `npm audit` | `package-lock.json` |
 
@@ -82,14 +82,17 @@ antigua se borra en la fase que entrega su sustituta.
 
 ## 5. Cambios de Meta que afectan al diseño
 
-El sitio de documentación de Meta no es accesible desde el entorno donde se hizo
-la auditoría. Estos datos salen de **resultados de buscador** y deben confirmarse
-en la fuente oficial al iniciar la fase 2.
+Contrastado el 30/12/2026 con la documentación oficial de Meta (criterio 2.8).
+Sustituye a la primera versión, que se basaba en resultados de buscador.
 
-| Cambio | Efecto en el diseño |
+| Hecho confirmado | Efecto en el diseño |
 |---|---|
-| WhatsApp identifica al usuario con un BSUID y puede omitir el teléfono ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids)) | El teléfono deja de ser la clave del contacto |
-| Los mensajes de servicio de WhatsApp vuelven a cobrarse desde el 01/10/2026, con un cupo gratuito cuyo alcance las fuentes no aclaran ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages/)) | **Responder también cuesta.** El coste se registra por mensaje y se muestra al aprobar envíos masivos |
-| Messenger retiró tres etiquetas para escribir fuera de 24 h; `HUMAN_AGENT` permite 7 días y exige revisión de Meta ([Meta](https://developers.facebook.com/documentation/development/features-reference/human-agent), [seguimiento](https://bir.ch/ad-api-changes/deadlines/meta-ads-messenger-deprecated-message-tags-removal/)) | Las reglas de ventana son distintas por canal |
-| Última versión encontrada: v26.0, del 29/07/2026; hay indicios sin confirmar de una v27.0 ([Meta](https://developers.facebook.com/docs/graph-api/changelog/versions)) | Versión fijada en un único lugar, con aviso de caducidad |
-| Para una cuenta publicitaria propia bastaría el nivel de acceso básico, con límites de uso más bajos ([Meta](https://developers.facebook.com/docs/marketing-api/get-started/authorization)) | Reduce el riesgo de la fase 7 |
+| WhatsApp identifica al usuario con un BSUID, siempre presente. El teléfono (`from`, `wa_id`) puede faltar. El BSUID **cambia si la persona cambia de número** ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids)) | El teléfono deja de ser la clave del contacto, y un contacto puede acumular varios identificadores |
+| Para escribir a un BSUID se usa el campo `recipient`. Los estados traen `recipient_user_id` y pueden omitir `recipient_id` | El envío y los estados no pueden depender del teléfono |
+| Desde el 01/10/2026 **todos** los mensajes se cobran, también los de servicio. Hay 1.000 de servicio gratis al mes **por número de teléfono**, sin acumular ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages/)) | Responder también cuesta. El coste se registra por mensaje |
+| Sin método de pago, al agotar el cupo gratuito Meta **deja de entregar** | Requisito previo a la fase 3 y aviso en el panel |
+| No se cobra la ventana que abre un anuncio de clic a WhatsApp. Las tarifas pueden cambiar cada trimestre | Las tarifas son datos con fecha, no constantes del código |
+| Messenger: ventana de 24 h, hasta 7 días desde un anuncio de clic a Messenger. `human_agent` da 7 días y exige revisión de la aplicación y negocio verificado ([Meta](https://developers.facebook.com/documentation/development/features-reference/human-agent)) | Las reglas de ventana son distintas por canal |
+| Versión actual: v27.0, del 04/11/2026. v25.0 caduca el 23/02/2027; v24.0 y v23.0 ya caducaron ([Meta](https://developers.facebook.com/docs/graph-api/changelog/versions)) | Se empieza con v27.0, en un único lugar y con aviso de caducidad. Confirma A-11 |
+| El error 131051 es «tipo de mensaje no admitido»; la ventana cerrada es 131047 | Confirma A-13 |
+| Una cuenta publicitaria propia puede usarse con el acceso estándar, pero su nivel de uso es muy limitado y Meta lo describe como solo para desarrollo. El nivel completo exige 500 llamadas en 15 días con menos del 15 % de errores, y revisión ([Meta](https://developers.facebook.com/docs/marketing-api/get-started/authorization)) | **La fase 7 tiene más dependencia de Meta de lo previsto**: conviene pedir el nivel completo |

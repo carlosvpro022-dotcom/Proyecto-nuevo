@@ -121,9 +121,10 @@ stateDiagram-v2
    topes de gasto y estado real de la campaña.
 7. **Un resultado dudoso no se repite.** Si Meta no contesta, queda en `unknown`
    hasta comprobarlo: es preferible revisar a enviar o gastar dos veces.
-8. **Parada de emergencia**: el propietario detiene todas las salidas. No pausa
-   las campañas ya activas en Meta; eso requiere su propia aprobación, y la
-   pantalla debe advertirlo.
+8. **Parada de emergencia**: el propietario detiene todas las salidas. Lo aprobado
+   que aún no ha salido se cancela, y mientras dura no se puede aprobar: reanudar
+   no suelta nada acumulado. No pausa las campañas ya activas en Meta; eso
+   requiere su propia aprobación, y la pantalla lo advierte.
 
 ```mermaid
 sequenceDiagram
@@ -169,7 +170,8 @@ sequenceDiagram
 Son el principal riesgo de calendario y no dependen del desarrollo: verificación
 del negocio en Meta, revisión de la aplicación (en particular la mensajería de
 Messenger con el público general), alta del número de WhatsApp y aprobación de
-plantillas. Deben iniciarse en cuanto se autorice la fase 2.
+plantillas. Deben iniciarse ya. WhatsApp necesita además un método de pago:
+sin él, Meta deja de entregar al agotar el cupo gratuito.
 
 ## 5. Publicidad
 
@@ -209,7 +211,8 @@ esos anuncios. Debe indicarse antes de la fase 7.
 |---|---|
 | Acceso | Usuarios individuales por invitación. Doble factor obligatorio para propietario y marketing |
 | Roles | Propietario, marketing, asesor. El asesor ve sus conversaciones y las no asignadas |
-| Sesión | Cookie protegida; nada en `localStorage` ni en la dirección web |
+| Sesión | Cookie que el código de la página no puede leer; nada en `localStorage` ni en la dirección web. Caduca a los 15 minutos y se renueva sola |
+| Recuperar el acceso | El propietario genera un enlace de un solo uso. Borra el doble factor anterior y cierra las demás sesiones. El propietario lo hace desde el servidor con `npm run crear-propietario` |
 | Secretos | En el gestor del alojamiento, nunca en la base de datos ni en el repositorio |
 | Archivos | Almacén privado, enlaces temporales y otro dominio; lo no visualizable se descarga (corrige A-04) |
 | Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |

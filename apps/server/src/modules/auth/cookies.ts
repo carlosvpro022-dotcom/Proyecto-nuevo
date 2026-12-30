@@ -1,9 +1,14 @@
-import type { CookieOptions, Response } from 'express';
+import type { CookieOptions, Request, Response } from 'express';
 import type { Tokens } from './auth.client.js';
 
 export const ACCESS_COOKIE = 'nexus_at';
 export const REFRESH_COOKIE = 'nexus_rt';
 const REFRESH_PATH = '/api/auth';
+
+export function readCookie(req: Request, name: string): string | undefined {
+  const value = (req.cookies as Record<string, unknown> | undefined)?.[name];
+  return typeof value === 'string' ? value : undefined;
+}
 
 function options(secure: boolean, path: string): CookieOptions {
   return { httpOnly: true, secure, sameSite: 'strict', path };

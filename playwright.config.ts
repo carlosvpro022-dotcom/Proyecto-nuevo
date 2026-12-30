@@ -1,0 +1,45 @@
+import fs from 'node:fs';
+import { defineConfig, devices } from '@playwright/test';
+
+// `npm run e2e` necesita `npm run servicios` y `npm run build`.
+if (fs.existsSync('infra/.env')) process.loadEnvFile('infra/.env');
+
+function at(url: string | undefined, pathname: string): string {
+  if (!url) throw new Error('Faltan las claves: npm run claves:local');
+  const u = new URL(url);
+  u.pathname = pathname;
+  return u.toString();
+}
+
+const PORT = 4100;
+const WEB = 'http://localhost:3100';
+const env = {
+  ...(process.env as Record<string, string>),
+  ADMIN_DATABASE_URL: process.env['MIGRATION_DATABASE_URL'] ?? '',
+  MIGRATION_DATABASE_URL: at(process.env['MIGRATION_DATABASE_URL'], '/nexus_e2e'),
+  DATABASE_URL: at(process.env['DATABASE_URL'], '/nexus_e2e'),
+  REDIS_URL: at(process.env['REDIS_URL'], '/2'),
+  WEB_ORIGIN: WEB,
+  PORT: String(PORT),
+  API_URL: `http://localhost:${PORT}`,
+  NODE_ENV: 'development',
+};
+
+export default defineConfig({
+  testDir: 'e2e',
+  timeout: 60_000,
+  workers: 1,
+  forbidOnly: !!process.env['CI'],
+  metadata: { env },
+  use: { baseURL: WEB, locale: 'es-ES' },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], channel: 'chromium' } }],
+  webServer: [
+    {
+      command: 'node e2e/preparar.mjs && node apps/server/dist/main.api.js',
+      url: `http://localhost:${PORT}/api/health`,
+      env,
+    },
+    { command: 'node apps/server/dist/main.worker.js', wait: { stdout: /Worker en marcha/ }, env },
+    { command: 'npm run start -w @nexus/web -- -p 3100', url: `${WEB}/entrar`, env: { ...env, NODE_ENV: 'production' } },
+  ],
+});

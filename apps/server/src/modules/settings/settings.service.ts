@@ -45,11 +45,11 @@ export class SettingsService {
         [active, reason, actor.id],
       );
       const cancelled = active
-        ? (await q.query(`update action_proposals set state = 'cancelled' where state = 'approved' returning id`)).rows
+        ? (await q.query<{ id: string }>(`update action_proposals set state = 'cancelled' where state = 'approved' returning id`)).rows
         : [];
       await this.audit.record(q, actor, active ? 'parada.activada' : 'parada.levantada', null, {
         reason,
-        cancelled: cancelled.map((r) => r['id']),
+        cancelled: cancelled.map((r) => r.id),
       });
       return { ...rows[0]!, cancelled: cancelled.length };
     });

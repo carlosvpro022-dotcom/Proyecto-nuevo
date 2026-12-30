@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Proposal } from '@nexus/contracts';
 import { Redis } from 'ioredis';
+import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ExecutionService } from '../src/modules/approvals/execution.service.js';
 import { DestinationRejected, OutboundGateway, type OutboundAction } from '../src/modules/outbound/outbound.gateway.js';
@@ -168,6 +169,16 @@ describe('ejecución', () => {
     await startWorker();
     await new Promise((r) => setTimeout(r, 1500));
     expect(await state(p)).toBe('executing');
+    expect(delivered).toHaveLength(0);
+
+    // Pasados cinco minutos se marca como dudoso. Solo el administrador puede atrasar el reloj.
+    const admin = new pg.Client({ connectionString: process.env['MIGRATION_DATABASE_URL'] });
+    await admin.connect();
+    await admin.query('set session_replication_role = replica');
+    await admin.query(`update nexus.action_proposals set updated_at = now() - interval '6 minutes' where id = $1`, [p.id]);
+    await admin.end();
+    await worker!.get(ExecutionService).sweep();
+    expect(await state(p)).toBe('unknown');
     expect(delivered).toHaveLength(0);
   });
 

@@ -110,74 +110,24 @@ erDiagram
 
 ## 3. Candado de aprobación
 
-Este SQL se ejecutó en PostgreSQL 16 el 30/12/2026. **Rechazó** ejecutar sin
-aprobación, con la propuesta aún pendiente, caducada, con otro contenido y por
-segunda vez, y también editar una propuesta pendiente. **Aceptó** solo el caso
-válido. No se probaron ejecuciones simultáneas: queda para la fase 2.
+Está en [`db/migrations/0001_cimientos.sql`](../db/migrations/0001_cimientos.sql),
+que es la única fuente; aquí se resume. Lo impone PostgreSQL con disparadores,
+aunque el código de la aplicación falle.
 
-```sql
-create type action_state as enum ('draft','pending','approved','executing','executed','failed','unknown','rejected','expired','cancelled');
+| Regla | Cómo |
+|---|---|
+| Sin aprobación no hay ejecución | `outbound_executions.approval_id` obligatorio y comprobado al insertar |
+| Una aprobación, una ejecución | `approval_id` único |
+| Se aprueba un contenido exacto | Huella SHA-256 del tipo, resumen, contenido, gasto máximo y moneda; la calcula la base de datos |
+| Una propuesta pedida no se edita | Inmutable, incluida su caducidad, en cuanto deja de ser borrador |
+| No se saltan estados | Solo las transiciones del diagrama de [02 §3](02-arquitectura.md) |
+| La parada de emergencia manda | Se comprueba, con bloqueo, al insertar la ejecución |
+| El rastro no se reescribe | El usuario `nexus_app` no puede borrar ninguna fila ni modificar aprobaciones o auditoría |
 
-create table action_proposals (
-  id            uuid primary key default gen_random_uuid(),
-  kind          text not null,
-  origin        text not null check (origin in ('human','ai','rule')),
-  payload       jsonb not null,
-  payload_hash  text not null,             -- la calcula el disparador, nunca la aplicación
-  max_spend_minor bigint check (max_spend_minor >= 0),
-  currency      char(3),
-  state         action_state not null default 'draft',
-  created_by    uuid,
-  expires_at    timestamptz not null,
-  created_at    timestamptz not null default now()
-);
-
-create table approvals (
-  id            uuid primary key default gen_random_uuid(),
-  proposal_id   uuid not null unique references action_proposals(id),
-  approved_hash text not null,
-  approved_by   uuid not null,             -- siempre una persona (users.id)
-  approved_at   timestamptz not null default now()
-);
-
-create table outbound_executions (
-  id            uuid primary key default gen_random_uuid(),
-  approval_id   uuid not null unique references approvals(id),   -- sin aprobación no hay fila; una aprobación, un uso
-  external_id   text,
-  started_at    timestamptz not null default now(),
-  finished_at   timestamptz
-);
-
--- Calcula la huella e impide cambiar el contenido en cuanto se pide aprobación.
-create function freeze_payload() returns trigger language plpgsql as $$
-begin
-  if tg_op = 'UPDATE' and old.state <> 'draft' and (new.payload, new.kind, new.max_spend_minor, new.currency, new.expires_at)
-     is distinct from (old.payload, old.kind, old.max_spend_minor, old.currency, old.expires_at) then
-    raise exception 'propuesta inmutable: crea una nueva';
-  end if;
-  new.payload_hash := encode(sha256(convert_to(new.payload::text, 'UTF8')), 'hex');
-  return new;
-end $$;
-create trigger t_freeze before insert or update on action_proposals for each row execute function freeze_payload();
-
--- La ejecución exige propuesta aprobada, vigente y con el mismo contenido.
-create function guard_execution() returns trigger language plpgsql as $$
-declare ok boolean;
-begin
-  select p.state = 'approved' and p.expires_at > now() and a.approved_hash = p.payload_hash
-    into ok
-    from approvals a join action_proposals p on p.id = a.proposal_id
-   where a.id = new.approval_id
-     for update of p;
-  if ok is not true then raise exception 'ejecución sin aprobación válida'; end if;
-  return new;
-end $$;
-create trigger t_guard before insert on outbound_executions for each row execute function guard_execution();
-```
-
-En la migración real se añaden: la clave foránea de `approved_by` a `users`, un
-usuario de base de datos del servidor sin permiso para borrar ni alterar estas
-tablas, y las transiciones de estado permitidas.
+Los siete casos que debe superar en CI (`apps/server/test/lock.test.ts`): sin
+aprobación, aún pendiente, caducada, otro contenido, segunda vez, editar una
+pendiente, y el caso válido. Se añaden: 50 ejecuciones simultáneas, saltos de
+estado, parada de emergencia y permisos del usuario de la aplicación.
 
 ## 4. Diccionario
 

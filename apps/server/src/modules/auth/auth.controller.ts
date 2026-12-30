@@ -7,7 +7,7 @@ import { ZodPipe } from '../../common/zod.pipe.js';
 import { PartialSession, Public, Session, type CurrentSession } from './access.js';
 import { AuthApiError, AuthClient } from './auth.client.js';
 import { AuthService } from './auth.service.js';
-import { ACCESS_COOKIE, clearSession, REFRESH_COOKIE, setSession } from './cookies.js';
+import { ACCESS_COOKIE, clearSession, readCookie, REFRESH_COOKIE, setSession } from './cookies.js';
 
 @Controller('auth')
 export class AuthController {
@@ -47,8 +47,8 @@ export class AuthController {
   @Public()
   @HttpCode(204)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const token: unknown = req.cookies?.[REFRESH_COOKIE];
-    if (typeof token !== 'string') throw new UnauthorizedException('Inicia sesión');
+    const token = readCookie(req, REFRESH_COOKIE);
+    if (!token) throw new UnauthorizedException('Inicia sesión');
     try {
       setSession(res, await this.auth.refresh(token), this.secure);
     } catch (error) {
@@ -62,8 +62,8 @@ export class AuthController {
   @Public()
   @HttpCode(204)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const token: unknown = req.cookies?.[ACCESS_COOKIE];
-    if (typeof token === 'string') await this.auth.logout(token).catch(() => undefined);
+    const token = readCookie(req, ACCESS_COOKIE);
+    if (token) await this.auth.logout(token).catch(() => undefined);
     clearSession(res, this.secure);
   }
 

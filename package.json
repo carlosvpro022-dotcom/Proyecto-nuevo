@@ -20,7 +20,7 @@
     "start:api": "node --env-file-if-exists=infra/.env apps/server/dist/main.api.js",
     "start:worker": "node --env-file-if-exists=infra/.env apps/server/dist/main.worker.js",
     "start:web": "npm run start -w @nexus/web",
-    "typecheck": "npm run build -w @nexus/contracts && npm run typecheck -w @nexus/server && npm run typecheck -w @nexus/web",
+    "typecheck": "npm run build -w @nexus/contracts && npm run typecheck -w @nexus/server && npm run typecheck -w @nexus/web && tsc -p tsconfig.json",
     "lint": "eslint .",
     "test": "npm run test -w @nexus/server",
     "e2e": "playwright test",
@@ -29,10 +29,14 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
+    "@next/eslint-plugin-next": "^16.5.3",
     "@playwright/test": "1.63.0",
+    "@types/node": "^22.20.8",
     "concurrently": "^9.1.2",
     "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "jose": "^6.3.1",
+    "pg": "^8.23.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.79.0"
   },

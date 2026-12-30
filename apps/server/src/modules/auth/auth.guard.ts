@@ -5,7 +5,7 @@ import { CONFIG, type Config } from '../../common/config.js';
 import { UsersRepository } from '../users/users.repository.js';
 import { ACCESS, type Access, type SessionRequest } from './access.js';
 import { AuthClient } from './auth.client.js';
-import { ACCESS_COOKIE } from './cookies.js';
+import { ACCESS_COOKIE, readCookie } from './cookies.js';
 
 export function needsMfa(user: User): boolean {
   return user.mfaEnrolled || MFA_ROLES.includes(user.role);
@@ -31,13 +31,13 @@ export class AuthGuard implements CanActivate {
     const access = this.reflector.get<Access | undefined>(ACCESS, ctx.getHandler());
     if (access?.level === 'public') return true;
 
-    const token: unknown = req.cookies?.[ACCESS_COOKIE];
-    const claims = typeof token === 'string' ? await this.auth.verify(token) : null;
+    const token = readCookie(req, ACCESS_COOKIE);
+    const claims = token ? await this.auth.verify(token) : null;
     // Se consulta en cada petición: desactivar a alguien surte efecto al momento.
     const user = claims ? await this.users.findByAuthId(claims.sub) : null;
-    if (!claims || !user || user.status !== 'active') throw new UnauthorizedException('Inicia sesión');
+    if (!token || !claims || !user || user.status !== 'active') throw new UnauthorizedException('Inicia sesión');
 
-    req.session = { user, authUserId: claims.sub, accessToken: token as string, aal2: claims.aal2, ip: req.ip };
+    req.session = { user, authUserId: claims.sub, accessToken: token, aal2: claims.aal2, ip: req.ip };
     if (access?.level === 'partial') return true;
 
     if (needsMfa(user) && !claims.aal2) {
