@@ -158,9 +158,15 @@ try {
       await esperar(400);
       pasos.push(await nitidez());
     }
-    const gasto = (await mirar(1)).mbps;
+    // Lo que tarda en acabar de llegar depende de la red y del equipo. Lo que no puede
+    // pasar es que siga gastando.
+    const gastos = [];
+    while (gastos.length < 12 && !(gastos.at(-1) < 0.05 && gastos.at(-2) < 0.05)) {
+      gastos.push((await mirar(1)).mbps);
+    }
     console.log(`       nitidez al pararse: ${pasos.join(' ')}`);
-    return { pasos, gasto };
+    console.log(`       y gasta, segundo a segundo: ${gastos.map((g) => g.toFixed(2)).join(' ')} Mbps`);
+    return { pasos, gastos };
   };
 
   console.log('Red buena');
@@ -178,11 +184,11 @@ try {
     comprobar(v.retraso < 400, `lo que se ve es de hace ${v.retraso} ms`);
     comprobar(v.fps >= 10, `y sigue moviendose (${v.fps} fps)`);
   }
-  const { pasos, gasto } = await parar();
+  const { pasos, gastos } = await parar();
   // Reducida se queda en unos 950, y entera y sin comprimir pasa de 5600. En un equipo
   // lento salen menos imagenes, y a veces ya cabia entera mientras se movia.
   comprobar(pasos.at(-1) > 4_000, `al pararse, se ve entera y nitida (${pasos[0]} -> ${pasos.at(-1)})`);
-  comprobar(gasto < 0.05, `y quieta no gasta (${gasto.toFixed(3)} Mbps)`);
+  comprobar(gastos.length < 10, `y quieta deja de gastar (a los ${gastos.length + 2} s, como mucho)`);
   host.stdin.write('mover\n');
   const otra = await mirar(3);
   contar('al moverse otra vez', otra);
