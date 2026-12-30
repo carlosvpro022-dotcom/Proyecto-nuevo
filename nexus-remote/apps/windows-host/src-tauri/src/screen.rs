@@ -432,7 +432,7 @@ impl ScreenPump {
 ///
 /// **Las ordenes no esperan su turno.** La espera entre fotogramas se hace
 /// escuchando el canal de ordenes, de modo que cambiar de monitor o pedir un
-/// fotograma completo surte efecto en cuanto llega y no al final del intervalo.
+/// fotograma completo surte efecto enseguida (ver [`GRANO`]) y no al final.
 ///
 /// **El reloj es monotono.** Se mide desde que empezo el bombeo con
 /// [`Instant`], no con la hora del sistema: una correccion de hora (NTP,
@@ -503,20 +503,34 @@ enum Recogida {
     Cerrado,
 }
 
+/// Lo que Windows puede pasarse al esperar en un canal.
+///
+/// Su reloj avanza a saltos de 15,6 ms: pedir 2 ms en un canal son 16. Medido en el
+/// PC del propietario, eso dejaba el video en 23 imagenes por segundo teniendo tiempo
+/// de sobra para 30. `sleep` no lo sufre, porque usa un temporizador preciso.
+const GRANO: Duration = Duration::from_millis(16);
+
 /// Espera una orden como maximo `espera`, o mira sin esperar si es cero.
+///
+/// El ultimo tramo se duerme en lugar de esperar en el canal, por [`GRANO`]. Una
+/// orden que llegue justo entonces se atiende al acabar: como mucho, 16 ms despues.
 fn recoger(commands: &mpsc::Receiver<ScreenCommand>, espera: Duration) -> Recogida {
-    if espera.is_zero() {
-        match commands.try_recv() {
-            Ok(orden) => Recogida::Orden(orden),
-            Err(mpsc::TryRecvError::Empty) => Recogida::Nada,
-            Err(mpsc::TryRecvError::Disconnected) => Recogida::Cerrado,
+    let limite = Instant::now() + espera;
+    if let Some(larga) = espera.checked_sub(GRANO).filter(|d| !d.is_zero()) {
+        match commands.recv_timeout(larga) {
+            Ok(orden) => return Recogida::Orden(orden),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Recogida::Cerrado,
         }
-    } else {
-        match commands.recv_timeout(espera) {
-            Ok(orden) => Recogida::Orden(orden),
-            Err(mpsc::RecvTimeoutError::Timeout) => Recogida::Nada,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Recogida::Cerrado,
-        }
+    }
+    let queda = limite.saturating_duration_since(Instant::now());
+    if !queda.is_zero() {
+        std::thread::sleep(queda);
+    }
+    match commands.try_recv() {
+        Ok(orden) => Recogida::Orden(orden),
+        Err(mpsc::TryRecvError::Empty) => Recogida::Nada,
+        Err(mpsc::TryRecvError::Disconnected) => Recogida::Cerrado,
     }
 }
 
@@ -1189,6 +1203,44 @@ mod tests {
             "se capturaron {capturadas} y solo llegaron {recibidos}: se estan \
              tirando fotogramas por el camino"
         );
+    }
+
+    #[test]
+    fn las_esperas_cortas_duran_lo_que_se_pide() {
+        // Solo puede fallar en Windows, que es donde paso: alli esperar 6 ms en un
+        // canal dura 16, y el video se quedaba en 23 imagenes por segundo.
+        let (_mando, ordenes) = mpsc::channel();
+        for pedida in [6, 24].map(Duration::from_millis) {
+            let mut medidas: Vec<_> = (0..15)
+                .map(|_| {
+                    let antes = Instant::now();
+                    assert!(matches!(recoger(&ordenes, pedida), Recogida::Nada));
+                    antes.elapsed()
+                })
+                .collect();
+            medidas.sort();
+            let normal = medidas[medidas.len() / 2];
+            assert!(normal >= pedida, "{normal:?} por {pedida:?}");
+            assert!(
+                normal < pedida + Duration::from_millis(5),
+                "{normal:?} por {pedida:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn una_orden_no_espera_al_siguiente_fotograma() {
+        let (mando, ordenes) = mpsc::channel();
+        let hilo = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            mando.send(ScreenCommand::Keyframe).expect("escucha");
+            std::thread::sleep(Duration::from_millis(900));
+        });
+        let antes = Instant::now();
+        let recogida = recoger(&ordenes, Duration::from_millis(800));
+        assert!(matches!(recogida, Recogida::Orden(ScreenCommand::Keyframe)));
+        assert!(antes.elapsed() < Duration::from_millis(400));
+        hilo.join().expect("termina");
     }
 
     #[tokio::test]
