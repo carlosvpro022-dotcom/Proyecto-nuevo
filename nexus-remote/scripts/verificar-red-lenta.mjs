@@ -179,7 +179,9 @@ try {
     comprobar(v.fps >= 10, `y sigue moviendose (${v.fps} fps)`);
   }
   const { pasos, gasto } = await parar();
-  comprobar(pasos.at(-1) > pasos[0] * 3, 'al pararse, se ve entera y nitida');
+  // Reducida se queda en unos 950, y entera y sin comprimir pasa de 5600. En un equipo
+  // lento salen menos imagenes, y a veces ya cabia entera mientras se movia.
+  comprobar(pasos.at(-1) > 4_000, `al pararse, se ve entera y nitida (${pasos[0]} -> ${pasos.at(-1)})`);
   comprobar(gasto < 0.05, `y quieta no gasta (${gasto.toFixed(3)} Mbps)`);
   host.stdin.write('mover\n');
   const otra = await mirar(3);
