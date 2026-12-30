@@ -1,5 +1,10 @@
 # Gestor de WhatsApp (estilo WhatsApp Web)
 
+> **Este gestor es el punto de partida de Nexus Business AI.** Las decisiones,
+> la auditoría, la arquitectura y el plan están en [`docs/`](docs/README.md).
+> No lo expongas a internet ni actives sus respuestas automáticas: la
+> [auditoría](docs/01-auditoria.md) explica por qué.
+
 Panel web para gestionar los mensajes de tu número de **WhatsApp Business** sobre la
 **Cloud API oficial de Meta**. Interfaz tipo WhatsApp Web: lista de chats, conversación
 en tiempo real, multimedia, contactos, etiquetas, respuestas automáticas y catálogo.

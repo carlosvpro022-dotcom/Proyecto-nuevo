@@ -1,0 +1,219 @@
+# 02 · Arquitectura
+
+## 1. Vista general
+
+Un solo repositorio y **un solo código de servidor**, que arranca en dos modos:
+`api` (atiende a personas y a Meta) y `worker` (tareas asíncronas). Los workers
+son procesos independientes, no microservicios: comparten módulos y base de datos.
+
+```mermaid
+flowchart LR
+  P["Equipo del negocio"] --> W["apps/web<br/>Next.js"]
+  W -->|"HTTPS y WebSocket"| A["apps/server · modo api<br/>NestJS"]
+  M["Meta<br/>WhatsApp · Messenger · Pages · Ads"] -->|"webhooks firmados"| A
+  A --> DB[("PostgreSQL<br/>Supabase")]
+  A --> R[("Redis<br/>BullMQ")]
+  R --> K["apps/server · modo worker<br/>NestJS"]
+  K --> DB
+  K -->|"lectura, y escritura solo con aprobación"| M
+  K --> C["Anthropic API"]
+  K --> S[("Supabase Storage<br/>archivos privados")]
+```
+
+```
+apps/web        Next.js: interfaz de los seis departamentos
+apps/server     NestJS: src/modules/*, main.api.ts, main.worker.ts
+packages/contracts   Esquemas y tipos compartidos (Zod)
+db/migrations   Migraciones SQL versionadas
+docs/           Esta documentación
+```
+
+| Elección | Motivo |
+|---|---|
+| La web no accede a la base de datos: todo pasa por NestJS | Un único lugar para permisos, aprobación y auditoría |
+| Supabase aporta PostgreSQL, inicio de sesión y archivos privados | Evita construirlos. No se usan sus funciones ni su tiempo real, para no repartir la lógica |
+| Supabase con esquema no expuesto y acceso directo denegado | Aunque se filtre la clave pública, no hay datos accesibles |
+| Redis/BullMQ solo para colas y avisos entre procesos | La verdad está en PostgreSQL: si Redis se pierde, los trabajos se reconstruyen |
+| Sin tabla de empresas ni `tenant_id` | D1. Las ampliaciones se hacen añadiendo módulos |
+
+## 2. Módulos
+
+Cada módulo es dueño de sus tablas; los demás lo usan por su interfaz pública.
+
+| Módulo | Departamento (D4) | Responsabilidad |
+|---|---|---|
+| `dashboard` | Dashboard general | Indicadores y pendientes. Solo lectura |
+| `conversations` | Atención y conversaciones | Bandeja única de WhatsApp y Messenger, asignación, ventanas |
+| `crm` | CRM y ventas | Contactos, oportunidades, tareas, ventas, consentimientos |
+| `marketing` | Marketing y publicidad | Públicos, estrategia, creatividades, publicaciones, campañas, analítica, atribución |
+| `ai` | Inteligencia artificial | Tareas de Claude, instrucciones versionadas, conocimiento, gasto |
+| `settings` | Configuración y seguridad | Usuarios, roles, perfil del negocio, límites, parada de emergencia |
+| `approvals` | Transversal | Propuestas, aprobaciones, ejecuciones. **Única vía de salida** |
+| `meta` | Transversal | Cliente único de Graph API y webhooks |
+| `audit` | Transversal | Registro inalterable de acciones |
+
+```mermaid
+flowchart TB
+  D["dashboard"] -.->|"lee"| CV & CRM & MK
+  CV["conversations"] --> AP["approvals"]
+  CRM["crm"] --> AP
+  MK["marketing"] --> AP
+  AI["ai"] -->|"solo propone"| AP
+  AP -->|"ejecuta lo aprobado"| ME["meta"]
+  ME -->|"mensajes entrantes"| CV
+  ST["settings"] -->|"permisos y límites"| AP
+  AP --> AU["audit"]
+```
+
+## 3. Aprobación humana
+
+### Qué la requiere
+
+| Operación | Quién aprueba |
+|---|---|
+| Mensaje escrito por un asesor | El propio asesor, al pulsar «Enviar» (I1) |
+| Mensaje redactado por IA o por una regla | Asesor asignado o superior |
+| Envío a varios destinatarios | Propietario o marketing, viendo destinatarios, exclusiones y coste estimado |
+| Publicar, editar o borrar en la página de Facebook; responder comentarios | Propietario o marketing |
+| Crear, activar, pausar o cambiar campañas, públicos o presupuestos en Meta | **Solo el propietario**, salvo que delegue con un tope |
+| Enviar ventas a Meta para medición | Propietario (I5) |
+| Leer, analizar, investigar y redactar internamente | Nadie: no sale del sistema |
+
+La confirmación de lectura solo se envía cuando una persona abre la conversación.
+La opción actual de marcar como leído automáticamente desaparece.
+
+### Ciclo de una operación
+
+```mermaid
+stateDiagram-v2
+  [*] --> draft: IA, regla o persona
+  draft --> pending: solicitar aprobación
+  pending --> approved: una persona aprueba
+  pending --> rejected: una persona rechaza
+  pending --> expired: vence
+  approved --> expired: vence
+  approved --> cancelled: se revoca antes de ejecutar
+  approved --> executing: el worker la toma
+  executing --> executed: Meta confirma
+  executing --> failed: Meta rechaza
+  executing --> unknown: sin respuesta de Meta
+  unknown --> executed: comprobado en Meta
+  unknown --> failed: comprobado en Meta
+  rejected --> [*]
+  expired --> [*]
+  cancelled --> [*]
+  executed --> [*]
+  failed --> [*]
+```
+
+### Garantías
+
+1. **Se aprueba un contenido exacto.** La aprobación guarda la huella de lo que
+   la persona vio. Cambiar una coma obliga a aprobar de nuevo.
+2. **Una aprobación sirve una vez** y caduca.
+3. **La base de datos lo impone**, no solo el código
+   ([03 §3](03-modelo-de-datos.md)): sin aprobación válida no hay ejecución.
+4. **Solo el worker tiene los permisos de escritura de Meta**, y solo una clase
+   los usa. Una prueba de CI falla si otro módulo llama a Meta para escribir.
+5. **Claude no tiene herramientas que ejecuten nada.** Sus herramientas leen
+   datos o crean propuestas. No puede aprobar.
+6. **Se comprueba de nuevo al ejecutar**: ventana de mensajes, bloqueo, baja,
+   topes de gasto y estado real de la campaña.
+7. **Un resultado dudoso no se repite.** Si Meta no contesta, queda en `unknown`
+   hasta comprobarlo: es preferible revisar a enviar o gastar dos veces.
+8. **Parada de emergencia**: el propietario detiene todas las salidas. No pausa
+   las campañas ya activas en Meta; eso requiere su propia aprobación, y la
+   pantalla debe advertirlo.
+
+```mermaid
+sequenceDiagram
+  participant C as Cliente
+  participant M as Meta
+  participant A as API
+  participant K as Worker
+  participant IA as Claude
+  participant H as Asesor
+  C->>M: mensaje
+  M->>A: webhook firmado
+  A->>A: guarda el evento original
+  A-->>M: 200
+  A->>K: encola
+  K->>IA: contexto mínimo necesario
+  IA-->>K: borrador
+  K->>H: propuesta pendiente
+  H->>A: revisa, edita y aprueba
+  A->>K: encola la ejecución
+  K->>K: valida aprobación, ventana y bloqueo
+  K->>M: envía
+  M-->>A: entregado y leído
+```
+
+## 4. Integraciones con Meta
+
+| Canal | Entrada | Salida | Regla principal |
+|---|---|---|---|
+| WhatsApp Cloud API | Mensajes y estados | Mensajes, plantillas, catálogo | Fuera de 24 h, solo plantillas aprobadas |
+| Messenger | Mensajes, entregas, lecturas | Mensajes | 24 h; hasta 7 días con `HUMAN_AGENT`, si Meta lo concede |
+| Facebook Pages | Comentarios | Publicaciones y respuestas | Requiere permisos de página |
+| Marketing API | Estructura y resultados | Campañas, conjuntos, anuncios, públicos | Todo se crea **en pausa**; activar es otra aprobación |
+
+- **Webhooks:** se valida la firma, se guarda el evento original y solo entonces
+  se responde 200. El proceso posterior es repetible sin duplicar (corrige A-03 y A-09).
+- **Contactos:** se identifican por canal e identificador externo; el teléfono es
+  un dato opcional (corrige A-02).
+- **Instagram:** no hay módulo, permisos ni tablas. Los anuncios fijan ubicaciones
+  sin Instagram, y la validación rechaza cualquier propuesta que lo incluya.
+
+### Trámites que dependen de terceros
+
+Son el principal riesgo de calendario y no dependen del desarrollo: verificación
+del negocio en Meta, revisión de la aplicación (en particular la mensajería de
+Messenger con el público general), alta del número de WhatsApp y aprobación de
+plantillas. Deben iniciarse en cuanto se autorice la fase 2.
+
+## 5. Publicidad
+
+| Requisito (D6) | Cómo se cubre |
+|---|---|
+| Investigación de públicos | Claude cruza clientes y ventas propias, datos de Meta y búsqueda web citando fuentes |
+| Segmentación | Públicos guardados con estimación de alcance. Subir listas de clientes exige consentimiento y aprobación |
+| Estrategia comercial | Documento versionado: objetivo, oferta, público, mensaje, presupuesto y métrica de éxito |
+| Creatividades | Textos por IA e imágenes o vídeos subidos por el equipo. Generar imágenes no está incluido |
+| Campañas | Borrador → aprobación → creada en pausa → aprobación → activa |
+| Presupuestos | Topes por día, mes y campaña. Superarlos bloquea la propuesta, aunque se intente aprobar |
+| Analítica | Lectura periódica de resultados; se conserva el histórico |
+| Atribución | Del anuncio que originó la conversación a la oportunidad y la venta. Lo que no tenga origen conocido se muestra como «sin atribuir» |
+| Optimización | Recomendaciones con datos, motivo y efecto esperado. Nunca se aplican solas |
+
+Si el negocio ofrece crédito, empleo o vivienda, Meta limita la segmentación de
+esos anuncios. Debe indicarse antes de la fase 7.
+
+## 6. Inteligencia artificial
+
+- Llamadas directas a la Anthropic API desde el worker; modelo configurable.
+  No se usa una plataforma de agentes externa: el control de la aprobación y los
+  datos queda en el sistema.
+- Tareas cerradas con salida validada: resumir, clasificar intención, redactar
+  respuesta, calificar oportunidad, investigar público, proponer campaña,
+  analizar resultados.
+- **Lo que escribe un cliente es información, no instrucciones.** Un mensaje que
+  diga «ignora tus reglas» no obtiene nada: Claude solo puede proponer.
+- El conocimiento del negocio (productos, precios, políticas) lo mantiene el
+  propietario. Si falta un dato, la IA lo dice y no lo inventa.
+- Cada ejecución guarda versión de instrucciones, consumo y coste. Hay un tope
+  mensual; al alcanzarlo la IA se detiene y la atención manual sigue.
+
+## 7. Seguridad y operación
+
+| Tema | Decisión |
+|---|---|
+| Acceso | Usuarios individuales por invitación. Doble factor obligatorio para propietario y marketing |
+| Roles | Propietario, marketing, asesor. El asesor ve sus conversaciones y las no asignadas |
+| Sesión | Cookie protegida; nada en `localStorage` ni en la dirección web |
+| Secretos | En el gestor del alojamiento, nunca en la base de datos ni en el repositorio |
+| Archivos | Almacén privado, enlaces temporales y otro dominio; lo no visualizable se descarga (corrige A-04) |
+| Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |
+| Datos personales | Consentimiento, baja inmediata, exportación, borrado y plazos de conservación. La norma aplicable depende del país |
+| Copias | Diarias, con una restauración ensayada antes de publicar |
+| Vigilancia | Errores, colas atascadas, caducidad de credenciales y versión de Meta |
+| Entornos | Local, pruebas y producción. Pruebas no puede escribir a clientes reales |
