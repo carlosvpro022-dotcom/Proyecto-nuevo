@@ -6,12 +6,47 @@ permissions:
   contents: read
 jobs:
   sonda:
-    runs-on: windows-2025
-    timeout-minutes: 5
+    runs-on: ${{ matrix.s }}
+    strategy:
+      fail-fast: false
+      matrix:
+        s: [windows-2022, windows-2025]
+        que: [paquete, migrar]
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/nexus-remote
+          path: codigo
       - shell: pwsh
-        continue-on-error: true
         run: |
-          foreach ($x in 'h','viejo','medidor') { "== $x"; & ".\$x.exe"; "codigo $LASTEXITCODE" }
-          exit 0
+          (Get-FileHash nuevo.zip).Hash
+          Expand-Archive nuevo.zip -DestinationPath nuevo
+          Expand-Archive paquete.zip -DestinationPath viejo
+          $d = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+          New-Item -Force $d | Out-Null
+          New-ItemProperty -Force $d -Name nexus-host.exe -Value "--remote-debugging-port=9222" | Out-Null
+          cd codigo/nexus-remote
+          $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
+          npm install --no-save --no-package-lock --silent playwright
+      - name: El paquete nuevo
+        if: matrix.que == 'paquete'
+        shell: pwsh
+        working-directory: codigo/nexus-remote
+        run: node scripts/verificar-en-windows.mjs ..\..\nuevo\NexusRemote-prueba capturas
+      - name: Los guiones
+        if: always() && matrix.que == 'paquete'
+        shell: powershell
+        working-directory: codigo/nexus-remote
+        run: ./scripts/verificar-guiones-windows.ps1 ..\..\nuevo\NexusRemote-prueba capturas
+      - name: Actualizar
+        if: matrix.que == 'migrar'
+        shell: pwsh
+        working-directory: codigo/nexus-remote
+        run: |
+          node scripts/verificar-en-windows.mjs ..\..\viejo\NexusRemote-prueba capturas
+          Stop-Process -Name nexus-host,nexus-signaling,msedgewebview2 -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
+          Copy-Item ..\..\migrar.mjs scripts\
+          node scripts/migrar.mjs ..\..\nuevo\NexusRemote-prueba\nexus-host.exe
