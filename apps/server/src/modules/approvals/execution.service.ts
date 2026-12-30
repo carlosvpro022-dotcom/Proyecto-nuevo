@@ -1,12 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { ProposalState } from '@nexus/contracts';
-import { Db } from '../../common/db.js';
+import { Db, type Queryable } from '../../common/db.js';
 import { AuditService } from '../audit/audit.service.js';
+import { obstacleTo } from '../conversations/outgoing.js';
 import { DestinationRejected, OutboundGateway } from '../outbound/outbound.gateway.js';
 
 /** Pasado este tiempo sin cerrar una ejecución, se da por interrumpida. */
 const STUCK_AFTER = '5 minutes';
-const DELIVERY_TIMEOUT_MS = 60_000;
+/** Da tiempo a subir un vídeo. La pasarela tiene límites propios más cortos. */
+const DELIVERY_TIMEOUT_MS = 240_000;
 
 interface Claim {
   executionId: string;
@@ -57,6 +59,16 @@ export class ExecutionService {
       );
       const p = rows[0];
       if (!p) return null;
+      if (p.kind === 'whatsapp.mensaje') {
+        // Pudo bloquearse el contacto o cerrarse la ventana después de aprobar.
+        const obstacle = await obstacleTo(q, p.payload['conversationId'] as string, p.payload['message']);
+        if (obstacle) {
+          await q.query(`update action_proposals set state = 'cancelled' where id = $1`, [proposalId]);
+          await q.query('update messages set error = $2 where proposal_id = $1', [proposalId, obstacle.message]);
+          await this.audit.record(q, 'system', 'propuesta.retirada', { entity: 'proposal', id: proposalId }, { reason: obstacle.code });
+          return null;
+        }
+      }
       const execution = await q.query<{ id: string }>(
         'insert into outbound_executions (approval_id) values ($1) returning id',
         [p.approvalId],
@@ -69,18 +81,36 @@ export class ExecutionService {
   private close(proposalId: string, executionId: string, state: ProposalState, externalId: string | null, error: string | null) {
     return this.db.tx(async (q) => {
       // Si tardó tanto que ya se dio por interrumpida, se corrige con lo que ahora se sabe.
-      const updated = await q.query(
-        `update action_proposals set state = $2 where id = $1 and state <> $2 and state in ('executing', 'unknown') returning id`,
+      const open = await q.query(
+        `select 1 from action_proposals where id = $1 and state <> $2 and state in ('executing', 'unknown') for update`,
         [proposalId, state],
       );
-      if (!updated.rowCount) return;
+      if (!open.rowCount) return;
       await q.query('update outbound_executions set external_id = $2, error = $3, finished_at = now() where id = $1', [
         executionId,
         externalId,
         error,
       ]);
+      // Después de la referencia externa: el mensaje la toma al cambiar de estado.
+      await q.query('update action_proposals set state = $2 where id = $1', [proposalId, state]);
       await this.audit.record(q, 'system', `ejecucion.${state}`, { entity: 'proposal', id: proposalId }, { externalId, error });
     });
+  }
+
+  /** El destino acredita que la ejecución salió, aunque su respuesta se perdiera. */
+  async confirm(q: Queryable, executionId: string, externalId: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}$/.test(executionId)) return;
+    const { rows } = await q.query<{ id: string }>(
+      `select p.id from outbound_executions e join approvals a on a.id = e.approval_id
+         join action_proposals p on p.id = a.proposal_id
+        where e.id = $1 and p.state in ('executing', 'unknown') for update of p`,
+      [executionId],
+    );
+    const id = rows[0]?.id;
+    if (!id) return;
+    await q.query('update outbound_executions set external_id = $2, error = null, finished_at = now() where id = $1', [executionId, externalId]);
+    await q.query(`update action_proposals set state = 'executed' where id = $1`, [id]);
+    await this.audit.record(q, 'system', 'ejecucion.executed', { entity: 'proposal', id }, { externalId, confirmedBy: 'destino' });
   }
 
   /** Caduca lo vencido y marca como dudoso lo que se quedó a medias. */

@@ -2,12 +2,14 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import { canApprove, PROPOSAL_KINDS, type CreateProposal, type Proposal, type ProposalKind, type User } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
+import { obstacleTo } from '../conversations/outgoing.js';
+import { QUEUES } from '../jobs/queues.js';
 import { SettingsService } from '../settings/settings.service.js';
 
-export const EXECUTION_QUEUE = 'ejecuciones';
-
 const SELECT = `
-  select p.id, p.kind, p.origin, p.summary, p.payload, p.payload_hash "payloadHash",
+  select p.id, p.kind, p.origin, p.summary, p.payload, p.conversation_id "conversationId",
+         (select coalesce(k.name, k.profile_name) from conversations v join contacts k on k.id = v.contact_id
+           where v.id = p.conversation_id) "contactName", p.payload_hash "payloadHash",
          p.max_spend_minor "maxSpendMinor", p.currency, p.state,
          p.created_by "createdBy", c.name "createdByName",
          ap.name "approvedByName", a.approved_at "approvedAt",
@@ -19,6 +21,11 @@ const SELECT = `
     left join users ap on ap.id = a.approved_by
     left join outbound_executions e on e.approval_id = a.id`;
 
+/** Lo que la persona puede aprobar o propuso ella. Un asesor no entra en conversaciones ajenas. */
+const VISIBLE = `(p.kind = any($1) or p.created_by = $2) and (p.conversation_id is null or $3 or exists (
+  select 1 from conversations v where v.id = p.conversation_id and (v.assigned_to is null or v.assigned_to = $2)))`;
+const visibility = (viewer: User) => [visibleKinds(viewer), viewer.id, viewer.role !== 'asesor'];
+
 const target = (id: string) => ({ entity: 'proposal', id });
 
 @Injectable()
@@ -29,12 +36,22 @@ export class ProposalsService {
     @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
 
-  /** Cada persona ve lo que puede aprobar y lo que ella misma propuso. */
+  /** Lo escrito a mano en un chat ya se ve allí: aquí solo aparece si su resultado está en duda. */
   async list(viewer: User): Promise<Proposal[]> {
     const { rows } = await this.db.query<Proposal>(
-      `${SELECT} where p.kind = any($1) or p.created_by = $2
+      `${SELECT} where ${VISIBLE}
+          and (p.conversation_id is null or (p.kind = 'whatsapp.mensaje' and (p.origin <> 'human' or p.state = 'unknown')))
         order by (p.state = 'pending') desc, p.created_at desc limit 100`,
-      [visibleKinds(viewer), viewer.id],
+      visibility(viewer),
+    );
+    return rows;
+  }
+
+  /** Borradores que esperan en una conversación. */
+  async drafts(viewer: User, conversationId: string): Promise<Proposal[]> {
+    const { rows } = await this.db.query<Proposal>(
+      `${SELECT} where ${VISIBLE} and p.conversation_id = $4 and p.state = 'pending' and p.expires_at > now() order by p.created_at`,
+      [...visibility(viewer), conversationId],
     );
     return rows;
   }
@@ -67,12 +84,35 @@ export class ProposalsService {
       if (p.expired) throw new ConflictException('La propuesta ha caducado');
       if (p.payloadHash !== seenHash) throw new ConflictException('El contenido no coincide con lo que viste. Recarga y revisa.');
 
-      await q.query('insert into approvals (proposal_id, approved_hash, approved_by) values ($1, $2, $3)', [id, seenHash, actor.id]);
-      await q.query(`update action_proposals set state = 'approved' where id = $1`, [id]);
-      await q.query('insert into jobs_outbox (queue, ref_id) values ($1, $2)', [EXECUTION_QUEUE, id]);
+      if (p.kind === 'whatsapp.mensaje') {
+        const obstacle = await obstacleTo(q, p.payload['conversationId'] as string, p.payload['message']);
+        if (obstacle) throw new ConflictException(obstacle);
+      }
+
+      await this.authorize(q, actor.id, id, seenHash);
       await this.audit.record(q, actor, 'propuesta.aprobada', target(id), { kind: p.kind, hash: seenHash });
       return this.find(q, actor.user, id);
     });
+  }
+
+  /**
+   * Una persona escribe en una conversación y pulsa «Enviar»: propone y aprueba
+   * en el mismo acto, y queda registrado a su nombre. Usa la transacción de
+   * quien llama, que ya comprobó la parada y bloqueó la conversación.
+   */
+  async sendNow(q: Queryable, actor: Actor, id: string, kind: ProposalKind, summary: string, payload: object): Promise<void> {
+    const { rows } = await q.query<{ hash: string }>(
+      `insert into action_proposals (id, kind, origin, summary, payload, state, created_by, expires_at)
+       values ($1, $2, 'human', $3, $4, 'pending', $5, now() + interval '10 minutes') returning payload_hash hash`,
+      [id, kind, summary, payload, actor.id],
+    );
+    await this.authorize(q, actor.id, id, rows[0]!.hash);
+  }
+
+  private async authorize(q: Queryable, personId: string, id: string, hash: string): Promise<void> {
+    await q.query('insert into approvals (proposal_id, approved_hash, approved_by) values ($1, $2, $3)', [id, hash, personId]);
+    await q.query(`update action_proposals set state = 'approved' where id = $1`, [id]);
+    await q.query('insert into jobs_outbox (queue, ref_id) values ($1, $2)', [QUEUES.executions, id]);
   }
 
   async reject(actor: Actor & { user: User }, id: string, reason: string): Promise<Proposal> {
@@ -110,20 +150,16 @@ export class ProposalsService {
   }
 
   private async find(q: Queryable, viewer: User, id: string): Promise<Proposal> {
-    const { rows } = await q.query<Proposal>(`${SELECT} where p.id = $1 and (p.kind = any($2) or p.created_by = $3)`, [
-      id,
-      visibleKinds(viewer),
-      viewer.id,
-    ]);
+    const { rows } = await q.query<Proposal>(`${SELECT} where ${VISIBLE} and p.id = $4`, [...visibility(viewer), id]);
     if (!rows[0]) throw new NotFoundException('Propuesta no encontrada');
     return rows[0];
   }
 
   private async lock(q: Queryable, viewer: User, id: string) {
-    const { rows } = await q.query<Pick<Proposal, 'kind' | 'state' | 'payloadHash'> & { expired: boolean }>(
-      `select kind, state, payload_hash "payloadHash", expires_at <= now() expired
-         from action_proposals where id = $1 and (kind = any($2) or created_by = $3) for update`,
-      [id, visibleKinds(viewer), viewer.id],
+    const { rows } = await q.query<Pick<Proposal, 'kind' | 'state' | 'payload' | 'payloadHash'> & { expired: boolean }>(
+      `select p.kind, p.state, p.payload, p.payload_hash "payloadHash", p.expires_at <= now() expired
+         from action_proposals p where ${VISIBLE} and p.id = $4 for update of p`,
+      [...visibility(viewer), id],
     );
     if (!rows[0]) throw new NotFoundException('Propuesta no encontrada');
     return rows[0];

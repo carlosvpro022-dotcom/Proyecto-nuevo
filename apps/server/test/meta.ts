@@ -1,0 +1,144 @@
+// Una Meta de mentira: contesta como la Graph API y firma los avisos igual.
+import { createHmac, randomUUID } from 'node:crypto';
+import http from 'node:http';
+
+export interface Sent {
+  path: string;
+  body: any;
+  id: string;
+}
+
+const TEMPLATES = [
+  {
+    name: 'bienvenida', language: 'es', status: 'APPROVED', category: 'UTILITY',
+    components: [{ type: 'BODY', text: 'Hola {{1}}, tu pedido {{2}} está listo.' }, { type: 'FOOTER', text: 'Gracias' }],
+  },
+  { name: 'rechazada', language: 'es', status: 'REJECTED', category: 'MARKETING', components: [{ type: 'BODY', text: 'No' }] },
+  {
+    name: 'con_foto', language: 'es', status: 'APPROVED', category: 'MARKETING',
+    components: [{ type: 'HEADER', format: 'IMAGE' }, { type: 'BODY', text: 'Mira' }],
+  },
+];
+
+export class FakeMeta {
+  readonly sent: Sent[] = [];
+  readonly uploads: string[] = [];
+  readonly media = new Map<string, { mime: string; bytes: Buffer }>();
+  /** Decide cada envío. Sin definir, acepta. */
+  behaviour: ((sent: Sent, res: http.ServerResponse) => boolean | Promise<boolean>) | undefined;
+  private readonly server = http.createServer((req, res) => void this.handle(req, res));
+
+  constructor(private readonly port = 4555) {}
+
+  start() {
+    return new Promise<void>((resolve) => this.server.listen(this.port, '127.0.0.1', resolve));
+  }
+  stop() {
+    this.server.closeAllConnections();
+    return new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+  /** Mensajes, sin contar las confirmaciones de lectura. */
+  get messages() {
+    return this.sent.filter((s) => !s.body.status);
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const raw = Buffer.concat(chunks);
+    const url = new URL(req.url!, 'http://meta');
+    const path = url.pathname.replace('/v27.0', '');
+    const reply = (status: number, data: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+
+    if (path === '/_enviados') return reply(200, this.messages);
+    if (!req.headers.authorization?.startsWith('Bearer ')) return reply(401, { error: { message: 'Falta la credencial', code: 190 } });
+    if (req.method === 'POST' && path === '/111/messages') {
+      const sent = { path, body: JSON.parse(raw.toString()), id: `wamid.${randomUUID()}` };
+      this.sent.push(sent);
+      if (this.behaviour && !(await this.behaviour(sent, res))) return;
+      return reply(200, sent.body.status ? { success: true } : { messages: [{ id: sent.id }] });
+    }
+    if (req.method === 'POST' && path === '/111/media') {
+      this.uploads.push(raw.toString('latin1'));
+      return reply(200, { id: 'subido-1' });
+    }
+    if (path === '/111') return reply(200, { display_phone_number: '+34 600 000 000', verified_name: 'Tienda', quality_rating: 'GREEN' });
+    if (path === '/222/message_templates') {
+      // En dos páginas, como hace Meta cuando hay muchas.
+      const next = url.searchParams.get('after');
+      return reply(200, next ? { data: TEMPLATES.slice(1) } : { data: TEMPLATES.slice(0, 1), paging: { next: 'x', cursors: { after: 'b' } } });
+    }
+    if (path === '/222/product_catalogs') return reply(200, { data: [{ id: '333' }] });
+    if (path === '/333/products') {
+      return reply(200, {
+        data: ['Taza', 'Plato'].map((name, i) => ({ retailer_id: `sku-${i + 1}`, name, price: '10,00 €', availability: 'in stock' })),
+      });
+    }
+    const download = /^\/descarga\/(.+)$/.exec(path);
+    const media = this.media.get(download?.[1] ?? path.slice(1));
+    if (media && download) return res.writeHead(200, { 'content-type': media.mime }).end(media.bytes);
+    if (media) return reply(200, { url: `http://127.0.0.1:${this.port}/descarga${path}`, mime_type: media.mime });
+    return reply(404, { error: { message: 'No existe', code: 100 } });
+  }
+}
+
+/** Manda un aviso firmado a la API. */
+export async function webhook(apiUrl: string, value: object, opts: { secret?: string } = {}): Promise<number> {
+  const body = JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [{ id: '222', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: '111' }, ...value } }] }],
+  });
+  const signature = createHmac('sha256', opts.secret ?? 'secreto-de-prueba').update(body).digest('hex');
+  const res = await fetch(`${apiUrl}/api/webhooks/whatsapp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${signature}` },
+    body,
+  });
+  await res.text();
+  return res.status;
+}
+
+export interface Customer {
+  phone?: string;
+  userId?: string;
+  name: string;
+}
+let counter = Date.now();
+export const newCustomer = (name = 'Clienta', withPhone = true): Customer => {
+  counter++;
+  return { name, userId: `ES.${counter}`, ...(withPhone ? { phone: `34${String(counter).slice(-9)}` } : {}) };
+};
+
+/** Mensaje entrante, con la forma que documenta Meta. */
+export function inbound(from: Customer, content: Record<string, unknown> = {}, over: Record<string, unknown> = {}) {
+  const id = `wamid.in.${randomUUID()}`;
+  const ids = { ...(from.phone ? { wa_id: from.phone } : {}), ...(from.userId ? { user_id: from.userId } : {}) };
+  const value = {
+    contacts: [{ profile: { name: from.name }, ...ids }],
+    messages: [
+      {
+        ...(from.phone ? { from: from.phone } : {}),
+        ...(from.userId ? { from_user_id: from.userId } : {}),
+        id,
+        timestamp: String(Math.floor(Date.now() / 1000)),
+        ...(Object.keys(content).length ? content : { type: 'text', text: { body: 'Hola' } }),
+        ...over,
+      },
+    ],
+  };
+  return { id, value };
+}
+export const text = (body: string) => ({ type: 'text', text: { body } });
+
+export function statusOf(sent: Sent, status: string, extra: Record<string, unknown> = {}) {
+  return {
+    statuses: [
+      {
+        id: sent.id, status, timestamp: String(Math.floor(Date.now() / 1000)),
+        ...(sent.body.to ? { recipient_id: sent.body.to } : { recipient_user_id: sent.body.recipient }),
+        biz_opaque_callback_data: sent.body.biz_opaque_callback_data,
+        ...extra,
+      },
+    ],
+  };
+}

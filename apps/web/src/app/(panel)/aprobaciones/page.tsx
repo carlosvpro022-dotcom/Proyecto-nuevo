@@ -1,6 +1,7 @@
 'use client';
 
-import { canApprove, isProposalKind, PROPOSAL_KINDS, type Proposal, type ProposalKind, type ProposalState } from '@nexus/contracts';
+import { canApprove, isProposalKind, PROPOSAL_KINDS, SIMULATED_KINDS, type Proposal, type ProposalKind, type ProposalState } from '@nexus/contracts';
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Button, Card, Failure, Input, Select, Textarea, when } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
@@ -27,6 +28,13 @@ function money(minor: number, currency: string): string {
   return new Intl.NumberFormat('es', { style: 'currency', currency }).format(minor / 10 ** digitsOf(currency));
 }
 
+/** De un mensaje de texto basta el texto; de lo demás se muestra todo. */
+function contentOf(p: Proposal): Record<string, unknown> {
+  const message = p.payload.message as { type?: string; text?: string } | undefined;
+  if (!message) return p.payload;
+  return message.type === 'text' ? { texto: message.text } : message;
+}
+
 export default function ApprovalsPage() {
   const { data, error, reload } = useResource<Proposal[]>('/proposals', 4_000);
   const [creating, setCreating] = useState(false);
@@ -39,7 +47,8 @@ export default function ApprovalsPage() {
         {!creating && <Button onClick={() => setCreating(true)}>Nueva propuesta de prueba</Button>}
       </div>
       <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
-        Destinos simulados: en esta fase no hay ningún canal conectado y nada llega a clientes ni a Meta.
+        Aquí llegan los borradores de las reglas y los envíos cuyo resultado está en duda. Lo marcado como «simulado» sirve para practicar y no
+        sale a ningún sitio.
       </p>
       {creating && <NewProposal onDone={() => (setCreating(false), void reload())} />}
       <Failure>{error}</Failure>
@@ -95,7 +104,7 @@ function Item({ proposal: p, onChange }: { proposal: Proposal; onChange: () => P
     <article aria-label={p.summary} className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="font-medium">{p.summary}</h3>
+          <h3 className="font-medium">{p.contactName ? `Para ${p.contactName} · ${p.summary}` : p.summary}</h3>
           <p className="text-xs text-slate-600">
             {isProposalKind(p.kind) ? PROPOSAL_KINDS[p.kind].label : p.kind} · {ORIGINS[p.origin]}
             {p.createdByName && `: ${p.createdByName}`} · {when(p.createdAt)}
@@ -104,13 +113,18 @@ function Item({ proposal: p, onChange }: { proposal: Proposal; onChange: () => P
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{state}</span>
       </div>
       <dl className="mt-3 space-y-1 rounded-md bg-slate-50 p-3 text-sm">
-        {Object.entries(p.payload).map(([key, value]) => (
+        {Object.entries(contentOf(p)).map(([key, value]) => (
           <div key={key}>
             <dt className="sr-only">{key}</dt>
             <dd className="break-words whitespace-pre-wrap">{typeof value === 'string' ? value : JSON.stringify(value)}</dd>
           </div>
         ))}
       </dl>
+      {p.conversationId && (
+        <Link href={`/atencion?c=${p.conversationId}`} className="mt-2 inline-block text-sm text-marca underline">
+          Abrir la conversación
+        </Link>
+      )}
       {spend && (
         <p className="mt-2 text-sm">
           Gasto máximo: <strong>{spend}</strong>
@@ -194,9 +208,9 @@ function NewProposal({ onDone }: { onDone: () => void }) {
     <Card title="Nueva propuesta de prueba">
       <form onSubmit={submit} className="space-y-4">
         <Select label="Tipo" value={kind} onChange={(e) => setKind(e.target.value as ProposalKind)}>
-          {Object.entries(PROPOSAL_KINDS).map(([key, k]) => (
+          {SIMULATED_KINDS.map((key) => (
             <option key={key} value={key}>
-              {k.label}
+              {PROPOSAL_KINDS[key].label}
             </option>
           ))}
         </Select>

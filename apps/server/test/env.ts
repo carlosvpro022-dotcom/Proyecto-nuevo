@@ -17,6 +17,13 @@ if (process.env['NODE_ENV'] !== 'test' || !process.env['TEST_READY']) {
   process.env['MIGRATION_DATABASE_URL'] = withPath(process.env['MIGRATION_DATABASE_URL'], '/nexus_test');
   process.env['DATABASE_URL'] = withPath(process.env['DATABASE_URL'], '/nexus_test');
   process.env['REDIS_URL'] = withPath(process.env['REDIS_URL'], '/1');
+  // Una Meta de mentira: ninguna prueba puede llegar a la real.
+  process.env['META_GRAPH_URL'] = 'http://127.0.0.1:4555';
+  process.env['WHATSAPP_ACCESS_TOKEN'] = 'credencial-de-prueba-1234567890';
+  process.env['WHATSAPP_PHONE_NUMBER_ID'] = '111';
+  process.env['WHATSAPP_BUSINESS_ACCOUNT_ID'] = '222';
+  process.env['WHATSAPP_APP_SECRET'] = 'secreto-de-prueba';
+  process.env['WHATSAPP_VERIFY_TOKEN'] = 'verificacion-de-prueba';
   process.env['NODE_ENV'] = 'test';
   process.env['TEST_READY'] = '1';
 }

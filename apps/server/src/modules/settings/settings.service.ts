@@ -59,8 +59,12 @@ export class SettingsService {
    * Bloqueo compartido hasta el fin de la transacción. Se toma siempre antes
    * que el de la propuesta, igual que en la parada, para no interbloquearse.
    */
-  async assertRunning(q: Queryable): Promise<void> {
+  async isRunning(q: Queryable): Promise<boolean> {
     const { rows } = await q.query<{ stopped: boolean }>('select emergency_stop stopped from system_flags for share');
-    if (rows[0]?.stopped !== false) throw new ConflictException('La parada de emergencia está activa');
+    return rows[0]?.stopped === false;
+  }
+
+  async assertRunning(q: Queryable): Promise<void> {
+    if (!(await this.isRunning(q))) throw new ConflictException('La parada de emergencia está activa');
   }
 }

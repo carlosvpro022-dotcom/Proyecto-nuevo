@@ -1,33 +1,8 @@
 // Fase 2 en un navegador real: instalar, entrar, aprobar y detener.
-import { execFileSync } from 'node:child_process';
-import { expect, test, type Browser, type Page } from '@playwright/test';
-import { totp } from '../apps/server/test/totp.js';
+import { expect, test, type Page } from '@playwright/test';
+import { createOwner, join } from './entrar.js';
 
-const PASSWORD = 'una-contraseña-larga';
 const unique = Date.now();
-
-async function join(browser: Browser, link: string, withMfa: boolean): Promise<Page> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && /Content Security|hydrat/i.test(m.text()) && problems.push(m.text()));
-  await page.goto(link);
-  await page.getByLabel('Contraseña', { exact: true }).fill(PASSWORD);
-  await page.getByLabel('Repite la contraseña').fill(PASSWORD);
-  expect(page.url()).not.toContain('clave=');
-  await page.getByRole('button', { name: 'Guardar y continuar' }).click();
-  if (withMfa) {
-    await page.getByText('No puedo escanearlo').click();
-    const secret = await page.getByTestId('clave-totp').innerText();
-    await page.getByLabel('Código de 6 cifras').fill(totp(secret));
-    await page.getByRole('button', { name: 'Comprobar' }).click();
-  }
-  await expect(page.getByRole('heading', { name: 'Aprobaciones', level: 1 })).toBeVisible();
-  expect(problems).toEqual([]);
-  expect(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length)).toBe(0);
-  return page;
-}
 
 async function propose(page: Page, summary: string, kind = 'Mensaje (simulado)', amount?: string) {
   await page.getByRole('button', { name: 'Nueva propuesta de prueba' }).click();
@@ -44,8 +19,7 @@ async function propose(page: Page, summary: string, kind = 'Mensaje (simulado)',
 
 test('instalar, invitar, aprobar y detener', async ({ browser }, info) => {
   const { env } = info.config.metadata as { env: Record<string, string> };
-  const output = execFileSync('node', ['apps/server/dist/cli/create-owner.js', `duena-${unique}@pruebas.local`, 'Dueña'], { env, encoding: 'utf8' });
-  const owner = await join(browser, /http\S+/.exec(output)![0], true);
+  const owner = await join(browser, createOwner(env, `duena-${unique}@pruebas.local`, 'Dueña'), true);
 
   // Invita a un asesor, que entra sin doble factor y no ve la gestión de personas.
   await owner.getByRole('link', { name: 'Configuración y seguridad' }).click();

@@ -2,12 +2,14 @@ import { createParamDecorator, SetMetadata, type ExecutionContext } from '@nestj
 import type { Role, User } from '@nexus/contracts';
 import type { Request } from 'express';
 
-/** Toda ruta declara su acceso con uno de estos tres; si no, se deniega. */
-export type Access = { level: 'public' } | { level: 'partial' } | { level: 'full'; roles: readonly Role[] };
+/** Toda ruta declara su acceso con uno de estos cuatro; si no, se deniega. */
+export type Access = { level: 'public' } | { level: 'webhook' } | { level: 'partial' } | { level: 'full'; roles: readonly Role[] };
 export const ACCESS = 'nexus:access';
 
 /** Sin sesión. */
 export const Public = () => SetMetadata(ACCESS, { level: 'public' } satisfies Access);
+/** Avisos de Meta: no llevan sesión ni origen; el controlador comprueba la firma. */
+export const Webhook = () => SetMetadata(ACCESS, { level: 'webhook' } satisfies Access);
 /** Con contraseña, aunque falte el doble factor. Solo para completar el acceso. */
 export const PartialSession = () => SetMetadata(ACCESS, { level: 'partial' } satisfies Access);
 /** Sesión completa y uno de estos roles. */

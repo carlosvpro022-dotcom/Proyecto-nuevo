@@ -1,6 +1,7 @@
 'use client';
 
-import { useId, type ComponentProps, type ReactNode } from 'react';
+import type { Label } from '@nexus/contracts';
+import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from 'react';
 
 const TONES = {
   primary: 'bg-marca text-white hover:bg-marca-fuerte',
@@ -92,3 +93,42 @@ export function Centered({ title, children }: { title: string; children: ReactNo
 
 const DATE = new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeStyle: 'short' });
 export const when = (iso: string) => DATE.format(new Date(iso));
+
+/** Ventana modal nativa: el navegador gestiona el foco y la tecla Escape. */
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(e) => {
+        if (e.target !== ref.current) return;
+        e.preventDefault();
+        onClose();
+      }}
+      className="m-auto max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-lg bg-white p-5 text-slate-900 backdrop:bg-black/40"
+    >
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <button type="button" onClick={onClose} className="text-sm text-marca underline">
+          Cerrar
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+export function LabelChip({ label }: { label: Label }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800">
+      <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: label.color }} />
+      {label.name}
+    </span>
+  );
+}

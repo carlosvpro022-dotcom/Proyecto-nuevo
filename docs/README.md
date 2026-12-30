@@ -17,8 +17,9 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | Fase | Estado |
 |---|---|
 | 1. Auditoría y planificación | Aceptada por el propietario el 30/12/2026 |
-| 2. Cimientos, seguridad y aprobación | Autorizada el 30/12/2026. Entregada el 30/12/2026, **pendiente de aceptación** ([informe](05-informe-fase-2.md)) |
-| 3 a 8 | **No autorizadas** |
+| 2. Cimientos, seguridad y aprobación | Aceptada por el propietario el 30/12/2026 ([informe](05-informe-fase-2.md)) |
+| 3. Atención por WhatsApp | Autorizada el 30/12/2026. En curso |
+| 4 a 8 | **No autorizadas** |
 
 No se escribe código de producto de una fase sin autorización expresa del
 propietario. La autorización se anota en esta tabla con su fecha.

@@ -59,6 +59,15 @@ export class Client {
     if (accessToken) this.cookies.set('nexus_at', accessToken);
   }
 
+  /** Solo el resultado: para respuestas que no terminan. */
+  async status(path: string): Promise<number> {
+    const stop = new AbortController();
+    const cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await fetch(`${this.url}/api${path}`, { headers: { cookie }, signal: stop.signal });
+    stop.abort();
+    return res.status;
+  }
+
   async call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(`${this.url}/api${path}`, {
       method,

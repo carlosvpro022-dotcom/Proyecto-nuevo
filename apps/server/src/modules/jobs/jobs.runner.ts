@@ -3,75 +3,121 @@ import { Queue, Worker, type ConnectionOptions } from 'bullmq';
 import { CONFIG, type Config } from '../../common/config.js';
 import { Db } from '../../common/db.js';
 import { ExecutionService } from '../approvals/execution.service.js';
-import { EXECUTION_QUEUE } from '../approvals/proposals.service.js';
+import { InboundService } from '../conversations/inbound.service.js';
+import { DownloadService } from '../files/download.service.js';
+import { LibrarySync } from '../meta/library.sync.js';
+import { QUEUES, type QueueName } from './queues.js';
 
-const RELAY_EVERY_MS = 1_000;
+const RELAY_EVERY_MS = 250;
 const SWEEP_EVERY_MS = 15_000;
-/** Un trabajo sin terminar se vuelve a encolar pasado este tiempo. */
+const LIBRARY_EVERY_MS = 10 * 60_000;
+const PURGE_EVERY_MS = 24 * 3_600_000;
+/** Espera antes de volver a encolar lo que no terminó. Se duplica en cada vuelta, hasta una hora. */
 const REDISPATCH_SECONDS = 30;
+/** Unas 15 horas. Después queda señalado como fallido para que lo vea una persona. */
+const MAX_DISPATCHES = 20;
+
+interface Handler {
+  concurrency: number;
+  run: (refId: string) => Promise<void>;
+  giveUp?: (refId: string) => Promise<void>;
+}
 
 /**
  * La lista de trabajos vive en PostgreSQL (`jobs_outbox`); Redis solo los
  * reparte. Si Redis se vacía, el relevo los vuelve a encolar. Repetir un
- * trabajo es inofensivo: la ejecución solo puede reclamarse una vez.
+ * trabajo es inofensivo: cada uno comprueba si ya está hecho.
  */
 @Injectable()
 export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly connection: ConnectionOptions;
-  private queue?: Queue;
-  private worker?: Worker;
+  private readonly handlers: Record<QueueName, Handler>;
+  private readonly queues = new Map<string, Queue>();
+  private readonly workers: Worker[] = [];
   private readonly loops: Array<() => Promise<void>> = [];
 
   constructor(
     @Inject(CONFIG) config: Config,
     @Inject(Db) private readonly db: Db,
     @Inject(ExecutionService) private readonly executions: ExecutionService,
+    @Inject(InboundService) inbound: InboundService,
+    @Inject(DownloadService) downloads: DownloadService,
+    @Inject(LibrarySync) private readonly library: LibrarySync,
   ) {
     this.connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
+    this.handlers = {
+      [QUEUES.executions]: { concurrency: 5, run: (id) => executions.run(id) },
+      // De uno en uno: conserva el orden de llegada.
+      [QUEUES.webhooks]: { concurrency: 1, run: (id) => inbound.process(id) },
+      [QUEUES.files]: { concurrency: 2, run: (id) => downloads.run(id), giveUp: (id) => downloads.giveUp(id) },
+      [QUEUES.library]: { concurrency: 1, run: () => library.run() },
+    };
   }
 
   onApplicationBootstrap() {
-    this.queue = new Queue(EXECUTION_QUEUE, { connection: this.connection });
-    this.queue.on('error', (e) => console.error('[cola]', e.message));
-    this.worker = new Worker<{ refId: string }>(
-      EXECUTION_QUEUE,
-      async (job) => {
-        await this.executions.run(job.data.refId);
-        await this.db.query('update jobs_outbox set done_at = now() where id = $1', [job.id]);
-      },
-      { connection: this.connection, concurrency: 5 },
+    for (const [name, handler] of Object.entries(this.handlers)) {
+      const queue = new Queue(name, { connection: this.connection });
+      queue.on('error', (e) => console.error('[cola]', e.message));
+      this.queues.set(name, queue);
+      const worker = new Worker<{ refId: string }>(
+        name,
+        async (job) => {
+          await handler.run(job.data.refId);
+          await this.db.query('update jobs_outbox set done_at = now() where id = $1', [job.id]);
+        },
+        { connection: this.connection, concurrency: handler.concurrency },
+      );
+      worker.on('error', (e) => console.error(`[${name}]`, e.message));
+      worker.on('failed', (job, e) => console.error(`[${name}] trabajo fallido`, job?.id, e.message));
+      this.workers.push(worker);
+    }
+    this.loops.push(
+      loop('relevo', RELAY_EVERY_MS, () => this.relay()),
+      loop('barrido', SWEEP_EVERY_MS, () => this.executions.sweep()),
+      loop('biblioteca', LIBRARY_EVERY_MS, () => this.library.run()),
+      loop('limpieza', PURGE_EVERY_MS, () => this.purge()),
     );
-    this.worker.on('error', (e) => console.error('[worker]', e.message));
-    this.worker.on('failed', (job, e) => console.error('[worker] trabajo fallido', job?.id, e.message));
-    this.loops.push(loop('relevo', RELAY_EVERY_MS, () => this.relay()));
-    this.loops.push(loop('barrido', SWEEP_EVERY_MS, () => this.executions.sweep()));
   }
 
   async relay(): Promise<void> {
-    const { rows } = await this.db.query<{ id: string; ref_id: string }>(
-      `select id, ref_id from jobs_outbox
-        where done_at is null and queue = $1
-          and (dispatched_at is null or dispatched_at < now() - make_interval(secs => $2))
+    const { rows } = await this.db.query<{ id: string; queue: string; ref_id: string; attempts: number }>(
+      `select id, queue, ref_id, attempts from jobs_outbox
+        where done_at is null and failed_at is null
+          and (dispatched_at is null or dispatched_at < now() - make_interval(secs => least(3600, $1 * 2 ^ (attempts - 1))))
         order by created_at limit 100`,
-      [EXECUTION_QUEUE, REDISPATCH_SECONDS],
+      [REDISPATCH_SECONDS],
     );
     for (const job of rows) {
+      if (job.attempts >= MAX_DISPATCHES) {
+        await this.handlers[job.queue as QueueName]?.giveUp?.(job.ref_id);
+        await this.db.query('update jobs_outbox set failed_at = now() where id = $1', [job.id]);
+        console.error(`[${job.queue}] se abandona el trabajo`, job.id);
+        continue;
+      }
       // Con el mismo jobId, BullMQ ignora lo que ya tiene en cola.
-      await this.queue!.add('ejecutar', { refId: job.ref_id }, {
+      await this.queues.get(job.queue)?.add('trabajo', { refId: job.ref_id }, {
         jobId: job.id,
         attempts: 3,
         backoff: { type: 'exponential', delay: 1_000 },
         removeOnComplete: true,
         removeOnFail: true,
       });
-      await this.db.query('update jobs_outbox set dispatched_at = now() where id = $1', [job.id]);
+      await this.db.query('update jobs_outbox set dispatched_at = now(), attempts = attempts + 1 where id = $1', [job.id]);
     }
+  }
+
+  /** El aviso original solo sirve para diagnosticar: se vacía al mes. */
+  private async purge(): Promise<void> {
+    await this.db.query(
+      `update webhook_events set body = null
+        where body is not null and processed_at is not null and received_at < now() - interval '30 days'`,
+    );
   }
 
   async onApplicationShutdown() {
     await Promise.all(this.loops.map((stop) => stop()));
-    await this.worker?.close();
-    await this.queue?.close();
+    await Promise.all(this.workers.map((w) => w.close()));
+    await Promise.all([...this.queues.values()].map((q) => q.close()));
   }
 }
 

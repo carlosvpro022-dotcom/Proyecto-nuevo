@@ -23,12 +23,14 @@ export class AuthGuard implements CanActivate {
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
     const req = ctx.switchToHttp().getRequest<SessionRequest>();
 
+    const access = this.reflector.get<Access | undefined>(ACCESS, ctx.getHandler());
+    if (access?.level === 'webhook') return true;
+
     // La sesión va en una cookie: una escritura solo se acepta desde nuestra web.
     if (!['GET', 'HEAD'].includes(req.method) && req.get('origin') !== this.config.WEB_ORIGIN) {
       throw new ForbiddenException('Origen no permitido');
     }
 
-    const access = this.reflector.get<Access | undefined>(ACCESS, ctx.getHandler());
     if (access?.level === 'public') return true;
 
     const token = readCookie(req, ACCESS_COOKIE);

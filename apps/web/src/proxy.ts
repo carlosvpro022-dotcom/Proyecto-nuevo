@@ -13,7 +13,8 @@ export function proxy(request: NextRequest) {
     `default-src 'self'`,
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? ` 'unsafe-eval'` : ''}`,
     `style-src 'self' ${dev ? `'unsafe-inline'` : `'nonce-${nonce}'`}`,
-    `img-src 'self' data:`,
+    // Las fotos del catálogo las sirve Meta.
+    `img-src 'self' data: https://*.fbcdn.net https://*.fbsbx.com`,
     `object-src 'none'`,
     `base-uri 'none'`,
     `form-action 'self'`,

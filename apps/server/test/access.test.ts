@@ -9,7 +9,8 @@ const OWNER: Role[] = ['propietario'];
 const ID = '00000000-0000-4000-8000-000000000000';
 
 /** Quién entra en cada ruta. Una ruta nueva sin fila aquí hace fallar la prueba. */
-const ROUTES: Record<string, 'public' | 'partial' | Role[]> = {
+const STAFF: Role[] = ['propietario', 'marketing'];
+const ROUTES: Record<string, 'public' | 'webhook' | 'partial' | Role[]> = {
   'GET /api/health': 'public',
   'POST /api/auth/login': 'public',
   'POST /api/auth/invitation': 'public',
@@ -34,6 +35,36 @@ const ROUTES: Record<string, 'public' | 'partial' | Role[]> = {
   'POST /api/proposals/:id/reject': ALL,
   'POST /api/proposals/:id/cancel': ALL,
   'POST /api/proposals/:id/resolve': ALL,
+  'GET /api/webhooks/whatsapp': 'webhook',
+  'POST /api/webhooks/whatsapp': 'webhook',
+  'GET /api/conversations': ALL,
+  'POST /api/conversations': ALL,
+  'GET /api/conversations/team': ALL,
+  'GET /api/conversations/stats': STAFF,
+  'GET /api/conversations/:id': ALL,
+  'PATCH /api/conversations/:id': ALL,
+  'GET /api/conversations/:id/messages': ALL,
+  'POST /api/conversations/:id/messages': ALL,
+  'GET /api/conversations/:id/drafts': ALL,
+  'POST /api/conversations/:id/assign': ALL,
+  'POST /api/conversations/:id/read': ALL,
+  'POST /api/conversations/:id/unread': ALL,
+  'GET /api/contacts': ALL,
+  'PATCH /api/contacts/:id': ALL,
+  'PUT /api/contacts/:id/labels': ALL,
+  'GET /api/labels': ALL,
+  'POST /api/labels': STAFF,
+  'PUT /api/labels/:id': STAFF,
+  'DELETE /api/labels/:id': STAFF,
+  'GET /api/rules': STAFF,
+  'POST /api/rules': STAFF,
+  'PUT /api/rules/:id': STAFF,
+  'DELETE /api/rules/:id': STAFF,
+  'POST /api/files': ALL,
+  'GET /api/files/:id': ALL,
+  'GET /api/whatsapp': ALL,
+  'POST /api/whatsapp/sync': ALL,
+  'GET /api/events': ALL,
 };
 
 const db = appPool();
@@ -53,12 +84,14 @@ afterAll(async () => {
 /** Petición sin cuerpo: si el acceso pasa, contesta otra cosa (200, 400, 404), nunca 401/403. */
 async function hit(route: string, accessToken?: string) {
   const [method, path] = route.split(' ') as [string, string];
-  const res = await new Client(url, accessToken).call(method, path.replace('/api', '').replace(':id', ID));
+  const client = new Client(url, accessToken);
+  if (route === 'GET /api/events') return client.status(path.replace('/api', ''));
+  const res = await client.call(method, path.replace('/api', '').replace(':id', ID));
   // Los testigos de esta prueba no tienen sesión en Supabase. Si es él quien
   // la rechaza, la petición ya había superado nuestro control de acceso.
   return res.status === 401 && res.body.message !== 'Inicia sesión' ? 'pasó el control' : res.status;
 }
-const guarded = Object.entries(ROUTES).filter(([, a]) => a !== 'public');
+const guarded = Object.entries(ROUTES).filter(([, a]) => a !== 'public' && a !== 'webhook');
 
 describe('acceso', () => {
   it('la tabla cubre exactamente las rutas que existen', () => {

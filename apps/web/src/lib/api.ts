@@ -22,10 +22,11 @@ function refresh(): Promise<boolean> {
 }
 
 export async function api<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+  const bytes = body instanceof Blob;
   const send = () =>
     fetch(`/api${path}`, {
       method,
-      ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(bytes ? { headers: { 'content-type': 'application/octet-stream' }, body } : body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     }).catch(() => {
       throw new ApiError('No hay conexión con el servidor', 0);
     });

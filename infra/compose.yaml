@@ -52,3 +52,27 @@ services:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9999/health"]
       interval: 1s
       retries: 60
+  # El mismo almacén de archivos que usa Supabase.
+  storage:
+    image: supabase/storage-api:v1.112.51
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://postgres:${PG_PASSWORD}@postgres:5432/nexus
+      DB_INSTALL_ROLES: "true"
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET}
+      JWT_JWKS: '{"keys":${AUTH_JWT_KEYS}}'
+      ANON_KEY: ${AUTH_SECRET_KEY}
+      SERVICE_KEY: ${AUTH_SECRET_KEY}
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: 104857600
+      TENANT_ID: nexus
+      REGION: local
+      GLOBAL_S3_BUCKET: nexus
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    ports: ["127.0.0.1:5000:5000"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:5000/status"]
+      interval: 1s
+      retries: 60

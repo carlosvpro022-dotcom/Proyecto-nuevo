@@ -11,7 +11,7 @@ import { UserContext } from '@/lib/user';
 /** Los seis departamentos. Los que aún no existen muestran su fase. */
 const DEPARTMENTS: Array<{ name: string; href?: string; phase?: number }> = [
   { name: 'Dashboard general', phase: 8 },
-  { name: 'Atención y conversaciones', phase: 3 },
+  { name: 'Atención y conversaciones', href: '/atencion' },
   { name: 'CRM y ventas', phase: 5 },
   { name: 'Marketing y publicidad', phase: 7 },
   { name: 'Inteligencia artificial', phase: 6 },
@@ -20,6 +20,8 @@ const DEPARTMENTS: Array<{ name: string; href?: string; phase?: number }> = [
 
 export default function PanelLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
+  // El chat ocupa toda la pantalla; el resto se lee mejor con un ancho limitado.
+  const wide = usePathname() === '/atencion';
   const [me, setMe] = useState<Me>();
   const [error, setError] = useState<string>();
 
@@ -33,11 +35,11 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
   if (!me) return <div className="p-6">{error ? <Failure>{error}</Failure> : <p role="status">Cargando…</p>}</div>;
   return (
     <UserContext value={me.user}>
-      <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_1fr]">
+      <div className={`lg:grid lg:grid-cols-[16rem_1fr] ${wide ? 'flex h-dvh flex-col' : 'min-h-dvh'}`}>
         <Sidebar name={me.user.name} />
-        <div className="min-w-0">
+        <div className={`min-w-0 ${wide ? 'flex min-h-0 flex-1 flex-col lg:h-dvh' : ''}`}>
           <StopBanner />
-          <main className="mx-auto max-w-5xl p-4 sm:p-6">{children}</main>
+          <main className={wide ? 'min-h-0 flex-1' : 'mx-auto max-w-5xl p-4 sm:p-6'}>{children}</main>
         </div>
       </div>
     </UserContext>
@@ -47,10 +49,11 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
 function Sidebar({ name }: { name: string }) {
   const router = useRouter();
   const pathname = usePathname();
+  const [menu, setMenu] = useState(false);
   const link = (href: string, label: string) => (
     <Link
       href={href}
-      aria-current={pathname === href ? 'page' : undefined}
+      aria-current={pathname.startsWith(href) ? 'page' : undefined}
       className="block rounded-md px-3 py-2 text-sm font-medium hover:bg-slate-100 aria-[current=page]:bg-marca aria-[current=page]:text-white"
     >
       {label}
@@ -61,6 +64,9 @@ function Sidebar({ name }: { name: string }) {
       <div className="flex items-center justify-between gap-3 lg:block">
         <p className="font-semibold">Nexus Business AI</p>
         <div className="flex items-center gap-3 lg:mt-1">
+          <button type="button" aria-expanded={menu} className="text-sm text-marca underline lg:hidden" onClick={() => setMenu(!menu)}>
+            Menú
+          </button>
           <span className="text-sm text-slate-600">{name}</span>
           <button
             type="button"
@@ -71,7 +77,7 @@ function Sidebar({ name }: { name: string }) {
           </button>
         </div>
       </div>
-      <nav aria-label="Departamentos" className="mt-4">
+      <nav aria-label="Departamentos" className={`mt-4 lg:block ${menu ? '' : 'hidden'}`} onClick={() => setMenu(false)}>
         {link('/aprobaciones', 'Aprobaciones')}
         <ul className="mt-2 border-t border-slate-200 pt-2">
           {DEPARTMENTS.map((d) => (

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export * from './conversations.js';
+
 // ─── Personas ───────────────────────────────────────────────────────────────
 
 export const ROLES = ['propietario', 'marketing', 'asesor'] as const;
@@ -51,16 +53,18 @@ export const PROPOSAL_STATES = [
 ] as const;
 export type ProposalState = (typeof PROPOSAL_STATES)[number];
 
-/**
- * Operaciones que salen del sistema y quién puede aprobarlas. En la fase 2
- * solo existen destinos simulados; cada canal real añade las suyas en su fase.
- */
+/** Operaciones que salen del sistema y quién puede aprobarlas. Cada canal añade las suyas en su fase. */
 export const PROPOSAL_KINDS = {
+  'whatsapp.mensaje': { label: 'Mensaje de WhatsApp', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
+  'whatsapp.lectura': { label: 'Confirmación de lectura', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
   'simulado.mensaje': { label: 'Mensaje (simulado)', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
   'simulado.publicacion': { label: 'Publicación (simulada)', approvers: ['propietario', 'marketing'], spends: false },
   'simulado.anuncio': { label: 'Anuncio con gasto (simulado)', approvers: ['propietario'], spends: true },
 } as const satisfies Record<string, { label: string; approvers: readonly Role[]; spends: boolean }>;
 export type ProposalKind = keyof typeof PROPOSAL_KINDS;
+
+/** Las que se crean a mano desde la pantalla de aprobaciones. */
+export const SIMULATED_KINDS = ['simulado.mensaje', 'simulado.publicacion', 'simulado.anuncio'] as const;
 
 export function isProposalKind(kind: string): kind is ProposalKind {
   return Object.hasOwn(PROPOSAL_KINDS, kind);
@@ -72,7 +76,7 @@ export function canApprove(role: Role, kind: string): boolean {
 
 export const createProposalInput = z
   .object({
-    kind: z.enum(Object.keys(PROPOSAL_KINDS) as [ProposalKind, ...ProposalKind[]]),
+    kind: z.enum(SIMULATED_KINDS),
     summary: z.string().trim().min(1).max(200),
     payload: z.object({ text: z.string().trim().min(1).max(4096) }),
     maxSpendMinor: z.int().min(1).max(1_000_000_000_000).optional(),
@@ -94,6 +98,8 @@ export const resolveInput = z.object({
 export interface Proposal {
   id: string;
   kind: string;
+  conversationId: string | null;
+  contactName: string | null;
   origin: 'human' | 'ai' | 'rule';
   summary: string;
   payload: Record<string, unknown>;

@@ -35,6 +35,7 @@ APP_DB_PASSWORD=${app}
 DATABASE_URL=postgres://nexus_app:${app}@127.0.0.1:54329/nexus
 REDIS_URL=redis://127.0.0.1:63790/0
 AUTH_URL=http://localhost:9999
+STORAGE_URL=http://localhost:5000
 AUTH_SECRET_KEY=${service}
 WEB_ORIGIN=http://localhost:3000
 PORT=4000

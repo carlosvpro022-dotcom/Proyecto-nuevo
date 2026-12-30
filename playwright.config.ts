@@ -23,6 +23,13 @@ const env = {
   PORT: String(PORT),
   API_URL: `http://localhost:${PORT}`,
   NODE_ENV: 'development',
+  // La Meta de mentira la levanta la propia prueba.
+  META_GRAPH_URL: 'http://127.0.0.1:4556',
+  WHATSAPP_ACCESS_TOKEN: 'credencial-de-prueba-1234567890',
+  WHATSAPP_PHONE_NUMBER_ID: '111',
+  WHATSAPP_BUSINESS_ACCOUNT_ID: '222',
+  WHATSAPP_APP_SECRET: 'secreto-de-prueba',
+  WHATSAPP_VERIFY_TOKEN: 'verificacion-de-prueba',
 };
 
 export default defineConfig({

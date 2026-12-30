@@ -10,6 +10,12 @@ const RULES: Array<{ what: string; pattern: RegExp; allowed: string[] }> = [
   {
     what: 'nombrar un destino de Meta',
     pattern: /graph(?:-video)?\.facebook\.com|facebook-nodejs-business-sdk/,
+    // El único sitio donde está la dirección; las credenciales solo las carga el worker.
+    allowed: ['apps/server/src/common/config.ts'],
+  },
+  {
+    what: 'escribir en WhatsApp',
+    pattern: /messaging_product/,
     allowed: ['apps/server/src/modules/outbound/'],
   },
   {
@@ -24,7 +30,14 @@ const RULES: Array<{ what: string; pattern: RegExp; allowed: string[] }> = [
   {
     what: 'hacer peticiones de red desde el servidor',
     pattern: /\bfetch\(|from ['"](?:node:)?(?:https?|http2|net|tls|undici|axios|got)['"]|require\(/,
-    allowed: ['apps/server/src/modules/outbound/', 'apps/server/src/modules/auth/auth.client.ts', 'apps/web/'],
+    allowed: [
+      'apps/server/src/modules/outbound/',
+      'apps/server/src/modules/auth/auth.client.ts',
+      'apps/server/src/modules/files/storage.client.ts',
+      // Solo lee: la prueba «el lector de Meta no puede escribir» lo comprueba.
+      'apps/server/src/modules/meta/graph.reader.ts',
+      'apps/web/',
+    ],
   },
   {
     what: 'registrar una ejecución',
@@ -59,7 +72,13 @@ describe('frontera de salida', () => {
     expect(violations(file, `INSERT INTO outbound_executions (approval_id) values ($1)`)).toHaveLength(1);
   });
 
-  it('la API no carga la pasarela', () => {
+  it('el lector de Meta no puede escribir', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'apps/server/src/modules/meta/graph.reader.ts'), 'utf8');
+    expect(source).toMatch(/\bfetch\(url, \{/);
+    expect(source).not.toMatch(/method|body\s*:|POST|PUT|PATCH|DELETE/);
+  });
+
+  it('la API no carga la pasarela ni el lector de Meta', () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -69,6 +88,6 @@ describe('frontera de salida', () => {
     };
     visit(path.join(ROOT, 'apps/server/src/main.api.ts'));
     expect(seen.size).toBeGreaterThan(10);
-    expect([...seen].filter((f) => f.includes('/outbound/'))).toEqual([]);
+    expect([...seen].filter((f) => /\/outbound\/|graph\.reader/.test(f))).toEqual([]);
   });
 });
