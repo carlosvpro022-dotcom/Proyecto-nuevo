@@ -102,7 +102,7 @@ flowchart LR
 | Energía (`power`) | Bloquear. Reiniciar y apagar están escritos y **excluidos** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |
 | Claves en disco (`keyvault`) | DPAPI de su usuario | Pasarlas a la cuenta del servicio sin perder los emparejamientos |
 | Panel (`apps/windows-host`) | Tauri y React | Dejar de ser "el programa" y pasar a ser una ventana sobre el servicio |
-| Cliente web | Funciona en Chromium. **Nunca probado en un iPhone** | Se conserva |
+| Cliente web | Funciona en Chromium y, por WiFi, en el iPhone del propietario | Se conserva |
 | Cliente nativo | Solo un README | Todo |
 | Audio | Contratos, sin captura | Queda para después |
 

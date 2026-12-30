@@ -321,9 +321,9 @@ export function conectarEntrada(
     soltarTodo();
   };
 
-  // Los dedos se leen de los eventos tactiles y no de los de puntero: solo ellos
-  // dejan decirle a Safari que el gesto es de esta pagina. Sin eso, en un iPhone
-  // se queda con los dos dedos para ampliar la pagina y aqui no llega nada.
+  // Los dedos se leen de los eventos tactiles y no de los de puntero: aquellos dejan
+  // decirle a Safari que el gesto es de esta pagina. Con los de puntero sobre el
+  // video, en un iPhone real no se podia ampliar, aunque en Chromium si.
   const dedo =
     (hacer: (evento: TouchEvent) => void) =>
     (evento: TouchEvent): void => {

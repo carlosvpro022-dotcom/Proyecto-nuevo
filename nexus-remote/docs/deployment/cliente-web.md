@@ -35,7 +35,22 @@ pantalla, en lugar de aplicarla.
   señalización ([despliegue](despliegue.md), o [en el mismo
   PC](en-el-mismo-pc.md)). Tiene que ser HTTPS: sin él el navegador no da ni
   claves ni WebRTC.
-- **Ejecutarlo en un iPhone.** Lo comprobado es Chromium con toques simulados.
+- **Probarlo con datos móviles.** La tabla es de Chromium con toques simulados.
+
+## En un iPhone de verdad
+
+Probado el 30 de diciembre de 2026 con el iPhone y el PC del propietario, por WiFi y
+Tailscale: se ve la pantalla, y funcionan tocar, el teclado, ampliar con dos dedos y
+los botones − y +. Ninguna orden rechazada.
+
+Chromium no avisó de tres cosas que solo se vieron allí:
+
+- Safari no acepta cualquier perfil de H.264: hay que ofrecerle `42e01f`.
+- Ampliar con dos dedos no funcionaba con los eventos de puntero sobre el video.
+  Funciona con los táctiles y una capa encima del video. No se midió cuál de los dos
+  cambios lo arregló, así que no conviene quitar ninguno.
+- Si se cambia de aplicación, iOS para la página y la sesión se corta en medio
+  minuto. Hay que volver a pulsar **Conectar**.
 
 ## Un límite que conviene conocer
 

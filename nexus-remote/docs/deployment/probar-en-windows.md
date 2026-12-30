@@ -181,6 +181,12 @@ Lo que **sí** tiene que decir que sí es «alcanzable desde otra red».
 
 **Debería:** ver la pantalla del PC en el iPhone, y mover el ratón con el dedo.
 
+**Si dice «se perdió la conexión con el PC» nada más comprobar la identidad**, mire si
+Windows ha preguntado en el PC si permite a NEXUS REMOTE usar la red: hay que
+permitirlo en redes privadas. Pregunta otra vez si se cambia de carpeta el programa, y
+si nadie contesta, lo bloquea. Se corrige en *Permitir una aplicación a través de
+Firewall de Windows*.
+
 ---
 
 ## Qué reportar
