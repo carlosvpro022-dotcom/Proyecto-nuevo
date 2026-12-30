@@ -92,6 +92,8 @@ pub struct ScreenPump {
     completo_pedido: bool,
     /// Cuando salio el ultimo completo.
     ultimo_completo: Option<Timestamp>,
+    /// Lo que ocupo, en bytes.
+    peso_del_completo: usize,
     /// Fotogramas entregados desde que empezo.
     delivered: u64,
 }
@@ -138,6 +140,7 @@ impl ScreenPump {
             pendiente: false,
             completo_pedido: false,
             ultimo_completo: None,
+            peso_del_completo: 0,
             delivered: 0,
         })
     }
@@ -186,11 +189,17 @@ impl ScreenPump {
     }
 
     /// Si hay que atender ya la peticion de un fotograma completo.
+    ///
+    /// Con poca red, el anterior puede estar todavia de camino. Mandar otro antes de
+    /// que haya tenido tiempo de llegar solo retrasaria a los dos.
     fn toca_completo(&self, now: Timestamp) -> bool {
+        let kbps = u64::from(self.profile.target_bitrate_kbps.max(1));
+        let en_llegar = Duration::from_millis(self.peso_del_completo as u64 * 8 / kbps);
+        let espera = ENTRE_COMPLETOS.max(en_llegar * 2);
         self.completo_pedido
             && self
                 .ultimo_completo
-                .is_none_or(|antes| now.abs_diff(antes) >= ENTRE_COMPLETOS)
+                .is_none_or(|antes| now.abs_diff(antes) >= espera)
     }
 
     /// Anota un fallo de captura y decide si ya son demasiados.
@@ -238,6 +247,7 @@ impl ScreenPump {
                 if codificado.keyframe {
                     self.completo_pedido = false;
                     self.ultimo_completo = Some(now);
+                    self.peso_del_completo = codificado.data.len();
                 }
                 self.delivered = self.delivered.saturating_add(1);
                 Pumped::Frame(codificado)
@@ -254,10 +264,10 @@ impl ScreenPump {
 
     /// Cambia el perfil de calidad.
     ///
-    /// Rehace el codificador: el tamano y la tasa de bits son parte de como se
-    /// preparo, y no se pueden cambiar a mitad. El siguiente fotograma sera
-    /// completo, porque el otro extremo no puede decodificar lo nuevo a partir
-    /// de lo viejo.
+    /// Si solo cambia la tasa, se le dice al codificador y sigue. Si no, se rehace:
+    /// el tamano y el ritmo son parte de como se preparo. Entonces el siguiente
+    /// fotograma sera completo, porque el otro extremo no puede decodificar lo nuevo
+    /// a partir de lo viejo.
     ///
     /// # Errors
     ///
@@ -265,6 +275,15 @@ impl ScreenPump {
     /// caso se **mantiene** el que habia, que es mejor que quedarse sin
     /// ninguno.
     pub fn set_quality(&mut self, profile: &QualityProfile) -> Result<(), CaptureError> {
+        let solo_la_tasa = QualityProfile {
+            target_bitrate_kbps: profile.target_bitrate_kbps,
+            ..self.profile
+        } == *profile;
+        if solo_la_tasa && self.encoder.set_bitrate(profile.target_bitrate_kbps) {
+            self.profile = *profile;
+            return Ok(());
+        }
+
         let layout = self.capturer.enumerate_monitors()?;
         let (width, height) = size_of(&layout, self.monitor)?;
 
@@ -966,6 +985,10 @@ mod tests {
     struct Saltador(u32);
 
     impl Encoder for Saltador {
+        fn set_bitrate(&mut self, _: u32) -> bool {
+            false
+        }
+
         fn name(&self) -> &'static str {
             "saltador"
         }
@@ -1022,6 +1045,24 @@ mod tests {
             "tras cambiar el tamano hace falta uno completo: lo nuevo no se \
              puede decodificar a partir de lo viejo"
         );
+    }
+
+    #[test]
+    fn cambiar_solo_la_tasa_no_obliga_a_un_fotograma_completo() {
+        let mut pump = bombeo(Guionizado::nuevo(vec![], Respuesta::Pantalla));
+        pump.tick(instante(1));
+
+        let apretado = QualityProfile {
+            target_bitrate_kbps: 2_000,
+            ..perfil()
+        };
+        pump.set_quality(&apretado).expect("cambia la tasa");
+        assert_eq!(pump.profile(), apretado);
+
+        let Pumped::Frame(f) = pump.tick(instante(2)) else {
+            panic!("se esperaba un fotograma");
+        };
+        assert!(!f.keyframe, "seria gastar justo cuando la red va justa");
     }
 
     #[test]

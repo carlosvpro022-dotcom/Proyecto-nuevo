@@ -42,7 +42,7 @@ use nexus_security::DtlsFingerprint;
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, mpsc};
 
-use rtc::interceptor::Slot;
+use rtc::interceptor::{CongestionControlBuilder, Slot, TwccSenderBuilder};
 use rtc::media::Sample;
 use rtc::media_stream::MediaStreamTrack;
 use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
@@ -60,9 +60,11 @@ use webrtc::peer_connection::{
     RTCSessionDescription, Registry, register_default_interceptors,
 };
 
+use crate::bandwidth::NetworkEstimator;
 use crate::error::{TransportError, TransportResult};
 use crate::feedback::{self, KeyframeRequests};
 use crate::ice::{IceConfiguration, TransportPolicy};
+use crate::outlet::{Outlet, Traffic};
 
 /// Canal de ordenes de sesion.
 pub const CONTROL_CHANNEL: &str = "control";
@@ -324,6 +326,11 @@ pub enum PeerEvent {
     },
     /// El otro extremo perdio el hilo del video y pide un fotograma completo.
     KeyframeWanted,
+    /// Lo que cabe ahora por la red.
+    Bandwidth {
+        /// Kilobits por segundo, o nada si la red aguanta y no hay que limitar.
+        kbps: Option<u32>,
+    },
     /// Llego un paquete de la pantalla.
     ///
     /// Es un paquete RTP, no un fotograma: un fotograma grande viaja troceado
@@ -596,6 +603,7 @@ pub struct ScreenSender {
     track: Arc<TrackLocalStaticSample>,
     ssrc: u32,
     reloj: Mutex<RelojRtp>,
+    traffic: Arc<Traffic>,
 }
 
 /// Lleva la cuenta del reloj RTP a partir del instante de cada captura.
@@ -638,6 +646,9 @@ impl std::fmt::Debug for ScreenSender {
 impl ScreenSender {
     /// Envia un fotograma ya codificado.
     ///
+    /// Si los anteriores no han terminado de salir, espera: es lo que hace que se
+    /// capture menos cuando la red no da para mas.
+    ///
     /// `data` es el flujo de bytes del codec, no paquetes: la biblioteca lo
     /// trocea en paquetes RTP del tamano que quepa en la red.
     ///
@@ -652,6 +663,7 @@ impl ScreenSender {
     ///
     /// [`TransportError::Peer`] si la conexion ya no admite envios.
     pub async fn send_frame(&self, data: &[u8], captured_at: Instant) -> TransportResult<()> {
+        self.traffic.room().await;
         // El cerrojo se mantiene durante el envio: la marca y los paquetes que
         // la llevan tienen que salir juntos y en orden.
         let mut reloj = self.reloj.lock().await;
@@ -660,7 +672,12 @@ impl ScreenSender {
             // Una muestra sin datos no produce paquetes: solo mueve el reloj.
             self.write(&[], captured_at, avance).await?;
         }
-        self.write(data, captured_at, 0).await
+        self.traffic.sending();
+        let enviado = self.write(data, captured_at, 0).await;
+        if enviado.is_err() {
+            self.traffic.not_sent();
+        }
+        enviado
     }
 
     async fn write(&self, data: &[u8], at: Instant, unidades: u32) -> TransportResult<()> {
@@ -832,11 +849,23 @@ impl PeerSession {
         media_engine
             .register_default_codecs()
             .map_err(|e| TransportError::Peer(e.to_string()))?;
+        let traffic = Arc::new(Traffic::default());
         let registry = register_default_interceptors(Registry::new(), &mut media_engine)
             .map_err(|e| TransportError::Peer(e.to_string()))?
             .with(
                 Slot::from(feedback::SLOT),
                 KeyframeRequests::new(sender.clone()),
+            )
+            .with(Slot::Pacer, Outlet::new(Arc::clone(&traffic)))
+            // Numera lo que sale y recoge lo que el otro extremo cuenta de ello.
+            .with(Slot::TwccSender, TwccSenderBuilder::new().build())
+            .with(
+                Slot::CongestionControl,
+                CongestionControlBuilder::new(NetworkEstimator::new(
+                    sender.clone(),
+                    Arc::clone(&traffic),
+                ))
+                .build(),
             );
 
         let builder = PeerConnectionBuilder::new()
@@ -880,6 +909,7 @@ impl PeerSession {
                 track,
                 ssrc,
                 reloj: Mutex::new(RelojRtp::default()),
+                traffic,
             }));
         }
 

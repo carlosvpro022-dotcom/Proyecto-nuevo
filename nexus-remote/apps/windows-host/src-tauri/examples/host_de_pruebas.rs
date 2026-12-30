@@ -7,7 +7,8 @@
 //!
 //! Lo unico que no es real son los pixeles: la captura solo funciona en
 //! Windows, asi que los fotogramas vienen de [`SyntheticCapturer`], que es
-//! color plano y lo dice en su nombre.
+//! color plano y lo dice en su nombre. Con `NEXUS_PRUEBAS_TEXTO` son texto en
+//! movimiento, para probar una red lenta.
 //!
 //! Nadie esta emparejado al arrancar. Lo que en el producto hace una persona en
 //! el panel se le dice aqui por la entrada estandar, una orden por linea, y
@@ -31,6 +32,7 @@ use std::time::Duration;
 
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
+use nexus_capture::frame::{Frame, PixelFormat};
 use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
 use nexus_core::{DeviceId, PermissionSet, Timestamp};
@@ -66,7 +68,92 @@ struct PantallaSintetica;
 
 impl CapturerSource for PantallaSintetica {
     fn create(&self) -> Result<Box<dyn ScreenCapturer>, CaptureError> {
+        if std::env::var_os("NEXUS_PRUEBAS_TEXTO").is_some() {
+            return Ok(Box::new(TextoEnMovimiento::new()));
+        }
         Ok(Box::new(nexus_capture::SyntheticCapturer::new(pantalla())))
+    }
+}
+
+/// Texto que se desplaza junto a un video, con la hora dibujada arriba. **No es captura.**
+///
+/// El color plano casi no ocupa, y para probar una red lenta hace falta algo que la
+/// llene. La hora son 16 casillas, blancas o negras: los 16 bits bajos de los
+/// milisegundos. Quien la lee en el navegador sabe cuanto hace que se pinto.
+struct TextoEnMovimiento {
+    texto: Vec<u8>,
+    fila: usize,
+    azar: u32,
+}
+
+const PASO: usize = 1_280 * 4;
+const FILAS: usize = 720 * 4;
+
+impl TextoEnMovimiento {
+    fn new() -> Self {
+        let mut texto = vec![255; PASO * FILAS];
+        for (i, pixel) in texto.chunks_mut(4).enumerate() {
+            let (x, y) = (i % 1_280, i / 1_280);
+            // Letras de 8x16 con trazos de 2x2, siempre las mismas.
+            let trazo = ((x / 2) as u32)
+                .wrapping_mul(0x9E37_79B1)
+                .wrapping_add(((y / 2) as u32).wrapping_mul(0x85EB_CA77));
+            let tinta = (trazo ^ (trazo >> 15)).wrapping_mul(0x2C1B_3C6D) >> 30 == 0;
+            if tinta && x % 8 < 6 && y % 16 < 12 {
+                pixel.copy_from_slice(&[40, 30, 30, 255]);
+            }
+        }
+        Self {
+            texto,
+            fila: 0,
+            azar: 1,
+        }
+    }
+}
+
+impl ScreenCapturer for TextoEnMovimiento {
+    fn name(&self) -> &'static str {
+        "texto de pruebas"
+    }
+
+    fn enumerate_monitors(&self) -> Result<MonitorLayout, CaptureError> {
+        Ok(pantalla())
+    }
+
+    fn select_monitor(&mut self, _: u8) -> Result<(), CaptureError> {
+        Ok(())
+    }
+
+    fn capture_frame(&mut self, now: Timestamp) -> Result<Frame, CaptureError> {
+        self.fila = (self.fila + 4) % (FILAS - 720);
+        let desde = self.fila * PASO;
+        let mut data = self.texto[desde..desde + PASO * 720].to_vec();
+        // El video: 480x360 que cambian enteros en cada imagen, con algo de grano.
+        for (y, fila) in data.chunks_mut(PASO).skip(300).take(360).enumerate() {
+            for (x, pixel) in fila[700 * 4..1_180 * 4].chunks_mut(4).enumerate() {
+                self.azar = self
+                    .azar
+                    .wrapping_mul(1_664_525)
+                    .wrapping_add(1_013_904_223);
+                let luz = (x + y + self.fila * 2) % 256 / 2 + (self.azar >> 28) as usize;
+                pixel[..3].fill(u8::try_from(luz).unwrap_or(255));
+            }
+        }
+        let hora = Timestamp::now().0;
+        for fila in data.chunks_mut(PASO).take(48) {
+            for (bit, casilla) in fila.chunks_mut(80 * 4).enumerate() {
+                casilla.fill(if hora >> bit & 1 == 1 { 255 } else { 0 });
+            }
+        }
+        Ok(Frame {
+            width: 1_280,
+            height: 720,
+            format: PixelFormat::Bgra8,
+            stride: PASO,
+            data,
+            captured_at: now,
+            monitor_index: 0,
+        })
     }
 }
 

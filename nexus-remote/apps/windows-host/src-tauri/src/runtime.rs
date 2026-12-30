@@ -29,7 +29,7 @@
 //! personas moviendo el mismo raton no es una funcion, es un fallo.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::protocol::control::HostEvent;
@@ -51,6 +51,7 @@ use nexus_transport::{IceConfiguration, TransportError};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
+use crate::adapt::Adaptation;
 use crate::admission::{self, Decision};
 use crate::confirmation::SharedConfirmations;
 use crate::cut::SessionCut;
@@ -1112,6 +1113,7 @@ impl HostRuntime {
                 reenvio,
                 peticiones: handler.screen_requests(),
                 visto,
+                adaptar: Adaptation::default(),
             }),
             Err(error) => {
                 tracing::error!(%error, "no se pudo crear el hilo de captura");
@@ -1300,6 +1302,7 @@ impl HostRuntime {
                 }
             }
             PeerEvent::KeyframeWanted => estado.keyframe_wanted = true,
+            PeerEvent::Bandwidth { kbps } => estado.red = kbps,
             // Es por donde se nota que el otro extremo se fue por las buenas.
             // La conexion por si sola tardaria medio minuto en darse por
             // perdida, y sin este canal ya no hay sesion que valga.
@@ -1553,7 +1556,7 @@ fn sincronizar_pantalla(
     if let Some(bombeo) = bombeo
         && let Some(handler) = handler
     {
-        bombeo.sincronizar(handler, perdio_el_hilo);
+        bombeo.sincronizar(handler, perdio_el_hilo, estado.red);
     }
 }
 
@@ -1599,6 +1602,8 @@ struct Bombeo {
     /// cambio de calidad rehace el codificador y obliga a un fotograma
     /// completo: repetirlo sin motivo se veria como un parpadeo.
     visto: (QualityProfile, u8),
+    /// Ajusta la calidad pedida a lo que cabe por la red.
+    adaptar: Adaptation,
 }
 
 impl Bombeo {
@@ -1614,7 +1619,7 @@ impl Bombeo {
     /// `perdio_el_hilo` es que el decodificador del otro extremo pidio un
     /// fotograma completo por su cuenta. Para el que captura es lo mismo que
     /// volver a pedir la pantalla.
-    fn sincronizar(&mut self, handler: &SessionHandler, perdio_el_hilo: bool) {
+    fn sincronizar(&mut self, handler: &SessionHandler, perdio_el_hilo: bool, red: Option<u32>) {
         // Con el hilo terminado no se da nada por atendido: la peticion tiene
         // que seguir viva para que el bucle arranque otro.
         if self.terminado() {
@@ -1625,8 +1630,10 @@ impl Bombeo {
             let _ = self.ordenes.send(ScreenCommand::Keyframe);
         }
 
-        let ahora = (handler.quality(), handler.active_monitor());
+        let calidad = self.adaptar.profile(handler.quality(), red, Instant::now());
+        let ahora = (calidad, handler.active_monitor());
         if ahora.0 != self.visto.0 {
+            tracing::debug!(?red, calidad = ?ahora.0, "cambia la calidad de la pantalla");
             let _ = self.ordenes.send(ScreenCommand::Quality(ahora.0));
         }
         if ahora.1 != self.visto.1 {
@@ -1870,6 +1877,8 @@ struct SessionState {
     dropped: u64,
     /// El decodificador del otro extremo pide un fotograma completo.
     keyframe_wanted: bool,
+    /// Kilobits por segundo que caben por la red, si hay que limitarse.
+    red: Option<u32>,
     /// Si el servidor todavia sabe de esta sesion.
     ///
     /// Deja de saberlo en cuanto se corta cualquiera de los dos enlaces. La
@@ -1888,6 +1897,7 @@ impl SessionState {
             proof: None,
             dropped: 0,
             keyframe_wanted: false,
+            red: None,
             en_el_servidor: true,
         }
     }

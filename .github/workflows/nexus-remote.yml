@@ -311,3 +311,7 @@ jobs:
         run: |
           navegador=$(node -p "require('playwright').chromium.executablePath()")
           sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-dos-redes.sh "$(command -v pwsh)" "$RUNNER_TEMP/caddy" "$navegador"
+      - name: Una red que se estrecha a mitad de sesion
+        run: |
+          navegador=$(node -p "require('playwright').chromium.executablePath()")
+          sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-red-lenta.sh "$navegador"

@@ -27,3 +27,4 @@ de otra manera**, que es lo que se pierde con el tiempo.
 | [0016](ADR-0016-sesion-independiente-del-servidor.md) | Una sesión abierta no depende del servidor | Aceptada |
 | [0017](ADR-0017-red-privada-de-tailscale.md) | Entrar por una red privada de Tailscale | Aceptada |
 | [0018](ADR-0018-codificador-de-la-tarjeta-grafica.md) | El vídeo lo codifica la tarjeta gráfica, si la hay | Aceptada |
+| [0019](ADR-0019-calidad-segun-la-red.md) | La calidad se ajusta sola a la red | Aceptada |

@@ -67,7 +67,7 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 | | Problema | Dónde |
 | --- | --- | --- |
 | **P-08** | El vídeo gasta de más. A 1080p, convertir el color tarda 24 ms y la propia biblioteca lo hace en 1,3 ms por otra función; y al 100 % se gastan 32 ms en "escalar" sin reducir nada. Para 60 FPS hay 16 ms en total. **Corregido el 30/12/2026.** Había además otra causa: las esperas cortas duraban 16 ms en Windows. En el PC del propietario, a 2560×1440, de 12 a 28 imágenes por segundo. | `video/encoder.rs`, `scale.rs` |
-| **P-09** | La calidad adaptativa no existe: el perfil "Automático" y su opción no los usa nadie, y no se mide la red. | `quality.rs` |
+| **P-09** | La calidad adaptativa no existe: el perfil "Automático" y su opción no los usa nadie, y no se mide la red. **Hecho el 30/12/2026** ([ADR-0019](architecture/ADR-0019-calidad-segun-la-red.md)); a 1 Mbps se mueve con unos 50 ms de retraso en las pruebas. Falta probarlo en el PC y el iPhone del propietario. | `quality.rs` |
 | **P-10** | El teléfono no se reconecta solo. Al cambiar de WiFi a datos hay que volver a conectar. | `sesion.ts` |
 | **P-11** | Los movimientos del ratón van por un canal que espera a lo perdido: con mala red, el cursor se atasca. | `transport` |
 | **P-12** | Los intentos rechazados no quedan en el historial. "Visto por última vez" nunca se actualiza. Borrar un dispositivo borra su historial. | `store.rs` |

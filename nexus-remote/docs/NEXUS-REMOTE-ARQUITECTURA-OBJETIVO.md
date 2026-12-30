@@ -96,7 +96,7 @@ flowchart LR
 | Transporte (`transport`) | WebRTC directo, probado en CI con dos redes simuladas. **TURN está escrito, pero nunca probado** | IPv6; probar TURN; mostrar el camino usado |
 | Señalización (`server/signaling`) | Hecha y probada. Solo deja pasar a los conocidos (P-14) | Arrancar como servicio |
 | Captura (`capture`) | Windows Graphics Capture, 29 fps en Windows real | Otro capturador para el escritorio seguro |
-| Vídeo (`video`) | H.264 por software | Más rápido (P-08, hecho) y adaptable a la red (P-09) |
+| Vídeo (`video`) | H.264 por software | Más rápido (P-08, hecho) y adaptable a la red (P-09, hecho) |
 | Entrada (`input`) | `SendInput` en el escritorio normal | Seguir el cambio de escritorio |
 | Archivos, portapapeles | Hechos en el PC | Ejecutarse con la cuenta del usuario, no con la del servicio |
 | Energía (`power`) | Bloquear. Reiniciar y apagar están escritos y **excluidos** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |

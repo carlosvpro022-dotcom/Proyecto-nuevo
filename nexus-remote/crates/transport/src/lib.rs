@@ -18,6 +18,8 @@
 #![forbid(unsafe_code)]
 
 #[cfg(feature = "peer")]
+mod bandwidth;
+#[cfg(feature = "peer")]
 pub mod client;
 pub mod codec;
 pub mod error;
@@ -25,6 +27,8 @@ pub mod error;
 mod feedback;
 pub mod ice;
 pub mod link;
+#[cfg(feature = "peer")]
+mod outlet;
 #[cfg(feature = "peer")]
 pub mod peer;
 

@@ -27,21 +27,24 @@ import {
 /** Canal por el que viajan las ordenes. */
 export const CANAL_CONTROL = "control";
 
-/** Lo que se pide al PC. Reducir la imagen no ahorra tiempo, solo datos. */
+/**
+ * Lo mas que se pide al PC. Si la red no da para tanto, el PC baja solo y vuelve a
+ * subir cuando se puede.
+ */
 export const CALIDADES = {
   /** Cada pixel de la pantalla, hasta 60 veces por segundo. */
   nitida: {
     target_fps: 60,
     target_bitrate_kbps: 20_000,
     scale_percent: 100,
-    allow_adaptive_downscale: false,
+    allow_adaptive_downscale: true,
   },
   /** Para una red lenta, o para gastar pocos datos. */
   ligera: {
     target_fps: 30,
     target_bitrate_kbps: 2_500,
     scale_percent: 60,
-    allow_adaptive_downscale: false,
+    allow_adaptive_downscale: true,
   },
 };
 export type Calidad = keyof typeof CALIDADES;

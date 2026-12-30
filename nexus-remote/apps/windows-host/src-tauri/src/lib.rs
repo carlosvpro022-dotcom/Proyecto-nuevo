@@ -28,6 +28,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod adapt;
 pub mod admission;
 pub mod commands;
 pub mod confirmation;
