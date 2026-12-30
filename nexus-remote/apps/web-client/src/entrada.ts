@@ -95,7 +95,7 @@ export function conectarEntrada(
   };
 
   /** Posicion de 0 a 1 sobre la imagen, o `null` si cae en las bandas. */
-  const normalizar = (evento: PointerEvent, acotar: boolean): Punto | null => {
+  const normalizar = (evento: { clientX: number; clientY: number }, acotar: boolean): Punto | null => {
     const caja = imagen();
     if (!caja) {
       return null;
@@ -221,24 +221,38 @@ export function conectarEntrada(
     gesto = { ...ahora, es };
   };
 
-  /** Sin `punto`, el dedo cayo en las bandas negras: no toca nada del PC. */
-  const tocar = (evento: PointerEvent, punto: Punto | null): void => {
+  /** Los dedos que hay ahora, segun el navegador. */
+  const contar = (evento: TouchEvent): void => {
+    dedos.clear();
+    for (const dedo of evento.targetTouches) {
+      dedos.set(dedo.identifier, { x: dedo.clientX, y: dedo.clientY });
+    }
+  };
+  /** Han cambiado los dedos: el gesto sigue desde donde estan los que quedan. */
+  const rehacerGesto = (es: "" | "ampliar" | "mover"): void => {
+    const ahora = pareja();
+    gesto = ahora && { ...ahora, es };
+  };
+
+  const tocar = (evento: TouchEvent): void => {
     seguirGesto();
-    dedos.set(evento.pointerId, { x: evento.clientX, y: evento.clientY });
-    if (dedos.size > 1) {
+    contar(evento);
+    const [dedo] = evento.targetTouches;
+    if (dedos.size > 1 || !dedo) {
       // Entro el segundo dedo: esto es ampliar o desplazar, no tocar.
       olvidarToque();
       soltarTodo();
       resto = { x: 0, y: 0 };
-      const ahora = pareja();
-      gesto = ahora && { ...ahora, es: "" };
+      rehacerGesto("");
       return;
     }
+    const punto = normalizar(dedo, false);
     if (!punto) {
+      // En las bandas negras no hay nada que tocar, pero puede llegar otro dedo.
       return;
     }
     marcar(punto);
-    inicio = { x: evento.clientX, y: evento.clientY, punto };
+    inicio = { x: dedo.clientX, y: dedo.clientY, punto };
     mantener = window.setTimeout(() => {
       olvidarToque();
       colocar(punto);
@@ -247,17 +261,15 @@ export function conectarEntrada(
     }, MANTENER_MS);
   };
 
-  const deslizar = (evento: PointerEvent, punto: Punto): void => {
-    if (!dedos.has(evento.pointerId)) {
-      return;
-    }
-    dedos.set(evento.pointerId, { x: evento.clientX, y: evento.clientY });
-    if (dedos.size > 1) {
+  const deslizar = (evento: TouchEvent): void => {
+    contar(evento);
+    const [dedo] = evento.targetTouches;
+    if (dedos.size > 1 || !dedo) {
       pendiente ||= requestAnimationFrame(seguirGesto);
       return;
     }
     if (inicio) {
-      const lejos = Math.hypot(evento.clientX - inicio.x, evento.clientY - inicio.y);
+      const lejos = Math.hypot(dedo.clientX - inicio.x, dedo.clientY - inicio.y);
       if (lejos < UMBRAL_DE_ARRASTRE) {
         return;
       }
@@ -267,21 +279,17 @@ export function conectarEntrada(
       boton("left", "down");
       pulsados.add("left");
     }
-    if (pulsados.has("left")) {
+    const punto = normalizar(dedo, true);
+    if (punto && pulsados.has("left")) {
       marcar(punto);
       mover(punto);
     }
   };
 
-  const quitarDedo = (evento: PointerEvent): void => {
+  const levantar = (evento: TouchEvent): void => {
     seguirGesto();
-    dedos.delete(evento.pointerId);
-    const ahora = pareja();
-    gesto = ahora && { ...ahora, es: gesto?.es ?? "" };
-  };
-
-  const levantar = (evento: PointerEvent): void => {
-    quitarDedo(evento);
+    contar(evento);
+    rehacerGesto(gesto?.es ?? "");
     if (inicio) {
       const { punto } = inicio;
       olvidarToque();
@@ -289,7 +297,35 @@ export function conectarEntrada(
       boton("left", "down");
       boton("left", "up");
     }
+    vaciar();
+    soltarTodo();
   };
+
+  const cancelar = (evento: TouchEvent): void => {
+    contar(evento);
+    rehacerGesto("");
+    olvidarToque();
+    soltarTodo();
+  };
+
+  // Los dedos se leen de los eventos tactiles y no de los de puntero: solo ellos
+  // dejan decirle a Safari que el gesto es de esta pagina. Sin eso, en un iPhone
+  // se queda con los dos dedos para ampliar la pagina y aqui no llega nada.
+  const dedo =
+    (hacer: (evento: TouchEvent) => void) =>
+    (evento: TouchEvent): void => {
+      evento.preventDefault();
+      hacer(evento);
+    };
+  const tactil = { ...opciones, passive: false };
+  video.addEventListener("touchstart", dedo(tocar), tactil);
+  video.addEventListener("touchmove", dedo(deslizar), tactil);
+  video.addEventListener("touchend", dedo(levantar), tactil);
+  video.addEventListener("touchcancel", dedo(cancelar), tactil);
+  // Solo existen en Safari.
+  for (const nombre of ["gesturestart", "gesturechange"]) {
+    video.addEventListener(nombre, (evento) => evento.preventDefault(), tactil);
+  }
 
   /** Acumula pixeles y envia clics de rueda enteros. Positivo es hacia abajo. */
   const desplazar = (dx: number, dy: number): void => {
@@ -309,13 +345,7 @@ export function conectarEntrada(
     "pointerdown",
     (evento) => {
       const punto = normalizar(evento, false);
-      if (evento.pointerType === "touch") {
-        evento.preventDefault();
-        video.setPointerCapture(evento.pointerId);
-        tocar(evento, punto);
-        return;
-      }
-      if (!punto) {
+      if (!punto || evento.pointerType === "touch") {
         return;
       }
       evento.preventDefault();
@@ -333,18 +363,14 @@ export function conectarEntrada(
   video.addEventListener(
     "pointermove",
     (evento) => {
-      const punto = normalizar(evento, pulsados.size > 0 || dedos.size > 0);
-      if (!punto) {
+      const punto = normalizar(evento, pulsados.size > 0);
+      if (!punto || evento.pointerType === "touch") {
         return;
       }
-      if (evento.pointerType === "touch") {
-        deslizar(evento, punto);
-      } else {
-        // Un segundo boton con el primero pulsado no da `pointerdown`: se ve
-        // en `buttons`.
-        sincronizar(evento);
-        mover(punto);
-      }
+      // Un segundo boton con el primero pulsado no da `pointerdown`: se ve en
+      // `buttons`.
+      sincronizar(evento);
+      mover(punto);
     },
     opciones,
   );
@@ -371,20 +397,19 @@ export function conectarEntrada(
   video.addEventListener(
     "pointerup",
     (evento) => {
-      if (evento.pointerType === "touch") {
-        levantar(evento);
+      if (evento.pointerType !== "touch") {
+        vaciar();
+        soltarTodo();
       }
-      vaciar();
-      soltarTodo();
     },
     opciones,
   );
   video.addEventListener(
     "pointercancel",
     (evento) => {
-      quitarDedo(evento);
-      olvidarToque();
-      soltarTodo();
+      if (evento.pointerType !== "touch") {
+        soltarTodo();
+      }
     },
     opciones,
   );
