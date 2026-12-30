@@ -464,10 +464,12 @@ impl HostDeProducto {
             None => runtime,
         };
 
-        let runtime = match pantalla {
-            Some((_, fuente)) => runtime.with_capturers(fuente),
-            None => runtime,
-        };
+        // Sin pantalla propia tambien es la declarada, y no la del equipo que ejecuta la
+        // prueba: en Windows, el host miraria la de verdad.
+        let runtime = runtime.with_capturers(match pantalla {
+            Some((_, fuente)) => fuente,
+            None => Arc::new(PantallaSintetica(Self::layout())),
+        });
 
         let tarea = tokio::spawn(async move {
             runtime
@@ -647,5 +649,9 @@ impl nexus_windows_host::screen::CapturerSource for PantallaSintetica {
         Ok(Box::new(nexus_capture::SyntheticCapturer::new(
             self.0.clone(),
         )))
+    }
+
+    fn monitors(&self) -> Option<nexus_core::monitor::MonitorLayout> {
+        Some(self.0.clone())
     }
 }
