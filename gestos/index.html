@@ -1,0 +1,17 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#0b0d10;overscroll-behavior:none}#app{display:flex;flex-direction:column;height:100%}header{height:60px;color:#fff}#escenario{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;background:#000;overflow:hidden}
+video{width:100%;height:100%;object-fit:contain;touch-action:none;transform-origin:0 0;display:block}#cursor{display:none;position:fixed;width:14px;height:14px;border:2px solid #fff;pointer-events:none}#teclado{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0}</style></head>
+<body><div id="app"><header>prueba</header><div id="escenario"><video id="v" autoplay playsinline muted></video><div id="cursor"></div><textarea id="teclado"></textarea></div></div>
+<script type="module">
+const v=document.querySelector('#v');globalThis.registro=[];globalThis.ordenes=[];
+const t0=performance.now();
+for(const n of ['pointerdown','pointermove','pointerup','pointercancel','touchstart','touchmove','touchend','touchcancel','gesturestart','gesturechange','gestureend'])
+ window.addEventListener(n,e=>registro.push(`${Math.round(performance.now()-t0)} ${n} ${e.pointerId??''} ${e.touches?[...e.touches].map(t=>Math.round(t.clientX)+','+Math.round(t.clientY)).join(' '):Math.round(e.clientX)+','+Math.round(e.clientY)} ${e.target.id??''} ${e.scale??''}`),{capture:true,passive:true});
+globalThis.addEventListener('error',e=>registro.push('ERROR '+e.message));
+const c=document.createElement('canvas');c.width=1280;c.height=720;const x=c.getContext('2d');let n=0;
+setInterval(()=>{x.fillStyle='#246';x.fillRect(0,0,1280,720);x.fillStyle='#fc0';for(let i=0;i<16;i++)for(let j=0;j<9;j++)if((i+j)%2)x.fillRect(i*80,j*80,80,80);x.fillStyle='#fff';x.font='60px sans-serif';x.fillText(String(n++),600,380)},40);
+v.srcObject=c.captureStream(25);v.play().catch(e=>registro.push('play '+e.message));
+const {conectarEntrada}=await import('./'+(new URLSearchParams(location.search).get('v')??'actual')+'.js');
+globalThis.soltar=conectarEntrada(v,document.querySelector('#cursor'),document.querySelector('#teclado'),o=>ordenes.push(o));
+globalThis.lista=true;
+</script></body></html>
