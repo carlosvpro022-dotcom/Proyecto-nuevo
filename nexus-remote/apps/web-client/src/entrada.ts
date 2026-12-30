@@ -326,10 +326,7 @@ export function conectarEntrada(
   // Los dedos se leen de los eventos tactiles y no de los de puntero: aquellos dejan
   // decirle a Safari que el gesto es de esta pagina.
   //
-  // Se escuchan en la ventana, y no en la capa. En un iPhone y un iPad de verdad,
-  // escuchando solo en la capa no se podia ampliar, y con otro que escuchaba en la
-  // ventana, si. La capa esta oculta cuando empieza la sesion, y parece que Safari no
-  // se entera de que despues ocupa sitio. En Chromium funciona de las dos maneras.
+  // Se escuchan en la ventana porque asi se ha visto funcionar en un iPhone de verdad.
   const enLaCapa =
     (hacer: (evento: TouchEvent) => void) =>
     (evento: Event): void => {

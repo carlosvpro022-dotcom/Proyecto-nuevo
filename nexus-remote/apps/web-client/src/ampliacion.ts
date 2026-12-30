@@ -62,9 +62,13 @@ export class Ampliacion {
     const escala = Math.min(width / videoWidth, height / videoHeight) || 0;
     this.x = this.acotar(this.x, width, videoWidth * escala);
     this.y = this.acotar(this.y, height, videoHeight * escala);
-    this.video.style.transform = this.activa
-      ? `translate(${this.x}px, ${this.y}px) scale(${this.zoom})`
-      : "";
+    // Cambia lo que mide el video, y no `transform`: con un video en directo, Safari
+    // puede dejar sin pintar lo segundo. En un iPhone se vio el escritorio entero
+    // con la pagina convencida de estar a 1,9.
+    const { style } = this.video;
+    style.left = this.activa ? `${this.x}px` : "";
+    style.top = this.activa ? `${this.y}px` : "";
+    style.width = style.height = this.activa ? `${this.zoom * 100}%` : "";
     this.alCambiar();
   }
 

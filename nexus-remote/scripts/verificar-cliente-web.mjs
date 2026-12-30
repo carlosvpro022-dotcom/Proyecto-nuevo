@@ -376,6 +376,8 @@ try {
   comprobar(ampliada.ancho > normal.ancho * 1.6, `separar dos dedos amplia (x${(ampliada.ancho / normal.ancho).toFixed(1)})`);
   comprobar(Math.abs(ampliada.x + ampliada.ancho / 2 - mx) < 3, 'alrededor de donde estan los dedos');
   await conDos([[mx - 40, my], [mx + 40, my]], [[mx + 40, my], [mx + 120, my]]);
+  comprobar(await page.evaluate(() => getComputedStyle(document.querySelector('video')).transform) === 'none',
+    'y lo hace cambiando lo que mide, no con un transform');
   const movida = await imagenEn();
   comprobar(Math.abs(movida.x - ampliada.x - 80) < 3 && movida.ancho === ampliada.ancho, 'con ella ampliada, dos dedos mueven la vista');
   await conDos([[mx - 100, my], [mx - 20, my]], [[mx + 100, my], [mx + 180, my]]);
