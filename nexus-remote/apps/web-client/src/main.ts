@@ -35,6 +35,7 @@ const video = elemento<HTMLVideoElement>("pantalla");
 const tarjeta = elemento<HTMLDivElement>("tarjeta");
 const teclado = elemento<HTMLTextAreaElement>("teclado");
 const verTeclado = elemento<HTMLButtonElement>("ver-teclado");
+const otraPantalla = elemento<HTMLButtonElement>("otra-pantalla");
 const desconectar = elemento<HTMLButtonElement>("desconectar");
 const botonConectar = elemento<HTMLButtonElement>("conectar");
 
@@ -99,6 +100,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   }
 
   const nombre = nombreDelDispositivo();
+  let vista: string | null = null;
   const conexion = new Conexion(identidad, servidor, host, calidadElegida(), nombre, {
     paso: (texto) => paso(texto),
     pantalla: (flujo) => {
@@ -117,6 +119,18 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
           paso("el navegador no dejo arrancar el video", true);
         }
       });
+    },
+    pantallas: ({ nombre, cual, cuantas }) => {
+      otraPantalla.hidden = cuantas < 2;
+      otraPantalla.textContent = `${cual + 1}/${cuantas}`;
+      otraPantalla.setAttribute(
+        "aria-label",
+        `Ver otra pantalla del PC. Ahora, la ${cual + 1} de ${cuantas}`,
+      );
+      if (vista !== null && vista !== nombre) {
+        entrada.empezar();
+      }
+      vista = nombre;
     },
     volviendo: () => {
       // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
@@ -168,6 +182,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       desde = ahora;
     });
   }, ENTRE_RITMOS_MS);
+  otraPantalla.onclick = () => conexion.siguientePantalla();
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
   const limpiarEsta = (): void => {
@@ -183,7 +198,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     tarjeta.style.display = "";
     botonConectar.disabled = false;
     expuesto.pantallaViva = false;
-    for (const boton of [verTeclado, desconectar]) {
+    for (const boton of [otraPantalla, verTeclado, desconectar]) {
       boton.hidden = true;
     }
   };

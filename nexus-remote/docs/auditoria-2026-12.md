@@ -71,7 +71,7 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 | **P-10** | El teléfono no se reconecta solo. Al cambiar de WiFi a datos hay que volver a conectar. **Hecho el 30/12/2026** ([ADR-0020](architecture/ADR-0020-volver-solo-tras-un-corte.md)), y probado por el propietario en su iPhone. | `sesion.ts` |
 | **P-11** | Los movimientos del ratón van por un canal que espera a lo perdido: con mala red, el cursor se atasca. **Hecho el 30/12/2026** ([ADR-0021](architecture/ADR-0021-movimientos-del-raton-aparte.md)): perdiendo uno de cada diez paquetes ya no se para. Falta probarlo en el iPhone. | `transport` |
 | **P-12** | Los intentos rechazados no quedan en el historial. "Visto por última vez" nunca se actualiza. Borrar un dispositivo borra su historial. | `store.rs` |
-| **P-13** | Conectar o quitar un monitor a mitad de sesión no se detecta. | `capture`, `input` |
+| **P-13** | Conectar o quitar un monitor a mitad de sesión no se detecta. **Hecho el 30/12/2026** ([ADR-0022](architecture/ADR-0022-varias-pantallas.md)), con un botón para cambiar de pantalla. Falta desenchufar una de verdad. | `capture`, `input` |
 | **P-14** | Un dispositivo desconocido puede registrarse en el servidor y llamar al PC. El PC lo rechaza siempre, pero no debería ni llegar. | `enrollment.rs` |
 | **P-15** | Safari puede borrar la clave del teléfono tras siete días sin usar la página; habría que emparejar otra vez. No ocurre con la página añadida a la pantalla de inicio. | `identidad.ts` |
 | **P-16** | Hay dependencias con avisos de seguridad (`serde_json`, `url`, `cookie`, `curve25519-dalek`) y Vite, que solo se usa al desarrollar. No se ha encontrado una vía para explotarlos aquí. El de `curve25519` no aplica a cómo se compila. | `Cargo.lock`, `package.json` |

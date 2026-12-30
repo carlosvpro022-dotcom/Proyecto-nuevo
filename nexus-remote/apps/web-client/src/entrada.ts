@@ -70,6 +70,8 @@ export interface Entrada {
   soltar(): void;
   /** Amplia la imagen alrededor de lo ultimo que se toco, o del centro. */
   ampliar(factor: number): void;
+  /** Vuelve a ver la pantalla entera, sin nada marcado: es otra. */
+  empezar(): void;
 }
 
 /**
@@ -557,6 +559,12 @@ export function conectarEntrada(
     cursor.style.display = "none";
     fin.abort();
   };
-  return { soltar, ampliar };
+  const empezar = (): void => {
+    olvidarToque();
+    marcado = null;
+    ampliacion.quitar();
+    cursor.style.display = "none";
+  };
+  return { soltar, ampliar, empezar };
 }
 

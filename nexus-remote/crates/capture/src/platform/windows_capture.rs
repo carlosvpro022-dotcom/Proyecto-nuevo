@@ -170,28 +170,6 @@ impl WindowsCapturer {
             .map(|name| name.to_string_lossy())
     }
 
-    /// Vuelve a enumerar los monitores y cierra la captura en curso.
-    ///
-    /// Hay que llamarlo cuando cambia la configuracion de pantallas: los
-    /// manejadores anteriores dejan de ser validos.
-    ///
-    /// # Errors
-    ///
-    /// [`CaptureError::System`] si la enumeracion falla.
-    pub fn refresh_monitors(&mut self) -> CaptureResult<()> {
-        self.active = None;
-        let (handles, layout) = super::windows_monitors::enumerate_with_handles()?;
-        self.handles = handles;
-        self.layout = layout;
-
-        // Si el monitor que se estaba capturando ya no existe, se vuelve al
-        // principal en lugar de quedarse apuntando a la nada.
-        if self.layout.get(self.selected).is_none() {
-            self.selected = self.layout.primary().map_or(0, |m| m.index);
-        }
-        Ok(())
-    }
-
     /// Arranca la captura del monitor seleccionado, si no estaba ya en marcha.
     fn ensure_active(&mut self) -> CaptureResult<()> {
         if self
@@ -398,6 +376,16 @@ impl ScreenCapturer for WindowsCapturer {
 
     fn enumerate_monitors(&self) -> CaptureResult<MonitorLayout> {
         Ok(self.layout.clone())
+    }
+
+    /// Cierra tambien la captura en curso: al cambiar las pantallas, los manejadores
+    /// anteriores dejan de ser validos.
+    fn refresh_monitors(&mut self) -> CaptureResult<()> {
+        self.active = None;
+        let (handles, layout) = super::windows_monitors::enumerate_with_handles()?;
+        self.handles = handles;
+        self.layout = layout;
+        Ok(())
     }
 
     fn select_monitor(&mut self, index: u8) -> CaptureResult<()> {

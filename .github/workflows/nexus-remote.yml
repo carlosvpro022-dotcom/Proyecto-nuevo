@@ -305,6 +305,8 @@ jobs:
           curl -fsSL https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz | tar xz -C "$RUNNER_TEMP" caddy
       - name: Cliente web contra un host real
         run: node scripts/verificar-cliente-web.mjs
+      - name: Varias pantallas
+        run: node scripts/verificar-pantallas.mjs
       - name: Los guiones con una red privada
         run: node scripts/verificar-red-privada.mjs "$(command -v pwsh)"
       - name: Dos redes con sus routers

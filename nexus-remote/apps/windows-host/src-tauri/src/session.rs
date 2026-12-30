@@ -47,6 +47,8 @@ pub struct SessionHandler {
     permissions: PermissionSet,
     monitors: MonitorLayout,
     active_monitor: u8,
+    /// Cuantas veces han cambiado los monitores durante la sesion.
+    monitor_changes: u64,
     injector: Box<dyn InputInjector + Send>,
     quality: QualityProfile,
     /// Cuantas veces se ha pedido la pantalla en esta sesion.
@@ -111,6 +113,7 @@ impl SessionHandler {
             permissions,
             monitors,
             active_monitor,
+            monitor_changes: 0,
             injector,
             quality: QualityProfile::from_preset(QualityPreset::Equilibrado),
             screen_requests: 0,
@@ -236,6 +239,36 @@ impl SessionHandler {
     #[must_use]
     pub const fn active_monitor(&self) -> u8 {
         self.active_monitor
+    }
+
+    /// Cuantas veces han cambiado los monitores durante la sesion.
+    ///
+    /// Con el mismo numero de monitor puede haber que volver a empezar a capturar:
+    /// cambio de tamano, de sitio, o ese numero es ahora otra pantalla.
+    #[must_use]
+    pub const fn monitor_changes(&self) -> u64 {
+        self.monitor_changes
+    }
+
+    /// Pone al dia los monitores del equipo. Devuelve si han cambiado.
+    ///
+    /// Se sigue con el que se estaba viendo, que se reconoce por el nombre porque los
+    /// numeros se corren al quitar uno. Si ya no esta, se pasa al principal. Una lista
+    /// vacia no se tiene en cuenta: Windows la da un instante mientras recoloca.
+    pub fn set_monitors(&mut self, monitors: MonitorLayout) -> bool {
+        if monitors.is_empty() || monitors == self.monitors {
+            return false;
+        }
+        let visto = self.monitors.get(self.active_monitor).map(|m| &m.name);
+        self.active_monitor = monitors
+            .0
+            .iter()
+            .find(|m| Some(&m.name) == visto)
+            .or_else(|| monitors.primary())
+            .map_or(0, |m| m.index);
+        self.monitors = monitors;
+        self.monitor_changes += 1;
+        true
     }
 
     /// Ordenes aplicadas en esta sesion.
@@ -890,6 +923,59 @@ mod tests {
                 event: InputEvent::PointerMove { x, y: 0.0 },
             },
         )
+    }
+
+    /// Las pantallas de siempre, con las que se digan.
+    fn solo(cuales: &[usize]) -> MonitorLayout {
+        let todas = monitors().0;
+        MonitorLayout(
+            cuales
+                .iter()
+                .zip(0..)
+                .map(|(&cual, index)| MonitorInfo {
+                    index,
+                    ..todas[cual].clone()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn al_quitar_una_pantalla_se_sigue_con_la_que_se_veia() {
+        let mut probe = Probe::with(PermissionSet::standard());
+        let h = &mut probe.handler;
+        h.handle(&sobre(1, ControlRequest::SelectMonitor { index: 1 }))
+            .expect("atiende");
+        // Se quita la otra: la que se ve pasa a ser la numero cero.
+        assert!(h.set_monitors(solo(&[1])));
+        assert_eq!((h.active_monitor(), h.monitor_changes()), (0, 1));
+        // Vuelve la otra, y se sigue sin cambiar de pantalla.
+        assert!(h.set_monitors(solo(&[0, 1])));
+        assert_eq!((h.active_monitor(), h.monitor_changes()), (1, 2));
+        // Lo mismo otra vez, o nada, no es un cambio.
+        assert!(!h.set_monitors(solo(&[0, 1])));
+        assert!(!h.set_monitors(solo(&[])));
+        assert_eq!((h.active_monitor(), h.monitor_changes()), (1, 2));
+
+        // El raton va a donde esta esa pantalla ahora, no a donde estaba.
+        let mut movida = solo(&[0, 1]);
+        movida.0[1].origin_x = 5_000;
+        assert!(h.set_monitors(movida));
+        h.handle(&movimiento(2, 0.0)).expect("atiende");
+        assert!(matches!(
+            probe.injector.injected()[..],
+            [ResolvedInput::MoveCursor { x: 5_000, .. }]
+        ));
+    }
+
+    #[test]
+    fn si_se_quita_la_que_se_veia_se_pasa_a_la_principal() {
+        let mut probe = Probe::with(PermissionSet::standard());
+        let h = &mut probe.handler;
+        h.handle(&sobre(1, ControlRequest::SelectMonitor { index: 1 }))
+            .expect("atiende");
+        assert!(h.set_monitors(solo(&[0])));
+        assert_eq!(h.active_monitor(), 0);
     }
 
     #[test]

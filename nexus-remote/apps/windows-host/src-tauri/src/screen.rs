@@ -469,7 +469,8 @@ impl ScreenPump {
         Ok(())
     }
 
-    /// Cambia el monitor que se captura.
+    /// Cambia el monitor que se captura, o vuelve a empezar con el mismo si las
+    /// pantallas del equipo han cambiado.
     ///
     /// # Errors
     ///
@@ -477,6 +478,7 @@ impl ScreenPump {
     /// [`CaptureError::System`] si el codificador no se puede rehacer para el
     /// nuevo tamano. En los dos casos se sigue capturando el de antes.
     pub fn select_monitor(&mut self, index: u8) -> Result<(), CaptureError> {
+        self.capturer.refresh_monitors()?;
         let layout = self.capturer.enumerate_monitors()?;
         let (width, height) = size_of(&layout, index)?;
 
@@ -528,7 +530,7 @@ const ESPERA_MINIMA: Duration = Duration::from_millis(2);
 pub enum ScreenCommand {
     /// Cambiar el perfil de calidad, y la escala para cuando nada se mueva.
     Quality(QualityProfile, u8),
-    /// Cambiar el monitor que se captura.
+    /// Capturar este monitor, mirando antes que monitores hay.
     Monitor(u8),
     /// Enviar un fotograma completo en la siguiente vuelta.
     Keyframe,
@@ -752,6 +754,14 @@ pub trait CapturerSource: Send + Sync {
     ///
     /// Lo que devuelva la plataforma al preparar la captura.
     fn create(&self) -> Result<Box<dyn ScreenCapturer>, CaptureError>;
+
+    /// Los monitores que hay ahora mismo, o `None` si no se puede saber.
+    ///
+    /// Se pregunta cada poco durante la sesion: tiene que costar poco. Por omision no
+    /// se sabe, y valen los que el host tenia al empezar.
+    fn monitors(&self) -> Option<MonitorLayout> {
+        None
+    }
 }
 
 /// La fuente de verdad: el capturador de esta plataforma.
@@ -761,6 +771,10 @@ pub struct PlatformCapturers;
 impl CapturerSource for PlatformCapturers {
     fn create(&self) -> Result<Box<dyn ScreenCapturer>, CaptureError> {
         nexus_capture::default_capturer()
+    }
+
+    fn monitors(&self) -> Option<MonitorLayout> {
+        nexus_capture::enumerate_monitors().ok()
     }
 }
 
@@ -1397,6 +1411,29 @@ mod tests {
             panic!("se esperaba un fotograma");
         };
         assert_eq!((f.width, f.height), (160, 120), "el del segundo monitor");
+    }
+
+    #[test]
+    fn al_cambiar_las_pantallas_se_mira_otra_vez_cuales_hay() {
+        let todas = Guionizado::nuevo(vec![], Respuesta::Pantalla).monitores;
+        let ahora = Arc::new(Mutex::new(todas.clone()));
+        let sintetico = nexus_capture::SyntheticCapturer::following(Arc::clone(&ahora));
+        let mut pump = ScreenPump::new(Box::new(sintetico), 0, &perfil()).expect("prepara");
+        assert!(matches!(pump.tick(instante(1)), Pumped::Frame(f) if f.width == ANCHO as usize));
+
+        // Se quita la que se veia, y la otra pasa a ser la numero cero. Hasta que se
+        // le dice, no llega nada; despues llega la otra, con el mismo numero.
+        let otra = MonitorInfo {
+            index: 0,
+            ..todas.0[1].clone()
+        };
+        *ahora.lock().expect("sin envenenar") = MonitorLayout(vec![otra]);
+        assert_eq!(pump.tick(instante(2)), Pumped::Nothing);
+        pump.apply(&ScreenCommand::Monitor(0)).expect("la mira");
+        let Pumped::Frame(f) = pump.tick(instante(3)) else {
+            panic!("se esperaba un fotograma");
+        };
+        assert_eq!((f.width, f.height, f.keyframe), (160, 120, true));
     }
 
     #[test]

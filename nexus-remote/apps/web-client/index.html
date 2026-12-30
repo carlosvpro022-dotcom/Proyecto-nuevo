@@ -123,6 +123,22 @@
       .viendo #estado {
         margin: 0 auto 0 0;
       }
+      .estrecho {
+        display: none;
+      }
+      /* En un telefono de pie no caben todos los botones con su nombre entero. */
+      @media (max-width: 480px) {
+        .viendo header {
+          gap: 6px;
+          padding: 10px;
+        }
+        .ancho {
+          display: none;
+        }
+        .estrecho {
+          display: inline;
+        }
+      }
       /* Con la pantalla delante, el sitio es para ella: el ultimo paso ya sale
          arriba. */
       .viendo #pasos {
@@ -255,8 +271,11 @@
         <span id="estado">arrancando</span>
         <button id="reducir" class="accion zoom" type="button" aria-label="Reducir">−</button>
         <button id="ampliar" class="accion zoom" type="button" aria-label="Ampliar">+</button>
+        <button id="otra-pantalla" class="accion" type="button" hidden></button>
         <button id="ver-teclado" class="accion" type="button" hidden>Teclado</button>
-        <button id="desconectar" class="accion" type="button" hidden>Desconectar</button>
+        <button id="desconectar" class="accion" type="button" aria-label="Desconectar" hidden>
+          <span class="ancho">Desconectar</span><span class="estrecho">Salir</span>
+        </button>
       </header>
       <div id="escenario">
         <video id="pantalla" autoplay playsinline muted></video>

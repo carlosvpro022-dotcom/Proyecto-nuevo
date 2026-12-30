@@ -11,7 +11,7 @@
 
 import type { Identidad } from "./identidad.js";
 import { Rechazo, Senalizacion } from "./senalizacion.js";
-import { type Calidad, type Host, type Observador, Sesion } from "./sesion.js";
+import { type Calidad, type Host, type Observador, type PantallaVista, Sesion } from "./sesion.js";
 
 /** Lo que se espera a que contesten el servidor o el PC. */
 const PLAZO_MS = 10_000;
@@ -23,7 +23,7 @@ const INSISTIR_MS = 120_000;
 const ESPERAS_MS = [0, 1_000, 2_000, 3_000];
 
 /** Lo que cuenta una conexion. */
-export interface Avisos extends Pick<Observador, "paso" | "pantalla"> {
+export interface Avisos extends Pick<Observador, "paso" | "pantalla" | "pantallas"> {
   /** Se perdio el camino y se esta intentando volver. */
   volviendo(): void;
   /** Se habla con el PC, por primera vez o de nuevo. */
@@ -45,6 +45,8 @@ export class Conexion {
   private readonly nombre: string;
   private readonly avisos: Avisos;
   private sesion: Sesion | null = null;
+  /** Que pantalla del PC se ve, para seguir en ella al volver. */
+  private vista: PantallaVista | null = null;
   private cerrada = false;
   /** Cierra lo que haya a medias en el intento en curso. */
   private abandonar: (() => void) | null = null;
@@ -102,6 +104,10 @@ export class Conexion {
       const sesion = await Sesion.abrir(sig, this.identidad, this.host, iceServers, {
         paso: (texto) => this.avisos.paso(texto),
         pantalla: (flujo) => this.avisos.pantalla(flujo),
+        pantallas: (vista) => {
+          this.vista = vista;
+          this.avisos.pantallas(vista);
+        },
         lista: () => {
           enMarcha = true;
           resolver();
@@ -113,7 +119,7 @@ export class Conexion {
             rechazar(perdida ? new Error(motivo) : new Rechazo(motivo));
           }
         },
-      }, this.calidad);
+      }, this.calidad, this.vista?.nombre ?? null);
       this.sesion = sesion;
       this.abandonar = () => sesion.terminar("se cancelo");
       clearTimeout(reloj);
@@ -220,6 +226,11 @@ export class Conexion {
    *  lo que se pulso mirando una imagen parada no debe llegar despues. */
   enviarEntrada(evento: Record<string, unknown>): void {
     this.sesion?.enviarEntrada(evento);
+  }
+
+  /** Pasa a ver la siguiente pantalla del PC. */
+  siguientePantalla(): void {
+    this.sesion?.siguientePantalla();
   }
 
   fotogramas(): Promise<number> {

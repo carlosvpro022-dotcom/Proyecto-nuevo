@@ -71,7 +71,10 @@ pub struct RuntimeConfig {
     pub device: DeviceInfo,
     /// Testigo de alta, solo en la primera conexion a un servidor.
     pub enrollment_token: Option<String>,
-    /// Monitores del equipo, para resolver las coordenadas.
+    /// Monitores del equipo al arrancar, para resolver las coordenadas.
+    ///
+    /// Solo valen si no se puede saber los que hay en cada momento. Ver
+    /// [`CapturerSource::monitors`].
     pub monitors: MonitorLayout,
     /// Puerto UDP fijo para la conexion cifrada, o `0` para uno automatico.
     ///
@@ -926,6 +929,7 @@ impl HostRuntime {
         let (reportes, mut recibe_reportes) = mpsc::channel::<TransferReport>(REPORT_QUEUE_DEPTH);
         let limite = tokio::time::sleep(BINDING_TIMEOUT);
         tokio::pin!(limite);
+        let (mut pantallas, _vigia) = vigilar_pantallas(&self.capturers);
 
         loop {
             tokio::select! {
@@ -976,6 +980,9 @@ impl HostRuntime {
                 }
                 Some(respuesta) = self.pairings.join_next() => {
                     answer_pairing(sig, respuesta).await;
+                }
+                Some(monitores) = pantallas.recv() => {
+                    cambiar_pantallas(peer, handler.as_mut(), permissions, monitores).await;
                 }
                 Some(reporte) = recibe_reportes.recv() => {
                     anunciar_progreso(peer, handler.as_mut(), &reporte).await;
@@ -1037,7 +1044,9 @@ impl HostRuntime {
 
         let handler = SessionHandler::new(
             permissions.clone(),
-            self.config.monitors.clone(),
+            pantallas_de_ahora(&self.capturers)
+                .await
+                .unwrap_or_else(|| self.config.monitors.clone()),
             self.injectors.create(),
         )
         .with_shared_folders(AccessPolicy::new(self.config.shared_roots.clone()))
@@ -1105,12 +1114,12 @@ impl HostRuntime {
         };
 
         let calidad = handler.quality();
-        let visto = (calidad, handler.active_monitor(), calidad.scale_percent);
+        let visto = (calidad, monitor_de(handler), calidad.scale_percent);
         let (ordenes, recibe_ordenes) = std::sync::mpsc::channel();
         let (fotogramas, recibe_fotogramas) = mpsc::channel::<ScreenOutput>(FRAME_QUEUE_DEPTH);
         let fuente = Arc::clone(&self.capturers);
         let envia = fotogramas;
-        let (perfil, monitor, _) = visto;
+        let (perfil, (monitor, _), _) = visto;
 
         // El reenvio va en su propia tarea y no en el bucle de la sesion. Si
         // estuviera en el bucle, un envio lento por la pista de video dejaria
@@ -1572,6 +1581,70 @@ struct Viva {
 /// Por que termino una sesion: motivo para el historial y texto para la persona.
 type Motivo = (CloseReason, &'static str);
 
+/// Cada cuanto se mira si alguien conecto o quito una pantalla.
+const ENTRE_PANTALLAS: Duration = Duration::from_secs(1);
+
+/// Los monitores que hay ahora, si se puede saber.
+///
+/// En un hilo aparte: mientras Windows recoloca las pantallas puede tardar, y el bucle
+/// de la sesion atiende el raton.
+async fn pantallas_de_ahora(fuente: &Arc<dyn CapturerSource>) -> Option<MonitorLayout> {
+    let fuente = Arc::clone(fuente);
+    tokio::task::spawn_blocking(move || fuente.monitors())
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Mira cada poco que monitores hay, hasta que se suelta lo que devuelve.
+fn vigilar_pantallas(
+    fuente: &Arc<dyn CapturerSource>,
+) -> (mpsc::Receiver<MonitorLayout>, JoinSet<()>) {
+    let (envia, recibe) = mpsc::channel(1);
+    let fuente = Arc::clone(fuente);
+    let mut vigia = JoinSet::new();
+    vigia.spawn(async move {
+        loop {
+            tokio::time::sleep(ENTRE_PANTALLAS).await;
+            if let Some(monitores) = pantallas_de_ahora(&fuente).await
+                && envia.send(monitores).await.is_err()
+            {
+                return;
+            }
+        }
+    });
+    (recibe, vigia)
+}
+
+/// Pone la sesion al dia si cambiaron los monitores, y lo cuenta.
+async fn cambiar_pantallas(
+    peer: &PeerSession,
+    handler: Option<&mut SessionHandler>,
+    permissions: &PermissionSet,
+    monitores: MonitorLayout,
+) {
+    let Some(handler) = handler else { return };
+    if !handler.set_monitors(monitores.clone()) {
+        return;
+    }
+    tracing::info!(
+        cuantas = monitores.len(),
+        se_ve = handler.active_monitor(),
+        "cambiaron las pantallas del equipo"
+    );
+    // El mismo permiso que hace falta para preguntarlas.
+    if permissions.has(Permission::ViewScreen)
+        && let Ok(aviso) = SessionHandler::event(HostEvent::MonitorsChanged { layout: monitores })
+    {
+        responder(peer, &aviso).await;
+    }
+}
+
+/// Que monitor hay que capturar, y desde que cambio de monitores.
+const fn monitor_de(handler: &SessionHandler) -> (u8, u64) {
+    (handler.active_monitor(), handler.monitor_changes())
+}
+
 /// Pide al hilo de captura lo que la sesion haya cambiado por el control.
 ///
 /// Cambiar de calidad o de monitor lo tiene que aplicar el hilo que captura,
@@ -1625,12 +1698,12 @@ struct Bombeo {
     /// Pedirla otra vez con la pantalla en marcha significa "he perdido el
     /// hilo": lo que hace falta es un fotograma completo.
     peticiones: u64,
-    /// Calidad, monitor y escala con la pantalla quieta que el bombeo ya conoce.
+    /// Calidad, monitor (ver [`monitor_de`]) y escala con la pantalla quieta que el bombeo ya conoce.
     ///
     /// Sin esto habria que repetirle la orden en cada vuelta del bucle, y cada
     /// cambio de calidad rehace el codificador y obliga a un fotograma
     /// completo: repetirlo sin motivo se veria como un parpadeo.
-    visto: (QualityProfile, u8, u8),
+    visto: (QualityProfile, (u8, u64), u8),
     /// Ajusta la calidad pedida a lo que cabe por la red.
     adaptar: Adaptation,
 }
@@ -1662,7 +1735,7 @@ impl Bombeo {
         let pedida = handler.quality();
         let calidad = self.adaptar.profile(pedida, red, Instant::now());
         // Lo que se recorta por la red es para que se mueva: quieta, va entera.
-        let ahora = (calidad, handler.active_monitor(), pedida.scale_percent);
+        let ahora = (calidad, monitor_de(handler), pedida.scale_percent);
         if (ahora.0, ahora.2) != (self.visto.0, self.visto.2) {
             tracing::debug!(?red, ?calidad, "cambia la calidad de la pantalla");
             let _ = self
@@ -1670,7 +1743,7 @@ impl Bombeo {
                 .send(ScreenCommand::Quality(calidad, pedida.scale_percent));
         }
         if ahora.1 != self.visto.1 {
-            let _ = self.ordenes.send(ScreenCommand::Monitor(ahora.1));
+            let _ = self.ordenes.send(ScreenCommand::Monitor(ahora.1.0));
         }
         self.visto = ahora;
     }

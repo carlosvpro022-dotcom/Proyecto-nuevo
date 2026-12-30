@@ -94,12 +94,30 @@ export interface Host {
   readonly clavePublicaHex: string;
 }
 
+/** Una pantalla del PC. */
+interface Pantalla {
+  index: number;
+  name: string;
+  is_primary: boolean;
+}
+
+/** Que pantalla del PC se ve, de las que hay. */
+export interface PantallaVista {
+  /** Su nombre, que no cambia aunque se quiten otras. */
+  readonly nombre: string;
+  /** Su posicion en la lista, desde cero. */
+  readonly cual: number;
+  readonly cuantas: number;
+}
+
 /** Lo que una sesion va contando de si misma. */
 export interface Observador {
   /** Un paso que se completo, en lenguaje llano. */
   paso(texto: string): void;
   /** Llego la pista de video. */
   pantalla(flujo: MediaStream): void;
+  /** Se ve otra pantalla del PC, o hay mas o menos que antes. */
+  pantallas(vista: PantallaVista): void;
   /** El PC demostro quien es y se le puede hablar. */
   lista(): void;
   /**
@@ -150,24 +168,33 @@ export class Sesion {
   private sinContestar = 0;
 
   private readonly calidad: Calidad;
+  /** Las pantallas del PC, tal como las conto la ultima vez. */
+  private pantallas: Pantalla[] = [];
+  /** El nombre de la que se quiere ver, o nada para la principal. */
+  private vista: string | null;
+  /** Si la imagen espera a saber que numero tiene la pantalla que se quiere. */
+  private pedirAlSaber = false;
 
   private constructor(
     pc: RTCPeerConnection,
     sig: Senalizacion,
     observador: Observador,
     calidad: Calidad,
+    vista: string | null,
   ) {
     this.pc = pc;
     this.sig = sig;
     this.observador = observador;
     this.calidad = calidad;
+    this.vista = vista;
   }
 
   /**
    * Abre una sesion contra un host y la lleva hasta ver la pantalla.
    *
    * Vuelve en cuanto el PC la acepta; lo demas sigue ocurriendo en segundo
-   * plano hasta que se cierre, y lo cuenta el observador.
+   * plano hasta que se cierre, y lo cuenta el observador. `vista` es el nombre de la
+   * pantalla que se quiere ver.
    */
   static async abrir(
     sig: Senalizacion,
@@ -176,6 +203,7 @@ export class Sesion {
     iceServers: RTCIceServer[],
     observador: Observador,
     calidad: Calidad,
+    vista: string | null,
   ): Promise<Sesion> {
     sig.enviar({
       type: "request_session",
@@ -186,7 +214,7 @@ export class Sesion {
     const aceptada = await sig.esperarTipo("session_accepted");
     const sesionId = String(aceptada["session_id"]);
     const pc = new RTCPeerConnection({ iceServers });
-    const sesion = new Sesion(pc, sig, observador, calidad);
+    const sesion = new Sesion(pc, sig, observador, calidad, vista);
     sesion.enElServidor = sesionId;
     observador.paso(`el PC acepto la sesion ${sesionId.slice(0, 8)}`);
 
@@ -411,7 +439,12 @@ export class Sesion {
       this.observador.paso("se pide la pantalla");
       // Antes que la pantalla: cambiarla despues obligaria a empezar de nuevo.
       this.pedir({ op: "set_quality", profile: CALIDADES[this.calidad] });
-      this.pedir({ op: "start_screen" });
+      this.pedir({ op: "list_monitors" });
+      if (this.vista === null) {
+        this.pedir({ op: "start_screen" });
+      } else {
+        this.pedirAlSaber = true;
+      }
       this.observador.lista();
       this.latido = setInterval(() => this.preguntar(), LATIDO_MS);
     }
@@ -481,8 +514,15 @@ export class Sesion {
       return;
     }
     const carga = sobre.payload;
+    const respuesta = carga?.["response"] as Record<string, unknown> | undefined;
+    if (respuesta?.["result"] === "monitors") {
+      this.recibirPantallas(respuesta["layout"] as Pantalla[]);
+    }
     if (carga?.["channel"] !== "event") {
       return;
+    }
+    if (carga["event"] === "monitors_changed") {
+      this.recibirPantallas(carga["layout"] as Pantalla[]);
     }
     if (carga["event"] === "screen_stopped") {
       this.reanudar(String(carga["reason"]));
@@ -491,6 +531,50 @@ export class Sesion {
       this.terminar(`el PC cerro la sesion: ${String(carga["reason"])}`);
     }
     this.observador.evento?.(carga);
+  }
+
+  /**
+   * El PC conto que pantallas tiene.
+   *
+   * Los numeros se corren al quitar una, asi que se sigue a la que se veia por el
+   * nombre. Si ya no esta, la principal, que es lo mismo que decide el PC.
+   */
+  private recibirPantallas(ahora: Pantalla[]): void {
+    const primera = this.pantallas.length === 0;
+    if (JSON.stringify(ahora) !== JSON.stringify(this.pantallas)) {
+      this.pantallas = ahora;
+      const quedan = ahora.find((p) => p.name === this.vista);
+      const elegida = quedan ?? ahora.find((p) => p.is_primary) ?? ahora[0];
+      if (elegida) {
+        // Tras volver a conectar, el PC no sabe cual se estaba viendo.
+        this.ver(elegida, !primera || quedan !== undefined);
+      }
+    }
+    if (primera && this.pedirAlSaber) {
+      this.pedirAlSaber = false;
+      this.pedir({ op: "start_screen" });
+    }
+  }
+
+  /** Pasa a la siguiente pantalla del PC. */
+  siguientePantalla(): void {
+    const cual = this.pantallas.findIndex((p) => p.name === this.vista);
+    const siguiente = this.pantallas[(cual + 1) % this.pantallas.length];
+    if (siguiente) {
+      this.ver(siguiente, true);
+    }
+  }
+
+  private ver(pantalla: Pantalla, decirlo: boolean): void {
+    this.vista = pantalla.name;
+    if (decirlo) {
+      this.pedir({ op: "select_monitor", index: pantalla.index });
+    }
+    this.observador.pantallas({
+      nombre: pantalla.name,
+      cual: this.pantallas.indexOf(pantalla),
+      cuantas: this.pantallas.length,
+    });
   }
 
   /**

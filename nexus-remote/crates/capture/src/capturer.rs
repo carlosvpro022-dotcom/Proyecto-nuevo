@@ -13,6 +13,8 @@
 //!   pantalla real. **No es captura**; su nombre lo dice para que no se
 //!   confunda con una implementacion terminada.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use nexus_core::Timestamp;
 use nexus_core::monitor::MonitorLayout;
 
@@ -31,6 +33,18 @@ pub trait ScreenCapturer {
     /// [`CaptureError::UnsupportedPlatform`] si el backend no funciona aqui, o
     /// [`CaptureError::System`] si el sistema falla al enumerar.
     fn enumerate_monitors(&self) -> CaptureResult<MonitorLayout>;
+
+    /// Vuelve a mirar que monitores hay.
+    ///
+    /// Los que devuelve [`Self::enumerate_monitors`] son los de la ultima vez que se
+    /// miro. Por omision no hace nada: solo hace falta donde pueden cambiar.
+    ///
+    /// # Errors
+    ///
+    /// [`CaptureError::System`] si el sistema falla al enumerar.
+    fn refresh_monitors(&mut self) -> CaptureResult<()> {
+        Ok(())
+    }
 
     /// Selecciona el monitor a capturar.
     ///
@@ -82,6 +96,8 @@ pub struct SyntheticCapturer {
     layout: MonitorLayout,
     selected: u8,
     counter: u8,
+    /// Los monitores de ahora, si pueden cambiar.
+    live: Option<Arc<Mutex<MonitorLayout>>>,
 }
 
 impl SyntheticCapturer {
@@ -102,6 +118,24 @@ impl SyntheticCapturer {
             layout,
             selected,
             counter: 0,
+            live: None,
+        }
+    }
+
+    /// Igual, sobre unos monitores que se pueden quitar y poner mientras captura.
+    ///
+    /// Imita lo que hace Windows: no se entera del cambio hasta que se le pide mirar
+    /// otra vez, y de un monitor que ya no esta no da un fallo, sino silencio.
+    ///
+    /// # Panics
+    ///
+    /// Si no hay ninguno al crearlo, como [`Self::new`].
+    #[must_use]
+    pub fn following(live: Arc<Mutex<MonitorLayout>>) -> Self {
+        let layout = live.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        Self {
+            live: Some(live),
+            ..Self::new(layout)
         }
     }
 
@@ -121,6 +155,13 @@ impl ScreenCapturer for SyntheticCapturer {
         Ok(self.layout.clone())
     }
 
+    fn refresh_monitors(&mut self) -> CaptureResult<()> {
+        if let Some(live) = &self.live {
+            self.layout = live.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        }
+        Ok(())
+    }
+
     fn select_monitor(&mut self, index: u8) -> CaptureResult<()> {
         if self.layout.get(index).is_none() {
             return Err(CaptureError::UnknownMonitor { index });
@@ -136,6 +177,16 @@ impl ScreenCapturer for SyntheticCapturer {
             .ok_or(CaptureError::UnknownMonitor {
                 index: self.selected,
             })?;
+
+        if let Some(live) = &self.live
+            && !live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .0
+                .contains(monitor)
+        {
+            return Err(CaptureError::WouldBlock);
+        }
 
         // Color plano que cambia en cada fotograma: suficiente para comprobar
         // que los fotogramas llegan y se distinguen entre si.

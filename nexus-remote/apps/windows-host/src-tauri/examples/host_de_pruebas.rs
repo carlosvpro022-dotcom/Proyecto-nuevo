@@ -31,7 +31,7 @@
 //! se le mate.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use nexus_capture::capturer::ScreenCapturer;
@@ -53,7 +53,34 @@ use nexus_windows_host::supervisor::StoreLookup;
 /// Testigo de alta del servidor que se arranca aqui.
 const TESTIGO: &str = "testigo-de-alta-del-host-de-pruebas-del-cliente-web";
 
-/// La pantalla que el host declara y captura.
+/// Las pantallas del equipo. La orden `pantallas` las cambia: `pantallas 1 2`.
+static PANTALLAS: LazyLock<Arc<Mutex<MonitorLayout>>> =
+    LazyLock::new(|| Arc::new(Mutex::new(pantallas("1"))));
+
+/// Las que se digan de las dos que puede haber: la principal y una mas pequena, a su
+/// derecha. Los numeros se dan en orden, como hace Windows.
+fn pantallas(cuales: &str) -> MonitorLayout {
+    let principal = pantalla().0.remove(0);
+    let segunda = MonitorInfo {
+        name: "Pantalla pequena".to_owned(),
+        width: 800,
+        height: 600,
+        origin_x: 1_280,
+        is_primary: false,
+        ..principal.clone()
+    };
+    let elegidas = [("1", principal), ("2", segunda)]
+        .into_iter()
+        .filter(|(n, _)| cuales.split(' ').any(|c| c == *n));
+    MonitorLayout(
+        elegidas
+            .zip(0..)
+            .map(|((_, m), index)| MonitorInfo { index, ..m })
+            .collect(),
+    )
+}
+
+/// La pantalla que el host declara al arrancar.
 fn pantalla() -> MonitorLayout {
     MonitorLayout(vec![MonitorInfo {
         index: 0,
@@ -76,7 +103,14 @@ impl CapturerSource for PantallaSintetica {
         if std::env::var_os("NEXUS_PRUEBAS_TEXTO").is_some() {
             return Ok(Box::new(TextoEnMovimiento::new()));
         }
-        Ok(Box::new(nexus_capture::SyntheticCapturer::new(pantalla())))
+        Ok(Box::new(nexus_capture::SyntheticCapturer::following(
+            Arc::clone(&PANTALLAS),
+        )))
+    }
+
+    fn monitors(&self) -> Option<MonitorLayout> {
+        let ahora = PANTALLAS.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(ahora.clone())
     }
 }
 
@@ -263,6 +297,9 @@ fn atender_ordenes(
                 if let Some(sesion) = *en_curso.lock().unwrap_or_else(PoisonError::into_inner) {
                     corte.cut(sesion);
                 }
+            }
+            ("pantallas", cuales) => {
+                *PANTALLAS.lock().unwrap_or_else(PoisonError::into_inner) = pantallas(cuales);
             }
             ("quieta", _) => QUIETA.store(true, Ordering::Relaxed),
             ("mover", _) => QUIETA.store(false, Ordering::Relaxed),
