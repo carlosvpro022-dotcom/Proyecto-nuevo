@@ -7,6 +7,8 @@ edition = "2024"
 nexus-capture = { version = "0.1.0", path = "../capture" }
 nexus-core = { version = "0.1.0", path = "../core" }
 openh264 = "0.9.9"
+# La misma que usa `openh264`, que no reexporta como cambiar la tasa en marcha.
+openh264-sys2 = "0.9.9"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 

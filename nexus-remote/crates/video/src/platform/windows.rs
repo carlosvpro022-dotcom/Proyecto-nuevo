@@ -42,7 +42,7 @@ use windows::Win32::System::Com::{CoIncrementMTAUsage, CoTaskMemFree};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{GUID, Interface, PWSTR};
 
-use crate::encoder::{EncodedFrame, Encoder};
+use crate::encoder::{ENTRE_COMPLETOS_S, EncodedFrame, Encoder};
 use crate::error::{VideoError, VideoResult};
 use crate::{annexb, color, scale};
 
@@ -161,7 +161,7 @@ impl MediaFoundationEncoder {
             // Un fotograma completo cada pocos segundos, como el otro codificador.
             (
                 &CODECAPI_AVEncMPVGOPSize,
-                VARIANT::from(fps.saturating_mul(4)),
+                VARIANT::from(fps.saturating_mul(ENTRE_COMPLETOS_S)),
             ),
             (&CODECAPI_AVEncVideoMinQP, VARIANT::from(QP_MINIMO)),
         ] {
@@ -385,6 +385,18 @@ impl Encoder for MediaFoundationEncoder {
 
     fn request_keyframe(&mut self) {
         self.force_next = true;
+    }
+
+    fn set_bitrate(&mut self, kbps: u32) -> bool {
+        let valor = VARIANT::from(kbps.saturating_mul(1_000));
+        // SEGURIDAD: identificador y valor viven durante la llamada.
+        unsafe {
+            self.ajustes.SetValue(
+                std::ptr::from_ref(&CODECAPI_AVEncCommonMeanBitRate),
+                &raw const valor,
+            )
+        }
+        .is_ok()
     }
 }
 

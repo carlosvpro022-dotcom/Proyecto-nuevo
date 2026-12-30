@@ -6,7 +6,8 @@ use nexus_core::QualityProfile;
 use crate::encoder::{EncodedFrame, Encoder, OpenH264Encoder};
 use crate::error::{VideoError, VideoResult};
 
-type Respaldo = Box<dyn FnOnce() -> VideoResult<Box<dyn Encoder>> + Send>;
+/// Recibe la tasa que se haya puesto en marcha, si se cambio la del principio.
+type Respaldo = Box<dyn FnOnce(Option<u32>) -> VideoResult<Box<dyn Encoder>> + Send>;
 
 /// Usa un codificador hasta que falla, y entonces sigue con otro.
 ///
@@ -16,6 +17,7 @@ type Respaldo = Box<dyn FnOnce() -> VideoResult<Box<dyn Encoder>> + Send>;
 pub struct FallbackEncoder {
     activo: Box<dyn Encoder>,
     respaldo: Option<Respaldo>,
+    kbps: Option<u32>,
 }
 
 impl std::fmt::Debug for FallbackEncoder {
@@ -23,7 +25,7 @@ impl std::fmt::Debug for FallbackEncoder {
         f.debug_struct("FallbackEncoder")
             .field("activo", &self.activo.name())
             .field("queda_respaldo", &self.respaldo.is_some())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -31,11 +33,12 @@ impl FallbackEncoder {
     /// Empieza con `activo`; `respaldo` solo se prepara si llega a hacer falta.
     pub fn new(
         activo: Box<dyn Encoder>,
-        respaldo: impl FnOnce() -> VideoResult<Box<dyn Encoder>> + Send + 'static,
+        respaldo: impl FnOnce(Option<u32>) -> VideoResult<Box<dyn Encoder>> + Send + 'static,
     ) -> Self {
         Self {
             activo,
             respaldo: Some(Box::new(respaldo)),
+            kbps: None,
         }
     }
 }
@@ -56,12 +59,20 @@ impl Encoder for FallbackEncoder {
         };
         tracing::warn!(codificador = self.activo.name(), %detalle, "falla; se sigue con otro");
         // El nuevo empieza por un fotograma completo: lo pedido no se pierde.
-        self.activo = respaldo()?;
+        self.activo = respaldo(self.kbps)?;
         self.activo.encode(frame)
     }
 
     fn request_keyframe(&mut self) {
         self.activo.request_keyframe();
+    }
+
+    fn set_bitrate(&mut self, kbps: u32) -> bool {
+        let cambiada = self.activo.set_bitrate(kbps);
+        if cambiada {
+            self.kbps = Some(kbps);
+        }
+        cambiada
     }
 }
 
@@ -85,12 +96,20 @@ pub fn best_encoder(
             let profile = *profile;
             return Ok(Box::new(FallbackEncoder::new(
                 Box::new(tarjeta),
-                move || software(width, height, profile),
+                move |kbps| software(width, height, con_tasa(profile, kbps)),
             )));
         }
         Err(motivo) => tracing::info!(%motivo, "codifica el procesador"),
     }
     software(width, height, *profile)
+}
+
+#[cfg(any(windows, test))]
+const fn con_tasa(mut profile: QualityProfile, kbps: Option<u32>) -> QualityProfile {
+    if let Some(kbps) = kbps {
+        profile.target_bitrate_kbps = kbps;
+    }
+    profile
 }
 
 fn software(width: u32, height: u32, profile: QualityProfile) -> VideoResult<Box<dyn Encoder>> {
@@ -114,10 +133,13 @@ mod tests {
             Err(self.0())
         }
         fn request_keyframe(&mut self) {}
+        fn set_bitrate(&mut self, _: u32) -> bool {
+            true
+        }
     }
 
     fn con_respaldo(error: fn() -> VideoError) -> FallbackEncoder {
-        FallbackEncoder::new(Box::new(Roto(error)), || {
+        FallbackEncoder::new(Box::new(Roto(error)), |_| {
             software(64, 64, QualityProfile::from_preset(QualityPreset::Nitido))
         })
     }
@@ -146,6 +168,23 @@ mod tests {
     }
 
     #[test]
+    fn el_respaldo_empieza_con_la_tasa_que_estaba_puesta() {
+        let vista = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let copia = std::sync::Arc::clone(&vista);
+        let mut encoder = FallbackEncoder::new(
+            Box::new(Roto(|| VideoError::Codec("de prueba".to_owned()))),
+            move |kbps| {
+                let perfil = con_tasa(QualityProfile::from_preset(QualityPreset::Nitido), kbps);
+                *copia.lock().expect("sin envenenar") = Some(perfil.target_bitrate_kbps);
+                software(64, 64, perfil)
+            },
+        );
+        assert!(encoder.set_bitrate(900));
+        encoder.encode(&gris()).expect("sigue con el otro");
+        assert_eq!(*vista.lock().expect("sin envenenar"), Some(900));
+    }
+
+    #[test]
     fn una_imagen_de_otro_tamano_no_descarta_la_tarjeta() {
         let mut codificador = con_respaldo(|| VideoError::BadDimensions {
             reason: "otra".into(),
@@ -161,7 +200,7 @@ mod tests {
     fn si_tambien_falla_el_respaldo_se_dice() {
         let mut codificador = FallbackEncoder::new(
             Box::new(Roto(|| VideoError::Codec("sin tarjeta".into()))),
-            || Ok(Box::new(Roto(|| VideoError::Codec("tampoco".into())))),
+            |_| Ok(Box::new(Roto(|| VideoError::Codec("tampoco".into())))),
         );
         for _ in 0..2 {
             assert_eq!(
