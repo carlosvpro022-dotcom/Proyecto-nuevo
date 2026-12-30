@@ -85,6 +85,22 @@
       .zoom {
         display: none;
       }
+      #volviendo {
+        display: none;
+      }
+      .volviendo video {
+        opacity: 0.35;
+      }
+      .volviendo #volviendo {
+        display: block;
+        position: absolute;
+        z-index: 2;
+        padding: 12px 18px;
+        background: var(--panel);
+        border: 1px solid var(--borde);
+        border-radius: 12px;
+        pointer-events: none;
+      }
       .viendo #capa {
         display: block;
         position: absolute;
@@ -246,6 +262,7 @@
         <video id="pantalla" autoplay playsinline muted></video>
         <div id="capa"></div>
         <div id="cursor"></div>
+        <div id="volviendo" role="status">Volviendo a conectar…</div>
         <textarea
           id="teclado"
           aria-label="Teclado del PC"

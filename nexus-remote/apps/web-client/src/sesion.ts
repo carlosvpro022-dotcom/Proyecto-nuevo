@@ -15,7 +15,12 @@
 
 import { bytesAHex } from "./bytes.js";
 import { type Identidad, verificarFirma } from "./identidad.js";
-import { type MensajeDelServidor, PERMISOS_PEDIDOS, type Senalizacion } from "./senalizacion.js";
+import {
+  type MensajeDelServidor,
+  PERMISOS_PEDIDOS,
+  Rechazo,
+  type Senalizacion,
+} from "./senalizacion.js";
 import {
   type DatosDeAtadura,
   huellaCanonica,
@@ -56,6 +61,21 @@ const MAX_REANUDACIONES = 5;
 /** Espera antes de volver a pedir la pantalla. */
 const ESPERA_DE_REANUDACION_MS = 1_000;
 
+/** Lo que se espera a que un canal interrumpido vuelva por si mismo. */
+const GRACIA_MS = 3_000;
+/** Cada cuanto se pregunta algo al PC, para saber que sigue ahi. */
+const LATIDO_MS = 2_000;
+/** Preguntas seguidas sin contestar con las que se da por perdido el camino. */
+const LATIDOS_PERDIDOS = 3;
+/** Lo que puede tardar en llegar lo que paso mientras la pagina estaba parada. */
+const RECIEN_VUELTA_MS = 10_000;
+
+/** Desde cuando esta la pagina a la vista. */
+let alaVistaDesde = -RECIEN_VUELTA_MS;
+document.addEventListener("visibilitychange", () => {
+  alaVistaDesde = performance.now();
+});
+
 /** El PC al que conectarse. */
 export interface Host {
   /** Identificador del PC. */
@@ -76,8 +96,14 @@ export interface Observador {
   paso(texto: string): void;
   /** Llego la pista de video. */
   pantalla(flujo: MediaStream): void;
-  /** La sesion termino, y por que. */
-  fin(motivo: string): void;
+  /** El PC demostro quien es y se le puede hablar. */
+  lista(): void;
+  /**
+   * La sesion termino, y por que.
+   *
+   * `perdida` es que se perdio el camino sin que nadie quisiera acabar.
+   */
+  fin(motivo: string, perdida: boolean): void;
   /** El host conto algo por el canal de control. */
   evento?(evento: Record<string, unknown>): void;
 }
@@ -107,6 +133,14 @@ export class Sesion {
   /** Si la respuesta ya salio. */
   private respondido = false;
 
+  /** Espera a que vuelva un canal interrumpido. */
+  private gracia = 0;
+
+  /** Pregunta al PC cada poco. */
+  private latido = 0;
+  /** Preguntas hechas desde la ultima vez que el PC dijo algo. */
+  private sinContestar = 0;
+
   private readonly calidad: Calidad;
 
   private constructor(
@@ -124,8 +158,8 @@ export class Sesion {
   /**
    * Abre una sesion contra un host y la lleva hasta ver la pantalla.
    *
-   * Vuelve en cuanto la pista de video esta entregada; lo demas sigue
-   * ocurriendo en segundo plano hasta que se cierre.
+   * Vuelve en cuanto el PC la acepta; lo demas sigue ocurriendo en segundo
+   * plano hasta que se cierre, y lo cuenta el observador.
    */
   static async abrir(
     sig: Senalizacion,
@@ -135,9 +169,6 @@ export class Sesion {
     observador: Observador,
     calidad: Calidad,
   ): Promise<Sesion> {
-    const pc = new RTCPeerConnection({ iceServers });
-    const sesion = new Sesion(pc, sig, observador, calidad);
-
     sig.enviar({
       type: "request_session",
       host_id: host.id,
@@ -146,6 +177,8 @@ export class Sesion {
     observador.paso("esperando al PC; si pide aceptar la sesion, hagalo alli");
     const aceptada = await sig.esperarTipo("session_accepted");
     const sesionId = String(aceptada["session_id"]);
+    const pc = new RTCPeerConnection({ iceServers });
+    const sesion = new Sesion(pc, sig, observador, calidad);
     sesion.enElServidor = sesionId;
     observador.paso(`el PC acepto la sesion ${sesionId.slice(0, 8)}`);
 
@@ -168,15 +201,22 @@ export class Sesion {
       }
     };
     pc.onconnectionstatechange = () => {
+      clearTimeout(sesion.gracia);
+      const perder = (): void => sesion.terminar("se perdio la conexion con el PC", true);
       if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-        sesion.terminar("se perdio la conexion con el PC");
+        perder();
       } else if (pc.connectionState === "disconnected") {
-        observador.paso("la conexion con el PC se interrumpio; puede volver sola");
+        observador.paso("la conexion con el PC se interrumpio");
+        // Por si solo tardaria medio minuto en darse por perdido.
+        sesion.gracia = setTimeout(perder, GRACIA_MS);
       }
     };
 
     sesion.atender(sesionId, identidad, host).catch((error: unknown) => {
-      sesion.terminar(error instanceof Error ? error.message : String(error));
+      sesion.terminar(
+        error instanceof Error ? error.message : String(error),
+        !(error instanceof Rechazo),
+      );
     });
     return sesion;
   }
@@ -218,7 +258,7 @@ export class Sesion {
       };
       // Es por donde se nota enseguida que el PC cerro, aunque no haya servidor
       // que lo cuente.
-      canal.onclose = () => this.terminar("el PC cerro la sesion");
+      canal.onclose = () => this.terminar("el PC cerro la sesion", this.sinNoticias());
     } else if (canal.label === CANAL_ENTRADA) {
       this.entrada = canal;
     }
@@ -279,7 +319,10 @@ export class Sesion {
             this.observador.paso("el PC perdio el servidor; la sesion sigue");
             break;
           }
-          this.terminar("el PC se desconecto");
+          this.terminar(
+            "el PC se desconecto",
+            mensaje["link_lost"] === true || this.sinNoticias(),
+          );
           return;
         // El servidor explica por que rechaza algo. Ignorarlo deja fallos
         // invisibles: la sesion parece seguir y en realidad le falta una pieza.
@@ -359,7 +402,30 @@ export class Sesion {
       // Antes que la pantalla: cambiarla despues obligaria a empezar de nuevo.
       this.pedir({ op: "set_quality", profile: CALIDADES[this.calidad] });
       this.pedir({ op: "start_screen" });
+      this.observador.lista();
+      this.latido = setInterval(() => this.preguntar(), LATIDO_MS);
     }
+  }
+
+  /**
+   * Comprueba que el PC sigue recibiendo **y** contestando.
+   *
+   * No basta con lo que dice el navegador. Al cambiar de red, lo que sale de aqui
+   * llega al PC desde la direccion nueva y el contesta a los sondeos, asi que el
+   * navegador se cree conectado; pero la imagen sigue yendo a la direccion vieja
+   * hasta que el PC se rinde, medio minuto despues.
+   */
+  private preguntar(): void {
+    if (document.visibilityState === "hidden") {
+      this.sinContestar = 0;
+      return;
+    }
+    if (this.sinContestar >= LATIDOS_PERDIDOS) {
+      this.terminar("el PC dejo de contestar", true);
+      return;
+    }
+    this.sinContestar += 1;
+    this.pedir({ op: "list_monitors" });
   }
 
   /** Si ya se puede hablar con el PC: comprobado y con canal. */
@@ -372,16 +438,32 @@ export class Sesion {
     return this.lista() && this.pc.connectionState === "connected";
   }
 
+  /**
+   * Si el PC pudo cerrar solo por no saber nada de aqui.
+   *
+   * Cuando alguien corta alli, el PC lo explica antes. Un cierre sin explicacion
+   * con el canal sano se toma igual por una decision suya. Pero un telefono para la
+   * pagina al cambiar de aplicacion, y entonces el PC cierra porque no le contestan.
+   */
+  private sinNoticias(): boolean {
+    return (
+      this.pc.connectionState !== "connected" ||
+      document.visibilityState === "hidden" ||
+      performance.now() - alaVistaDesde < RECIEN_VUELTA_MS
+    );
+  }
+
   /** Acaba la sesion por algo que paso, y lo cuenta. */
-  terminar(motivo: string): void {
+  terminar(motivo: string, perdida = false): void {
     if (!this.acabada) {
       this.cerrar();
-      this.observador.fin(motivo);
+      this.observador.fin(motivo, perdida);
     }
   }
 
   /** Atiende lo que llega por el canal de control. */
   private recibirControl(texto: string): void {
+    this.sinContestar = 0;
     let sobre: { payload?: Record<string, unknown> };
     try {
       sobre = JSON.parse(texto) as { payload?: Record<string, unknown> };
@@ -503,6 +585,8 @@ export class Sesion {
   /** Cierra la sesion. */
   cerrar(): void {
     this.acabada = true;
+    clearTimeout(this.gracia);
+    clearInterval(this.latido);
     if (this.enElServidor) {
       // Cortar el enlace sin mas ya no significa irse: hay que decirlo.
       this.sig.enviar({ type: "bye", session_id: this.enElServidor });

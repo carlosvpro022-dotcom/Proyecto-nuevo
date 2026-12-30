@@ -77,7 +77,7 @@ una red móvil real y TURN. Windows Server no es su PC.
 | **Reiniciar y apagar** | Ya estaban escritos antes de excluirlos. Exigen aprobarlo en el PC. Falta decidir si se retiran |
 | **Teléfono robado y desbloqueado** | Puede entrar hasta que se revoque. Lo resuelve Face ID, en la fase 6 |
 | **Corte sin despedida** | Si el teléfono desaparece sin cerrar, el PC tarda hasta 30 s en liberarse para **otro** dispositivo. El mismo puede volver a entrar enseguida |
-| **Cambiar de WiFi a datos** | Hay que volver a conectar (P-10, fase 5) |
+| **Cambiar de WiFi a datos** | Había que volver a conectar. Desde el 30/12/2026 vuelve solo ([ADR-0020](architecture/ADR-0020-volver-solo-tras-un-corte.md)) |
 | **Emparejar uno nuevo** | Un atacante podría ocupar los 16 sitios de desconocidos e impedirlo mientras dure. Los ya emparejados no lo notan |
 | **Repositorio público** (P-21) | No contiene secretos. Pasarlo a privado limita los minutos gratuitos de GitHub |
 | **Rama `claude/sonda-windows`** | Solo sirvió para probar en Windows. Se puede borrar |

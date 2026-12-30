@@ -300,13 +300,13 @@ impl SessionHandler {
     fn dispatch(&mut self, request: ControlRequest) -> HostResult<Option<String>> {
         match request {
             ControlRequest::Input { event } => self.handle_input(&event),
-            ControlRequest::ListMonitors => {
-                self.applied = self.applied.saturating_add(1);
-                self.respond(ControlResponse::Monitors {
+            // No cuenta como orden: no cambia nada, y quien mira la pantalla la usa
+            // cada poco para saber si este equipo sigue ahi.
+            ControlRequest::ListMonitors => self
+                .respond(ControlResponse::Monitors {
                     layout: self.monitors.clone(),
                 })
-                .map(Some)
-            }
+                .map(Some),
             // El permiso ya se comprobo arriba, para todas por igual.
             ControlRequest::StartScreen => {
                 self.screen_requests = self.screen_requests.saturating_add(1);

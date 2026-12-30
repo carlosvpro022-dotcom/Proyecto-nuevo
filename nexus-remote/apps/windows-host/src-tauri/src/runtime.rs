@@ -308,6 +308,12 @@ pub struct HostRuntime {
     ice: Option<IceConfiguration>,
     /// Una sesion pedida mientras se servia otra a la que sustituye.
     siguiente: Option<Peticion>,
+    /// A quien se le corto la sesion en este equipo sin que pudiera enterarse.
+    ///
+    /// Un dispositivo que pierde la red vuelve solo. Si entretanto una persona
+    /// corto la sesion, su primera peticion no puede valer: la hace el
+    /// dispositivo por su cuenta, y desharia lo que la persona decidio.
+    cortada: Option<DeviceId>,
     /// Se pone a `true` al dejar de atender.
     ///
     /// La sesion en curso no se abandona sin mas: se entera por aqui y se
@@ -347,6 +353,7 @@ impl HostRuntime {
             pairings: JoinSet::new(),
             ice: None,
             siguiente: None,
+            cortada: None,
             stopping: watch::Sender::new(false),
         }
     }
@@ -435,7 +442,14 @@ impl HostRuntime {
         let mut parar = self.stopping.subscribe();
         loop {
             if let Some(peticion) = self.siguiente.take() {
-                self.on_session_requested(sig, peticion).await;
+                let quien = peticion.controller.id;
+                if self.cortada.take_if(|cortada| *cortada == quien).is_some() {
+                    let motivo =
+                        "una persona corto la sesion en el PC; vuelva a conectar si hace falta";
+                    self.reject(sig, peticion.session_id, quien, motivo).await;
+                } else {
+                    self.on_session_requested(sig, peticion).await;
+                }
                 continue;
             }
             let noticia = tokio::select! {
@@ -791,6 +805,7 @@ impl HostRuntime {
         let retirada = retirada(Arc::clone(&self.lookup), trato, cambios.clone());
 
         let corte = self.cut.clone();
+        let mut cortada = false;
 
         let resultado = tokio::select! {
             biased;
@@ -799,10 +814,15 @@ impl HostRuntime {
             }
             motivo = retirada => Ok(motivo),
             () = corte.requested(session_id) => {
+                cortada = true;
                 Ok((CloseReason::HostPolicy, "la corto una persona en este equipo"))
             }
             resultado = self.conducir(sig, &mut viva, trato, cambios) => resultado,
         };
+
+        if cortada && !viva.estado.con_camino {
+            self.cortada = Some(trato.controller.id);
+        }
 
         let motivo = resultado.unwrap_or_else(|error| {
             tracing::error!(%error, "la sesion se cierra por un fallo");
@@ -1309,9 +1329,12 @@ impl HostRuntime {
             PeerEvent::ChannelClosed { label } if label == CONTROL_CHANNEL => {
                 return Some((CloseReason::PeerClosed, "el otro extremo cerro la sesion"));
             }
+            PeerEvent::Phase(LinkPhase::Connected) => estado.con_camino = true,
             // Puede volver sola. Mientras tanto, una tecla que se quedo pulsada
             // seguiria escribiendo sin nadie que la suelte.
             PeerEvent::Phase(LinkPhase::Disconnected) => {
+                tracing::info!("el otro extremo no contesta");
+                estado.con_camino = false;
                 if let Some(handler) = handler.as_mut() {
                     handler.release_inputs();
                 }
@@ -1884,6 +1907,8 @@ struct SessionState {
     /// Deja de saberlo en cuanto se corta cualquiera de los dos enlaces. La
     /// sesion puede seguir, pero hablarle de ella ya no tiene sentido.
     en_el_servidor: bool,
+    /// Si ahora mismo hay camino hasta el otro extremo.
+    con_camino: bool,
 }
 
 impl SessionState {
@@ -1899,6 +1924,7 @@ impl SessionState {
             keyframe_wanted: false,
             red: None,
             en_el_servidor: true,
+            con_camino: false,
         }
     }
 

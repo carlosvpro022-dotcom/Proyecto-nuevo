@@ -28,6 +28,9 @@ export interface Aceptado {
   readonly iceServers: RTCIceServer[];
 }
 
+/** Lo que se espera a que se abra el socket. */
+const PLAZO_DE_ABRIR_MS = 10_000;
+
 /** Desvio de reloj que el servidor tolera, en milisegundos. */
 const TOLERANCIA_DE_RELOJ_MS = 30_000;
 
@@ -42,8 +45,19 @@ export const PERMISOS_PEDIDOS = [
   "system_info",
 ];
 
-/** El servidor o el PC dijeron que no. Volver a intentarlo no cambia nada. */
-export class Rechazo extends Error {}
+/** Lo que el servidor dice cuando el PC todavia no ha vuelto, por ejemplo. */
+const PASAJEROS = ["host_unavailable", "peer_gone", "peer_overloaded"];
+
+/** El servidor o el PC dijeron que no. */
+export class Rechazo extends Error {
+  /** Si dentro de un momento podria ser que si. */
+  readonly pasajero: boolean;
+
+  constructor(motivo: string, codigo = "") {
+    super(motivo);
+    this.pasajero = PASAJEROS.includes(codigo);
+  }
+}
 
 /** Conexion con el servidor de senalizacion. */
 export class Senalizacion {
@@ -62,6 +76,8 @@ export class Senalizacion {
     rechazar: (error: Error) => void;
   } | null = null;
   private cerrado: Error | null = null;
+  /** Anota que ya no va a llegar nada, y se lo dice a quien espere. */
+  private readonly acabar: (motivo: string) => void;
 
   private constructor(socket: WebSocket) {
     this.socket = socket;
@@ -84,8 +100,8 @@ export class Senalizacion {
         this.cola.push(mensaje);
       }
     };
-    const terminar = (motivo: string) => {
-      this.cerrado = new Error(motivo);
+    this.acabar = (motivo) => {
+      this.cerrado ??= new Error(motivo);
       if (this.esperando) {
         const { rechazar } = this.esperando;
         this.esperando = null;
@@ -94,16 +110,28 @@ export class Senalizacion {
     };
     socket.onclose = (evento) => {
       const detalle = evento.reason ? `: ${evento.reason}` : "";
-      terminar(`el servidor cerro la conexion (codigo ${evento.code}${detalle})`);
+      this.acabar(`el servidor cerro la conexion (codigo ${evento.code}${detalle})`);
     };
   }
 
-  /** Abre el socket. */
-  static abrir(url: string): Promise<Senalizacion> {
+  /** Abre el socket, o se rinde pasado el plazo. */
+  static abrir(url: string, plazoMs = PLAZO_DE_ABRIR_MS): Promise<Senalizacion> {
     return new Promise((resolver, rechazar) => {
       const socket = new WebSocket(url);
-      socket.onopen = () => resolver(new Senalizacion(socket));
-      socket.onerror = () => rechazar(new Error(`no se pudo conectar a ${url}`));
+      const fallar = (): void => {
+        clearTimeout(reloj);
+        rechazar(new Error(`no se pudo conectar a ${url}`));
+      };
+      // Con la red recien cambiada, un socket puede quedarse mudo mas de un minuto.
+      const reloj = setTimeout(() => {
+        socket.close();
+        fallar();
+      }, plazoMs);
+      socket.onopen = () => {
+        clearTimeout(reloj);
+        resolver(new Senalizacion(socket));
+      };
+      socket.onerror = fallar;
     });
   }
 
@@ -141,7 +169,11 @@ export class Senalizacion {
       // El servidor explica por que antes de cerrar. Ignorarlo dejaria la
       // pagina esperando para siempre un mensaje que ya no va a llegar.
       if (mensaje.type === "error") {
-        throw new Rechazo(`el servidor rechazo el mensaje: ${String(mensaje["code"])} (${String(mensaje["message"])})`);
+        const codigo = String(mensaje["code"]);
+        throw new Rechazo(
+          `el servidor rechazo el mensaje: ${codigo} (${String(mensaje["message"])})`,
+          codigo,
+        );
       }
       if (mensaje.type === "auth_rejected") {
         const reintento = mensaje["retry_after_secs"];
@@ -168,8 +200,9 @@ export class Senalizacion {
     }
   }
 
-  /** Cierra la conexion. */
-  cerrar(): void {
+  /** Cierra la conexion. Quien esperase algo se entera ya, sin aguardar a la red. */
+  cerrar(motivo = "se cerro la conexion con el servidor"): void {
+    this.acabar(motivo);
     this.socket.close();
   }
 
@@ -205,7 +238,7 @@ export class Senalizacion {
     const marca = Date.now();
     const desvio = Math.abs(Number(reto["server_time"]) - marca);
     if (desvio > TOLERANCIA_DE_RELOJ_MS) {
-      throw new Error(
+      throw new Rechazo(
         `el reloj de este dispositivo esta ${Math.round(desvio / 1000)} s desviado del ` +
           "servidor; pongalo en hora o el servidor rechazara la firma",
       );

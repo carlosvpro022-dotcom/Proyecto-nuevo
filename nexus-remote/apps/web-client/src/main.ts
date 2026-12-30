@@ -5,10 +5,11 @@
 // la muestra. Los pasos se van escribiendo en la pagina para que, cuando algo
 // falle, se vea **donde** fallo.
 
+import { Conexion } from "./conexion.js";
 import { conectarEntrada } from "./entrada.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
 import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
-import { type Calidad, type Host, Sesion } from "./sesion.js";
+import type { Calidad, Host } from "./sesion.js";
 
 /** Lo que la pagina expone para poder comprobarla desde fuera. */
 interface Expuesto {
@@ -97,14 +98,8 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     throw new Error("falta la clave publica del PC, o no tiene 64 caracteres hexadecimales");
   }
 
-  paso(`conectando a ${servidor}`);
-  const sig = await Senalizacion.abrir(servidor);
-  paso("socket abierto; autenticando");
-
-  const aceptado = await sig.autenticar(identidad, nombreDelDispositivo());
-  paso(`autenticado; ${aceptado.iceServers.length} servidor(es) ICE`);
-
-  const sesion = await Sesion.abrir(sig, identidad, host, aceptado.iceServers, {
+  const nombre = nombreDelDispositivo();
+  const conexion = new Conexion(identidad, servidor, host, calidadElegida(), nombre, {
     paso: (texto) => paso(texto),
     pantalla: (flujo) => {
       video.srcObject = flujo;
@@ -112,6 +107,9 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       document.body.classList.add("viendo");
       tarjeta.style.display = "none";
       expuesto.pantallaViva = true;
+      for (const boton of [verTeclado, desconectar]) {
+        boton.hidden = false;
+      }
       void video.play().catch(() => {
         // Cerrar la sesion tambien interrumpe el arranque del video. Avisar de
         // eso taparia el motivo de verdad, que puede ser que el PC no era el PC.
@@ -120,15 +118,21 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
         }
       });
     },
+    volviendo: () => {
+      // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
+      document.body.classList.add("volviendo");
+      expuesto.pantallaViva = false;
+    },
+    conectado: () => document.body.classList.remove("volviendo"),
     fin: (motivo) => {
       limpiar?.();
       paso(motivo, true);
     },
-  }, calidadElegida());
+  });
 
-  alIrse = () => sesion.terminar("se dejo la pagina");
-  expuesto.fotogramas = () => sesion.fotogramasDecodificados();
-  expuesto.diagnostico = () => sesion.diagnostico();
+  alIrse = () => conexion.terminar("se dejo la pagina");
+  expuesto.fotogramas = () => conexion.fotogramas();
+  expuesto.diagnostico = () => conexion.diagnostico();
   let ampliada = 1;
   let ritmo = "";
   let vistos = 0;
@@ -144,18 +148,18 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     elemento("capa"),
     elemento("cursor"),
     teclado,
-    (evento) => sesion.enviarEntrada(evento),
+    (evento) => conexion.enviarEntrada(evento),
     (veces) => {
       ampliada = veces;
-      if (ritmo) {
+      if (ritmo && expuesto.pantallaViva) {
         contar();
       }
     },
   );
   const reloj = setInterval(() => {
-    void sesion.fotogramasDecodificados().then((total) => {
+    void conexion.fotogramas().then((total) => {
       const ahora = performance.now();
-      if (limpiar && video.videoWidth) {
+      if (limpiar && expuesto.pantallaViva && video.videoWidth) {
         const porSegundo = Math.round(((total - vistos) * 1000) / (ahora - desde));
         ritmo = `${Math.max(0, porSegundo)} fps`;
         contar();
@@ -166,19 +170,16 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   }, ENTRE_RITMOS_MS);
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
-  for (const boton of [verTeclado, desconectar]) {
-    boton.hidden = false;
-  }
-  limpiar = () => {
+  const limpiarEsta = (): void => {
     limpiar = null;
     alIrse = null;
     clearInterval(reloj);
     ritmo = "";
     entrada.soltar();
-    sesion.cerrar();
+    conexion.cerrar();
     video.srcObject = null;
     video.classList.remove("viva");
-    document.body.classList.remove("viendo");
+    document.body.classList.remove("viendo", "volviendo");
     tarjeta.style.display = "";
     botonConectar.disabled = false;
     expuesto.pantallaViva = false;
@@ -186,6 +187,17 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       boton.hidden = true;
     }
   };
+  limpiar = limpiarEsta;
+  try {
+    await conexion.abrir();
+  } catch (error) {
+    // Si se pulso Desconectar, ya se limpio y se conto.
+    if (limpiar === limpiarEsta) {
+      limpiar();
+      throw error;
+    }
+    return;
+  }
   recordar(servidor, host);
 }
 

@@ -566,6 +566,53 @@ async fn cortar_desde_el_panel_acaba_la_sesion_y_deja_volver_a_entrar() {
     host.parar().await;
 }
 
+/// Un dispositivo que pierde la red vuelve solo. Lo que una persona corto
+/// mientras tanto no puede reabrirse sin que nadie lo pida.
+#[tokio::test(flavor = "multi_thread")]
+async fn cortar_a_quien_no_se_puede_enterar_le_niega_la_vuelta_una_vez() {
+    let server = TestServer::start().await;
+    let ipad = Device::controller("iPad");
+    let mut host =
+        HostDeProducto::arrancar(&server, vec![emparejado(&ipad, PermissionSet::standard())]).await;
+    let mut cliente = Cliente::conectar(&server, ipad).await;
+
+    // Aceptada, y sin camino todavia: no hay por donde explicarle nada.
+    let session_id = cliente.pedir(host.id(), PermissionSet::standard()).await;
+    host.corte.cut(session_id);
+    assert_eq!(fin_de(&mut host, session_id).await, CloseReason::HostPolicy);
+    while !matches!(
+        cliente.sig.recv_timeout(STEP_TIMEOUT).await,
+        Ok(ServerToClient::PeerGone { .. })
+    ) {}
+
+    cliente
+        .sig
+        .send(ClientToServer::RequestSession {
+            host_id: host.id(),
+            requested_permissions: PermissionSet::standard(),
+        })
+        .await
+        .expect("vuelve solo");
+    let motivo = loop {
+        match cliente
+            .sig
+            .recv_timeout(STEP_TIMEOUT)
+            .await
+            .expect("contesta")
+        {
+            ServerToClient::SessionRejected { reason, .. } => break reason,
+            ServerToClient::SessionAccepted { .. } => panic!("no deberia volver a entrar solo"),
+            _ => {}
+        }
+    };
+    assert!(motivo.contains("una persona corto"), "{motivo}");
+
+    // Quien lo pide a proposito, entra.
+    let otra = cliente.abrir(host.id(), PermissionSet::standard()).await;
+    otra.peer.close().await.expect("cierra");
+    host.parar().await;
+}
+
 /// Salta los avisos que no interesan hasta uno que si.
 async fn hasta(host: &mut HostDeProducto, mut es: impl FnMut(&RuntimeEvent) -> bool) {
     loop {

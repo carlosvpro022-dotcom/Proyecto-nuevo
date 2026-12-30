@@ -513,7 +513,7 @@ usted prefiere.
 | **2. Preparar** | Prueba mínima en Windows de lo dudoso; núcleo a crate propio; canal local. **Sin cambios visibles** | D2 | — |
 | **3. Servicio** | Núcleo, Supervisor, agente de usuario, Entrada como servicio, instalador, migración, desinstalador | Su PC para la prueba final | P-06 en parte, P-19 |
 | **4. Sin nadie delante** | Agente seguro: bloqueo, después inicio de sesión, después UAC, **por separado** | Reiniciar su PC de verdad | P-06. P-07 deja de aplicar: energía excluida |
-| **5. Conectividad** | IPv6, diagnóstico de CGNAT, camino visible, reconexión al cambiar de red | Probar con datos móviles | P-10 |
+| **5. Conectividad** | IPv6, diagnóstico de CGNAT, camino visible, ~~reconexión al cambiar de red~~ (hecha) | Probar con datos móviles | P-10, hecho |
 | **6. iOS nativo** | Clave P-256, Face ID, conectar, pantalla, ratón y teclado; después archivos, portapapeles y revocar | D5, iPhone y iPad | P-15 |
 | **7. Fluidez y audio** | Vídeo rápido, calidad adaptable, ratón sin esperas, monitores, audio | Medir en su PC | P-08 (adelantado y hecho), 09, 11, 13 |
 

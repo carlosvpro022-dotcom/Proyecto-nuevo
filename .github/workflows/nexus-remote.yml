@@ -315,3 +315,13 @@ jobs:
         run: |
           navegador=$(node -p "require('playwright').chromium.executablePath()")
           sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-red-lenta.sh "$navegador"
+      - name: Cambiar de red y volver a la pagina
+        run: |
+          navegador=$(node -p "require('playwright').chromium.executablePath()")
+          fallo=0
+          for caso in cambios pausa; do
+            sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-cambio-de-red.sh "$navegador" "$caso" > "$caso.txt" 2>&1 &
+          done
+          for tarea in $(jobs -p); do wait "$tarea" || fallo=1; done
+          cat cambios.txt pausa.txt
+          exit "$fallo"

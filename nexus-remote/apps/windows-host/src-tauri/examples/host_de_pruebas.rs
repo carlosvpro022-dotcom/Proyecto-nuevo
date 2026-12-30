@@ -15,10 +15,12 @@
 //! llama a lo mismo que llaman los botones:
 //!
 //! ```text
-//! emparejar              abre la ventana (responde ENLACE <url>)
+//! emparejar [desatendido] abre la ventana (responde ENLACE <url>)
 //! autorizar <huella>     la huella completa coincide
 //! no-coincide            rechaza y cierra la ventana
 //! aceptar / rechazar     contesta a la sesion que este llamando
+//! cortar                 corta la sesion en curso
+//! revocar                retira la autorizacion a todos los dispositivos
 //! ```
 //!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
@@ -35,13 +37,14 @@ use nexus_capture::error::CaptureError;
 use nexus_capture::frame::{Frame, PixelFormat};
 use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
-use nexus_core::{DeviceId, PermissionSet, Timestamp};
+use nexus_core::{DeviceId, PermissionSet, SessionId, Timestamp};
 use nexus_input::{InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
 use nexus_windows_host::HostService;
+use nexus_windows_host::cut::SessionCut;
 use nexus_windows_host::door::SessionDoor;
-use nexus_windows_host::runtime::{HostRuntime, InjectorSource, RuntimeConfig};
+use nexus_windows_host::runtime::{HostRuntime, InjectorSource, RuntimeConfig, RuntimeEvent};
 use nexus_windows_host::screen::CapturerSource;
 use nexus_windows_host::supervisor::StoreLookup;
 
@@ -216,14 +219,19 @@ async fn ensenar(servicio: Servicio, puerta: SessionDoor) {
 }
 
 /// Hace lo que en el producto haria una persona en el panel.
-fn atender_ordenes(servicio: &Servicio, puerta: &SessionDoor) {
+fn atender_ordenes(
+    servicio: &Servicio,
+    puerta: &SessionDoor,
+    corte: &SessionCut,
+    en_curso: &Mutex<Option<SessionId>>,
+) {
     for linea in std::io::stdin().lines().map_while(Result::ok) {
         let ahora = Timestamp::now();
         let mut host = servicio.lock().unwrap_or_else(PoisonError::into_inner);
         match linea.split_once(' ').unwrap_or((&linea, "")) {
-            ("emparejar", _) => {
+            ("emparejar", modo) => {
                 let enlace = host
-                    .open_pairing(PermissionSet::standard(), false, ahora)
+                    .open_pairing(PermissionSet::standard(), modo == "desatendido", ahora)
                     .and_then(|_| host.pairing_link(ahora));
                 match enlace {
                     Ok(enlace) => println!("ENLACE {enlace}"),
@@ -241,6 +249,18 @@ fn atender_ordenes(servicio: &Servicio, puerta: &SessionDoor) {
             ("aceptar" | "rechazar", _) => {
                 if let Some(quien) = puerta.caller(ahora) {
                     puerta.answer(quien.session_id, linea == "aceptar", ahora);
+                }
+            }
+            ("cortar", _) => {
+                if let Some(sesion) = *en_curso.lock().unwrap_or_else(PoisonError::into_inner) {
+                    corte.cut(sesion);
+                }
+            }
+            ("revocar", _) => {
+                for dispositivo in host.list_devices().unwrap_or_default() {
+                    if let Err(error) = host.revoke_device(dispositivo.info.id, ahora) {
+                        eprintln!("[ordenes] {error}");
+                    }
                 }
             }
             otra => eprintln!("[ordenes] no entiendo {otra:?}"),
@@ -287,16 +307,22 @@ async fn main() {
     let servicio: Servicio = Arc::new(Mutex::new(service));
     let registro = Arc::new(StoreLookup::new(Arc::clone(&servicio)));
     let puerta = SessionDoor::new();
+    let corte = SessionCut::new();
+    let en_curso = Arc::new(Mutex::new(None));
 
     tokio::spawn(ensenar(Arc::clone(&servicio), puerta.clone()));
     {
         let (servicio, puerta) = (Arc::clone(&servicio), puerta.clone());
-        std::thread::spawn(move || atender_ordenes(&servicio, &puerta));
+        let (corte, en_curso) = (corte.clone(), Arc::clone(&en_curso));
+        std::thread::spawn(move || atender_ordenes(&servicio, &puerta, &corte, &en_curso));
     }
 
     let (eventos, mut recibe) = tokio::sync::mpsc::channel(64);
     tokio::spawn(async move {
         while let Some(evento) = recibe.recv().await {
+            if let RuntimeEvent::SessionStarted { session_id, .. } = evento {
+                *en_curso.lock().unwrap_or_else(PoisonError::into_inner) = Some(session_id);
+            }
             eprintln!("[host] {evento:?}");
         }
     });
@@ -327,7 +353,8 @@ async fn main() {
     )
     .with_capturers(Arc::new(PantallaSintetica))
     .with_pairing(registro)
-    .with_door(puerta);
+    .with_door(puerta)
+    .with_cut(corte);
 
     // Una linea, para que quien lo arranque sepa a donde conectarse.
     println!(

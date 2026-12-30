@@ -66,4 +66,4 @@ segundo y recuperarse antes de 40 s.
 - Al bajar de golpe todavía hay una pausa de alrededor de un segundo.
 - Si la pantalla se queda quieta justo después de moverse con poca red, la última imagen
   sigue borrosa hasta que algo cambie. Está pendiente.
-- Cambiar de red (de Wi-Fi a datos) sigue cortando la sesión: es P-10, otra cosa.
+- Cambiar de red (de Wi-Fi a datos) es otra cosa: [ADR-0020](ADR-0020-volver-solo-tras-un-corte.md).
