@@ -58,7 +58,8 @@ máquinas con Windows real, no el PC del propietario.
 | **El cliente web en un iPhone o iPad** | Solo se ha usado en Chromium y Edge |
 | **Conexión desde fuera de casa** | Se ha comprobado entre dos redes simuladas, por camino directo. Falta el router real, DuckDNS, Let's Encrypt y una red móvil |
 | **Relay TURN** | Nunca se ha ejecutado. No es obligatorio |
-| **Varios monitores, y pantallas de 1080p o más** | Sin probar |
+| **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. La imagen va a **12 por segundo** (P-08, fase 7) |
+| **Varios monitores** | Sin probar |
 
 ### Todavía no existe
 
