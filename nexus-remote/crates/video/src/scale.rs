@@ -86,39 +86,22 @@ pub fn prepare(frame: &Frame, scale_percent: u8) -> VideoResult<Bgra> {
     let (ancho, alto) = target_size(frame.width, frame.height, scale_percent);
     let mut data = vec![0_u8; ancho * alto * 4];
 
-    for y in 0..alto {
-        // Franja de filas de origen que cae en esta fila de destino.
-        let y0 = y * origen_alto / alto;
-        let y1 = (((y + 1) * origen_alto).div_ceil(alto))
-            .min(origen_alto)
-            .max(y0 + 1);
-
-        for x in 0..ancho {
-            let x0 = x * origen_ancho / ancho;
-            let x1 = (((x + 1) * origen_ancho).div_ceil(ancho))
-                .min(origen_ancho)
-                .max(x0 + 1);
-
-            let (mut b, mut g, mut r) = (0_u32, 0_u32, 0_u32);
-            let mut cuenta = 0_u32;
-            for sy in y0..y1 {
-                let fila = sy * frame.stride;
-                for sx in x0..x1 {
-                    let p = fila + sx * 4;
-                    b += u32::from(frame.data[p]);
-                    g += u32::from(frame.data[p + 1]);
-                    r += u32::from(frame.data[p + 2]);
-                    cuenta += 1;
-                }
-            }
-
-            let destino = (y * ancho + x) * 4;
-            let (c0, c2) = if intercambiar { (r, b) } else { (b, r) };
-            data[destino] = (c0 / cuenta) as u8;
-            data[destino + 1] = (g / cuenta) as u8;
-            data[destino + 2] = (c2 / cuenta) as u8;
-            data[destino + 3] = 255;
+    if (ancho, alto) == (origen_ancho, origen_alto) {
+        for (fila, destino) in frame
+            .data
+            .chunks(frame.stride)
+            .zip(data.chunks_exact_mut(ancho * 4))
+        {
+            destino.copy_from_slice(&fila[..ancho * 4]);
         }
+    } else {
+        reducir(frame, (ancho, alto), &mut data);
+    }
+    for pixel in data.as_chunks_mut::<4>().0 {
+        if intercambiar {
+            pixel.swap(0, 2);
+        }
+        pixel[3] = 255;
     }
 
     Ok(Bgra {
@@ -126,6 +109,63 @@ pub fn prepare(frame: &Frame, scale_percent: u8) -> VideoResult<Bgra> {
         height: alto,
         data,
     })
+}
+
+/// Que pixeles de origen caen en cada uno de destino, en un eje.
+fn tramos(origen: usize, destino: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    (0..destino).map(move |i| {
+        let desde = i * origen / destino;
+        let hasta = ((i + 1) * origen).div_ceil(destino).min(origen);
+        desde..hasta.max(desde + 1)
+    })
+}
+
+/// Bits de precision del inverso con el que se divide.
+const PRECISION: u32 = 40;
+
+/// Promedia los pixeles que caen en cada destino.
+///
+/// Suma primero las filas y despues los pixeles vecinos, en lugar de recorrer un
+/// cuadrado por pixel: el resultado es el mismo y el compilador puede sumar una
+/// fila entera de varios en varios. Dividir es lo mas lento de todo, y solo hay
+/// unos pocos divisores distintos, asi que se multiplica por su inverso. Con
+/// [`PRECISION`] bits es exacto para cualquier cuadrado de hasta 65 000 pixeles;
+/// el mayor posible, al 1 %, es de unos 10 000.
+fn reducir(frame: &Frame, (ancho, alto): (usize, usize), data: &mut [u8]) {
+    let origen_ancho = frame.width as usize;
+    let columnas: Vec<_> = tramos(origen_ancho, ancho).collect();
+    let mut suma = vec![0_u32; origen_ancho * 4];
+
+    let filas = tramos(frame.height as usize, alto);
+    for (filas, destino) in filas.zip(data.chunks_exact_mut(ancho * 4)) {
+        let cuantas = filas.len();
+        suma.fill(0);
+        for y in filas {
+            let fila = &frame.data[y * frame.stride..][..origen_ancho * 4];
+            for (total, valor) in suma.iter_mut().zip(fila) {
+                *total += u32::from(*valor);
+            }
+        }
+
+        let (pixeles, _) = suma.as_chunks::<4>();
+        let (mut divisor, mut inverso) = (0, 0);
+        for (columna, salida) in columnas.iter().zip(destino.as_chunks_mut::<4>().0) {
+            let cuenta = cuantas * columna.len();
+            if cuenta != divisor {
+                divisor = cuenta;
+                inverso = (1_u64 << PRECISION).div_ceil(cuenta as u64);
+            }
+            let mut total = [0_u32; 4];
+            for pixel in &pixeles[columna.clone()] {
+                for (t, valor) in total.iter_mut().zip(pixel) {
+                    *t += valor;
+                }
+            }
+            for (byte, t) in salida.iter_mut().zip(total) {
+                *byte = ((u64::from(t) * inverso) >> PRECISION) as u8;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +248,50 @@ mod tests {
                 100,
                 "un damero a la mitad tiene que dar gris, no negro ni blanco"
             );
+        }
+    }
+
+    /// La definicion, escrita sin prisa: la media de cada cuadrado, canal a canal.
+    fn despacio(f: &Frame, (ancho, alto): (usize, usize)) -> Vec<u8> {
+        let (w, h) = (f.width as usize, f.height as usize);
+        let mut salida = Vec::with_capacity(ancho * alto * 4);
+        for y in 0..alto {
+            for x in 0..ancho {
+                let filas = y * h / alto..((y + 1) * h).div_ceil(alto).min(h);
+                let columnas = x * w / ancho..((x + 1) * w).div_ceil(ancho).min(w);
+                let media = |canal: usize| {
+                    let total: usize = filas
+                        .clone()
+                        .flat_map(|sy| columnas.clone().map(move |sx| sy * f.stride + sx * 4))
+                        .map(|p| usize::from(f.data[p + canal]))
+                        .sum();
+                    (total / (filas.len() * columnas.len())) as u8
+                };
+                salida.extend([media(0), media(1), media(2), 255]);
+            }
+        }
+        salida
+    }
+
+    #[test]
+    fn reducir_deprisa_da_exactamente_la_media() {
+        // El camino rapido suma por filas y divide multiplicando por el inverso.
+        // Un redondeo distinto en un solo pixel aqui se nota.
+        let ruido = |x: u32, y: u32| {
+            let n = (x * 7_919 + y * 104_729 + 13).wrapping_mul(2_654_435_761);
+            n.to_be_bytes()
+        };
+        for (w, h) in [(101, 77), (64, 48), (37, 5), (4, 90)] {
+            for relleno in [0, 28] {
+                let f = frame(w, h, relleno, ruido);
+                for escala in [1, 25, 33, 50, 60, 85, 99, 100] {
+                    let salida = prepare(&f, escala).expect("prepara");
+                    assert!(
+                        salida.data == despacio(&f, (salida.width, salida.height)),
+                        "{w}x{h} con {relleno} de relleno al {escala} %"
+                    );
+                }
+            }
         }
     }
 

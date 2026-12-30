@@ -209,8 +209,10 @@ impl Encoder for OpenH264Encoder {
             self.encoder.force_intra_frame();
         }
 
+        // `from_bgra8_source` y no `from_rgb_source`: esta ultima pregunta pixel a
+        // pixel en coma flotante y tarda veinte veces mas.
         let yuv =
-            YUVBuffer::from_rgb_source(BgraSliceU8::new(&bgra.data, (bgra.width, bgra.height)));
+            YUVBuffer::from_bgra8_source(BgraSliceU8::new(&bgra.data, (bgra.width, bgra.height)));
         let salida = self
             .encoder
             .encode(&yuv)
@@ -362,6 +364,29 @@ mod tests {
             "la imagen decodificada tiene que parecerse a la original; \
              diferencia media por canal: {error:.1}"
         );
+    }
+
+    #[test]
+    fn convertir_el_color_deprisa_no_cambia_los_colores() {
+        // La conversion rapida va de varios pixeles en varios y termina aparte los
+        // que sobran: se prueban anchos que no son multiplos de nada.
+        for (ancho, alto) in [(2, 2), (6, 4), (14, 2), (34, 6), (66, 10), (322, 8)] {
+            let imagen: Vec<u8> = (0..ancho * alto * 4_usize)
+                .map(|i| (i * 197 + i / 7 * 31) as u8)
+                .collect();
+            let fuente = || BgraSliceU8::new(&imagen, (ancho, alto));
+            let deprisa = YUVBuffer::from_bgra8_source(fuente());
+            let despacio = YUVBuffer::from_rgb_source(fuente());
+            for (a, b) in [
+                (deprisa.y(), despacio.y()),
+                (deprisa.u(), despacio.u()),
+                (deprisa.v(), despacio.v()),
+            ] {
+                assert_eq!(a.len(), b.len());
+                let peor = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(peor <= Some(2), "{ancho}x{alto}: {peor:?} de 255");
+            }
+        }
     }
 
     #[test]
