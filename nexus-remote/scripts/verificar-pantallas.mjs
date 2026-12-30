@@ -29,10 +29,14 @@ const comprobar = (bien, texto) => {
   if (!bien) fallos.push(texto);
 };
 
+/** Si la pagina ya es otra version: la misma, con el programa en otro archivo. */
+let actualizada = false;
 const servidor = createServer(async (peticion, respuesta) => {
   const ruta = (peticion.url ?? '/').split('?')[0];
   try {
-    const cuerpo = await readFile(join(DIST, ruta === '/' ? 'index.html' : ruta));
+    const programa = /index-[\w-]+\.js/.exec(await readFile(join(DIST, 'index.html'), 'utf8'))[0];
+    let cuerpo = await readFile(join(DIST, ruta === '/' ? 'index.html' : ruta.replace('index-otra.js', programa)));
+    if (ruta === '/' && actualizada) cuerpo = String(cuerpo).replace(programa, 'index-otra.js');
     const tipo = { '.html': 'text/html', '.js': 'text/javascript' }[extname(ruta) || '.html'];
     respuesta.writeHead(200, { 'content-type': tipo ?? 'application/octet-stream' }).end(cuerpo);
   } catch {
@@ -102,7 +106,7 @@ try {
     };
   });
   const se_ve = (ancho, texto, tope) => hasta(async () => {
-    const e = await estado();
+    const e = await estado().catch(() => ({}));
     return e.ancho === ancho && e.boton === texto;
   }, tope);
   const capturas = process.argv[2];
@@ -178,6 +182,16 @@ try {
   comprobar(pasa !== null, `se pasa sola a la que queda en ${pasa} ms`);
   comprobar(await se_mueve(), 'la imagen sigue');
   await toque(0, 1280, 720);
+
+  console.log('Se actualiza el PC con la pagina abierta');
+  const programa = () => page.evaluate(() => document.querySelector('script[src]').src.split('/').pop());
+  actualizada = true;
+  host.kill('SIGSTOP');
+  await hasta(async () => (await estado()).ancho === 0, 20_000);
+  host.kill('SIGCONT');
+  const nueva = await hasta(async () => await programa().catch(() => '') === 'index-otra.js', 25_000);
+  comprobar(nueva !== null, 'al volver sola, carga la version nueva');
+  comprobar(await se_ve(1280, '', 20_000) !== null, 'y sigue conectada sin tocar nada');
   comprobar(errores.length === 0, `sin errores en la pagina ${errores.join('; ')}`);
 } finally {
   await navegador.close();

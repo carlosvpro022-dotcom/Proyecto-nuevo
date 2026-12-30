@@ -137,7 +137,19 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       document.body.classList.add("volviendo");
       expuesto.pantallaViva = false;
     },
-    conectado: () => document.body.classList.remove("volviendo"),
+    conectado: () => {
+      const volvia = document.body.classList.contains("volviendo");
+      document.body.classList.remove("volviendo");
+      // Al actualizar el PC se corta la sesion, y al volver sola seguiria con la
+      // pagina de antes. Se mira despues de volver, para no hacer esperar a nadie.
+      if (volvia) {
+        void hayOtraVersion().then((otra) => {
+          if (otra && expuesto.pantallaViva) {
+            recargar(servidor, host);
+          }
+        });
+      }
+    },
     fin: (motivo) => {
       limpiar?.();
       paso(motivo, true);
@@ -327,6 +339,14 @@ async function hayOtraVersion(): Promise<boolean> {
   }
 }
 
+/** Pasa a la version nueva de la pagina, y sigue conectando. */
+function recargar(servidor: string, host: Host): void {
+  paso("hay una version nueva de esta pagina; se recarga");
+  recordar(servidor, host);
+  sessionStorage.setItem(CONECTANDO, "si");
+  location.reload();
+}
+
 async function arrancar(): Promise<void> {
   if (!window.isSecureContext) {
     paso("esta pagina necesita HTTPS: sin contexto seguro no hay claves ni WebRTC", true);
@@ -375,10 +395,7 @@ async function arrancar(): Promise<void> {
         // volveria a pedir permiso.
         history.replaceState(null, "", location.pathname + location.search);
       } else if (!recienCargada && (await hayOtraVersion())) {
-        paso("hay una version nueva de esta pagina; se recarga");
-        recordar(servidor, host);
-        sessionStorage.setItem(CONECTANDO, "si");
-        location.reload();
+        recargar(servidor, host);
         return;
       }
       await conectar(identidad, servidor, host);
