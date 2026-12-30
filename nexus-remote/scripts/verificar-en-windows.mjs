@@ -168,7 +168,7 @@ try {
   });
   // Dos puntos en los que el cursor real cae fuera de la imagen: dentro de ella, la
   // pagina veria moverse el raton y lo volveria a mandar, porque es el mismo equipo.
-  for (const [fx, fy] of [[0.75, 0.6], [0.1, 0.4]]) {
+  for (const [fx, fy] of [[0.95, 0.6], [0.03, 0.4]]) {
     await page.mouse.move(caja.x + caja.width * fx, caja.y + caja.height * fy);
     const cerca = await hasta(() => {
       const c = cursor();
