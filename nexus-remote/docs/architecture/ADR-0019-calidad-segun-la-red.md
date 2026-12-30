@@ -20,6 +20,11 @@ cola o se perdía: medido a 1 Mbps, la imagen se congelaba por completo.
    lo anterior; y con cola se captura menos.
 4. **La tasa se cambia sin empezar de nuevo**, porque cada fotograma completo cuesta, con
    poca red, casi un segundo de imagen parada.
+5. **Lo que no se mueve se ve entero y nítido** (`windows-host/screen.rs`). Al pararse la
+   pantalla se repite la misma imagen hasta dos segundos: el codificador gasta en detalle
+   lo que ya no gasta en movimiento. Y si iba reducida, al segundo se envía a tamaño
+   entero. Vuelve al reducido cuando lo que se mueve no cabe; un cursor que parpadea o
+   unas letras no cuentan.
 
 El protocolo no cambia: se usa `allow_adaptive_downscale`, que ya existía. El cliente web
 la activa siempre; la elección «Fluida» o «Nítida» sigue siendo el máximo.
@@ -61,9 +66,24 @@ desde que se pinta en el PC hasta que se ve.
 Los números cambian algo de una vez a otra. La prueba exige menos de 400 ms, 10 por
 segundo y recuperarse antes de 40 s.
 
+Texto quieto con la red a 1 Mbps, contraste medio de los bordes en Chromium: 4788, y 952
+sin el punto 5 (a 5 Mbps, 5650). Tarda unos 2 s.
+
+En la tarjeta del propietario, a 2560×1440 y con texto pasando por páginas o desplazándose,
+error medio por punto al pararse y a los 2,5 s:
+
+| Tasa | Páginas | Desplazar |
+|---|---|---|
+| 18 Mbps | 3,3 → 1,4 | 1,5 → 1,3 |
+| 4 Mbps | 10,2 → 5,6 | 10,1 → 3,3 |
+| 2,2 Mbps | 18,3 → 11,0 | 16,1 → 7,9 |
+
+También se midió pedir un fotograma completo, que al principio la empeora, y multiplicar
+la tasa por cuatro, que afina antes pero llena la línea y retrasa lo siguiente.
+
 ## Consecuencias
 
 - Al bajar de golpe todavía hay una pausa de alrededor de un segundo.
-- Si la pantalla se queda quieta justo después de moverse con poca red, la última imagen
-  sigue borrosa hasta que algo cambie. Está pendiente.
+- Mientras pasa la imagen entera (uno o dos segundos a 1 Mbps), un cambio pequeño espera
+  a que termine. Uno grande no: la sustituye.
 - Cambiar de red (de Wi-Fi a datos) es otra cosa: [ADR-0020](ADR-0020-volver-solo-tras-un-corte.md).

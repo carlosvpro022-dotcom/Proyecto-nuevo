@@ -20,6 +20,11 @@
 //! codificador se lo salto para no pasarse de tasa. Por eso se guarda la ultima
 //! captura y se vuelve a codificar mientras quede algo pendiente.
 //!
+//! **Que lo quieto se vea nitido.** Con poca red, lo que se mueve sale borroso. Al
+//! parar, se repite la misma imagen un momento: el codificador gasta en detalle lo
+//! que ya no gasta en movimiento, sin pasarse de la tasa. Y si se enviaba reducida,
+//! va a tamano entero hasta que vuelva a moverse mas de lo que cabe.
+//!
 //! **Cuando rendirse.** Un fallo de captura suelto es normal: ocurre al
 //! cambiar la resolucion, al bloquear la sesion o al entrar un juego a
 //! pantalla completa. Cortar la sesion por uno seria aparatoso. Pero fallar
@@ -61,6 +66,32 @@ const ESPERA_TRAS_FALLO: Duration = Duration::from_millis(100);
 /// congestion que los perdio. Lo pedido no se olvida: se atiende al cumplirse.
 const ENTRE_COMPLETOS: Duration = Duration::from_millis(300);
 
+/// Lo que tiene que llevar quieta la pantalla para empezar a afinar la imagen.
+///
+/// Mas que lo que separa dos imagenes de un video: si no, cada una saldria dos veces.
+const QUIETA: Duration = Duration::from_millis(100);
+
+/// Cuanto se sigue repitiendo la imagen desde la ultima vez que llevo algo.
+///
+/// Tras mucho movimiento, la tarjeta grafica compensa lo que se paso de tasa con un
+/// segundo o mas de repeticiones vacias antes de empezar a dar detalle.
+const AFINAR: Duration = Duration::from_secs(2);
+
+/// Lo que tiene que llevar sin moverse nada grande para enviarla a tamano entero.
+///
+/// Mas que [`QUIETA`]: con poca red esa imagen tarda mas de un segundo en pasar, y no
+/// conviene mandarla en cada pausa de quien esta desplazando una pagina.
+const ASENTADA: Duration = Duration::from_secs(1);
+
+/// Cuanta linea puede deber lo que se mueve antes de volver al tamano reducido.
+const DEUDA: Duration = Duration::from_millis(250);
+
+/// A partir de cuantos bytes se considera que un fotograma lleva algo.
+///
+/// Un cursor que parpadea pesa menos, y no merece repetir nada. Una imagen ya
+/// afinada pesa menos de veinte.
+const LLEVA_ALGO: usize = 2_000;
+
 /// Lo que produce una vuelta del bombeo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pumped {
@@ -73,6 +104,17 @@ pub enum Pumped {
         /// Motivo, para el registro y para el otro extremo.
         detail: String,
     },
+}
+
+/// Si la pantalla se mueve, y cuanto pesa lo que se mueve.
+#[derive(Debug)]
+struct Movimiento {
+    /// Si se da por quieta y se ensena a tamano entero. Ver [`ASENTADA`].
+    asentada: bool,
+    /// Cuando cambio por ultima vez algo grande.
+    ultimo: Timestamp,
+    /// Bytes de mas que lleva enviados lo que se mueve, y cuando se conto.
+    deuda: (u64, Timestamp),
 }
 
 /// Captura la pantalla, la codifica y la entrega lista para enviar.
@@ -94,6 +136,17 @@ pub struct ScreenPump {
     ultimo_completo: Option<Timestamp>,
     /// Lo que ocupo, en bytes.
     peso_del_completo: usize,
+    /// Cuando cambio la pantalla por ultima vez.
+    ultimo_cambio: Timestamp,
+    /// Cuando acaba de pasar por la red el ultimo fotograma que llevaba algo, mas o
+    /// menos. Ver [`AFINAR`].
+    ultimo_con_algo: Option<Timestamp>,
+    /// Escala a la que se ensena lo que no se mueve.
+    escala_quieta: u8,
+    /// Si la pantalla se mueve o no.
+    movimiento: Movimiento,
+    /// Si el codificador acaba de rehacerse: lo siguiente pesa sin que nada se mueva.
+    recien_hecho: bool,
     /// Fotogramas entregados desde que empezo.
     delivered: u64,
 }
@@ -141,6 +194,15 @@ impl ScreenPump {
             completo_pedido: false,
             ultimo_completo: None,
             peso_del_completo: 0,
+            ultimo_cambio: Timestamp(0),
+            ultimo_con_algo: None,
+            escala_quieta: profile.scale_percent,
+            movimiento: Movimiento {
+                asentada: false,
+                ultimo: Timestamp(0),
+                deuda: (0, Timestamp(0)),
+            },
+            recien_hecho: true,
             delivered: 0,
         })
     }
@@ -167,6 +229,7 @@ impl ScreenPump {
             Ok(frame) => {
                 self.falla_desde = None;
                 self.ultima = Some(frame);
+                self.ultimo_cambio = now;
                 self.pendiente = true;
             }
             // La pantalla no ha cambiado. Es lo normal y lo deseable.
@@ -181,11 +244,66 @@ impl ScreenPump {
             self.encoder.request_keyframe();
             self.pendiente = self.ultima.is_some();
         }
-        if !self.pendiente {
+        if !self.movimiento.asentada
+            && self.ultima.is_some()
+            && now.abs_diff(self.movimiento.ultimo) >= ASENTADA
+        {
+            self.asentar(true, now);
+        }
+        if !self.pendiente && !self.se_puede_afinar(now) {
             return Pumped::Nothing;
         }
         self.pacer.record_capture(now);
         self.codificar(now)
+    }
+
+    /// Si repetir la ultima captura todavia puede mejorar lo que se ve.
+    fn se_puede_afinar(&self, now: Timestamp) -> bool {
+        self.ultima.is_some()
+            && now.abs_diff(self.ultimo_cambio) >= QUIETA
+            && self
+                .ultimo_con_algo
+                .is_some_and(|antes| now >= antes && now.abs_diff(antes) < AFINAR)
+    }
+
+    /// Lo que tarda en pasar por la red algo de ese peso.
+    fn en_pasar(&self, bytes: usize) -> Duration {
+        let kbps = u64::from(self.profile.target_bitrate_kbps.max(1));
+        Duration::from_millis(bytes as u64 * 8 / kbps)
+    }
+
+    /// Pasa a ensenar la pantalla como quieta, o como en movimiento.
+    ///
+    /// Si no se puede, se sigue como estaba y se vuelve a intentar mas tarde.
+    fn asentar(&mut self, asentada: bool, now: Timestamp) {
+        self.movimiento.ultimo = now;
+        self.movimiento.deuda = (0, now);
+        if let Err(error) = self.ajustar(self.profile, self.escala_quieta, asentada) {
+            tracing::warn!(%error, asentada, "no se pudo cambiar el tamano de la imagen");
+        }
+    }
+
+    /// Apunta lo que pesa un cambio de la pantalla, y dice si no cabe asi.
+    ///
+    /// Un cursor que parpadea o unas letras no cuentan: cada vuelta al tamano
+    /// reducido cuesta un fotograma completo.
+    fn no_cabe(&mut self, bytes: usize, now: Timestamp) -> bool {
+        if bytes < LLEVA_ALGO {
+            return false;
+        }
+        let por_ms = u64::from(self.profile.target_bitrate_kbps) / 8;
+        let (debia, antes) = self.movimiento.deuda;
+        let pasado = u64::try_from(now.abs_diff(antes).as_millis()).unwrap_or(u64::MAX);
+        let debe = debia.saturating_sub(pasado.saturating_mul(por_ms)) + bytes as u64;
+        self.movimiento.deuda = (debe, now);
+        if !self.movimiento.asentada {
+            self.movimiento.ultimo = now;
+        }
+        // Si reducirla no cambia nada ahora, mejor darla ya por movida: asi, si la red
+        // baja mientras se mueve, se reduce en el acto.
+        self.movimiento.asentada
+            && (self.en_uso() == self.profile
+                || debe > por_ms * u64::try_from(DEUDA.as_millis()).unwrap_or(u64::MAX))
     }
 
     /// Si hay que atender ya la peticion de un fotograma completo.
@@ -193,9 +311,7 @@ impl ScreenPump {
     /// Con poca red, el anterior puede estar todavia de camino. Mandar otro antes de
     /// que haya tenido tiempo de llegar solo retrasaria a los dos.
     fn toca_completo(&self, now: Timestamp) -> bool {
-        let kbps = u64::from(self.profile.target_bitrate_kbps.max(1));
-        let en_llegar = Duration::from_millis(self.peso_del_completo as u64 * 8 / kbps);
-        let espera = ENTRE_COMPLETOS.max(en_llegar * 2);
+        let espera = ENTRE_COMPLETOS.max(self.en_pasar(self.peso_del_completo) * 2);
         self.completo_pedido
             && self
                 .ultimo_completo
@@ -232,7 +348,8 @@ impl ScreenPump {
                     alto = frame.height,
                     "la pantalla cambio de tamano"
                 );
-                best_encoder(frame.width, frame.height, &self.profile).and_then(|mut nuevo| {
+                self.recien_hecho = true;
+                best_encoder(frame.width, frame.height, &self.en_uso()).and_then(|mut nuevo| {
                     let salida = nuevo.encode(frame);
                     self.encoder = nuevo;
                     salida
@@ -243,11 +360,28 @@ impl ScreenPump {
 
         match resultado {
             Ok(Some(codificado)) => {
+                let peso = codificado.data.len();
+                let se_movio = self.pendiente && !self.recien_hecho && !self.completo_pedido;
+                if se_movio && self.no_cabe(peso, now) {
+                    let reducida = self.en_uso() != self.profile;
+                    self.asentar(false, now);
+                    if reducida && !self.movimiento.asentada {
+                        // Este no se envia: el siguiente es completo y no lo necesita.
+                        return self.codificar(now);
+                    }
+                }
                 self.pendiente = false;
+                self.recien_hecho = false;
                 if codificado.keyframe {
                     self.completo_pedido = false;
                     self.ultimo_completo = Some(now);
-                    self.peso_del_completo = codificado.data.len();
+                    self.peso_del_completo = peso;
+                }
+                if peso >= LLEVA_ALGO {
+                    // Repetir mientras uno grande pasa solo haria cola, y con cola no se
+                    // captura: si algo se moviera, tardaria en verse.
+                    let cola = self.en_pasar(peso).saturating_sub(DEUDA);
+                    self.ultimo_con_algo = Some(now.saturating_add(cola));
                 }
                 self.delivered = self.delivered.saturating_add(1);
                 Pumped::Frame(codificado)
@@ -262,7 +396,19 @@ impl ScreenPump {
         }
     }
 
-    /// Cambia el perfil de calidad.
+    /// La calidad con la que se esta codificando ahora mismo.
+    fn en_uso(&self) -> QualityProfile {
+        QualityProfile {
+            scale_percent: if self.movimiento.asentada {
+                self.escala_quieta
+            } else {
+                self.profile.scale_percent
+            },
+            ..self.profile
+        }
+    }
+
+    /// Cambia el perfil de calidad, y la escala para cuando nada se mueva.
     ///
     /// Si solo cambia la tasa, se le dice al codificador y sigue. Si no, se rehace:
     /// el tamano y el ritmo son parte de como se preparo. Entonces el siguiente
@@ -274,25 +420,50 @@ impl ScreenPump {
     /// [`CaptureError::System`] si el codificador no se puede rehacer; en ese
     /// caso se **mantiene** el que habia, que es mejor que quedarse sin
     /// ninguno.
-    pub fn set_quality(&mut self, profile: &QualityProfile) -> Result<(), CaptureError> {
+    pub fn set_quality(
+        &mut self,
+        profile: &QualityProfile,
+        still_scale: u8,
+    ) -> Result<(), CaptureError> {
+        self.ajustar(*profile, still_scale, self.movimiento.asentada)
+    }
+
+    fn ajustar(
+        &mut self,
+        profile: QualityProfile,
+        escala_quieta: u8,
+        asentada: bool,
+    ) -> Result<(), CaptureError> {
+        let antes = (self.profile, self.escala_quieta, self.movimiento.asentada);
+        let en_uso = self.en_uso();
+        (self.profile, self.escala_quieta, self.movimiento.asentada) =
+            (profile, escala_quieta, asentada);
+        let nuevo = self.en_uso();
         let solo_la_tasa = QualityProfile {
-            target_bitrate_kbps: profile.target_bitrate_kbps,
-            ..self.profile
-        } == *profile;
-        if solo_la_tasa && self.encoder.set_bitrate(profile.target_bitrate_kbps) {
-            self.profile = *profile;
+            target_bitrate_kbps: nuevo.target_bitrate_kbps,
+            ..en_uso
+        } == nuevo;
+        if nuevo == en_uso || (solo_la_tasa && self.encoder.set_bitrate(nuevo.target_bitrate_kbps))
+        {
             return Ok(());
         }
 
-        let layout = self.capturer.enumerate_monitors()?;
-        let (width, height) = size_of(&layout, self.monitor)?;
-
-        let encoder = best_encoder(width, height, profile)
-            .map_err(|e| CaptureError::System(e.to_string()))?;
-
-        self.encoder = encoder;
-        self.pacer.set_target_fps(profile.target_fps);
-        self.profile = *profile;
+        let encoder = self
+            .capturer
+            .enumerate_monitors()
+            .and_then(|layout| size_of(&layout, self.monitor))
+            .and_then(|(width, height)| {
+                best_encoder(width, height, &nuevo).map_err(|e| CaptureError::System(e.to_string()))
+            });
+        match encoder {
+            Ok(encoder) => self.encoder = encoder,
+            Err(error) => {
+                (self.profile, self.escala_quieta, self.movimiento.asentada) = antes;
+                return Err(error);
+            }
+        }
+        self.pacer.set_target_fps(nuevo.target_fps);
+        self.recien_hecho = true;
         // Que se vea ya, aunque la pantalla no se mueva.
         self.pendiente = self.ultima.is_some();
         Ok(())
@@ -311,7 +482,7 @@ impl ScreenPump {
 
         // El codificador primero: si falla, no se ha cambiado de monitor y la
         // sesion sigue viendo lo que veia.
-        let encoder = best_encoder(width, height, &self.profile)
+        let encoder = best_encoder(width, height, &self.en_uso())
             .map_err(|e| CaptureError::System(e.to_string()))?;
         self.capturer.select_monitor(index)?;
 
@@ -321,6 +492,8 @@ impl ScreenPump {
         // lo que ya no se quiere ver.
         self.ultima = None;
         self.pendiente = false;
+        self.ultimo_con_algo = None;
+        self.recien_hecho = true;
         Ok(())
     }
 
@@ -353,8 +526,8 @@ const ESPERA_MINIMA: Duration = Duration::from_millis(2);
 /// Ordenes que la sesion puede dar al bombeo mientras corre.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScreenCommand {
-    /// Cambiar el perfil de calidad.
-    Quality(QualityProfile),
+    /// Cambiar el perfil de calidad, y la escala para cuando nada se mueva.
+    Quality(QualityProfile, u8),
     /// Cambiar el monitor que se captura.
     Monitor(u8),
     /// Enviar un fotograma completo en la siguiente vuelta.
@@ -422,7 +595,7 @@ impl ScreenPump {
     /// los dos casos el bombeo sigue capturando lo que capturaba.
     pub fn apply(&mut self, command: &ScreenCommand) -> Result<(), CaptureError> {
         match command {
-            ScreenCommand::Quality(profile) => self.set_quality(profile),
+            ScreenCommand::Quality(profile, quieta) => self.set_quality(profile, *quieta),
             ScreenCommand::Monitor(index) => self.select_monitor(*index),
             ScreenCommand::Keyframe => {
                 self.request_keyframe();
@@ -959,7 +1132,7 @@ mod tests {
             Respuesta::SinCambios,
         ));
         pump.tick(instante(1));
-        pump.set_quality(&QualityProfile::from_preset(QualityPreset::Fluido))
+        pump.set_quality(&QualityProfile::from_preset(QualityPreset::Fluido), 60)
             .expect("cambia la calidad");
         let Pumped::Frame(f) = pump.tick(instante(2)) else {
             panic!("la calidad nueva tiene que verse sin tocar el PC");
@@ -1024,6 +1197,151 @@ mod tests {
         assert_eq!(pump.tick(instante(4)), Pumped::Nothing);
     }
 
+    /// Codificador que da fotogramas del tamano que se le diga, y vacios despues.
+    struct DePeso(Vec<usize>);
+
+    impl Encoder for DePeso {
+        fn set_bitrate(&mut self, _: u32) -> bool {
+            true
+        }
+
+        fn name(&self) -> &'static str {
+            "de peso"
+        }
+
+        fn encode(&mut self, frame: &Frame) -> nexus_video::VideoResult<Option<EncodedFrame>> {
+            let peso = if self.0.is_empty() {
+                18
+            } else {
+                self.0.remove(0)
+            };
+            Ok(Some(EncodedFrame {
+                data: vec![1; peso],
+                keyframe: false,
+                width: frame.width as usize,
+                height: frame.height as usize,
+            }))
+        }
+
+        fn request_keyframe(&mut self) {}
+    }
+
+    /// Los milisegundos en los que sale algo en los diez segundos que siguen a una
+    /// unica captura, con un codificador que da esos tamanos.
+    fn salidas_tras_una_captura(pesos: &[usize]) -> Vec<u64> {
+        let mut pump = bombeo(Guionizado::nuevo(
+            vec![Respuesta::Pantalla],
+            Respuesta::SinCambios,
+        ));
+        pump.encoder = Box::new(DePeso(pesos.to_vec()));
+        (0..10_000)
+            .step_by(5)
+            .filter(|ms| matches!(pump.tick(Timestamp(1_000_000 + ms)), Pumped::Frame(_)))
+            .collect()
+    }
+
+    #[test]
+    fn al_pararse_la_pantalla_la_imagen_se_afina_y_luego_no_se_envia_nada() {
+        let salidas = salidas_tras_una_captura(&[90_000, 18, 18, 40_000]);
+        assert_eq!(salidas[0], 0);
+        assert!(salidas[1] >= 100, "un video a 24 no debe salir dos veces");
+        assert!(salidas.len() > 20, "tiene que dar tiempo a que mejore");
+        let ultima = *salidas.last().expect("hay");
+        assert!(
+            (2_000..3_000).contains(&ultima),
+            "lo ultimo salio a los {ultima} ms"
+        );
+    }
+
+    #[test]
+    fn un_cambio_pequeno_no_se_repite() {
+        // El cursor de un texto parpadea dos veces por segundo: repetir la pantalla
+        // entera cada vez seria no parar nunca.
+        assert_eq!(salidas_tras_una_captura(&[300]), [0]);
+    }
+
+    #[test]
+    fn quieta_va_entera_y_solo_se_reduce_si_lo_que_se_mueve_no_cabe() {
+        let capturer = Guionizado::nuevo(vec![Respuesta::Pantalla], Respuesta::SinCambios);
+        let mut pump = bombeo(capturer.clone());
+        let con_poca_red = QualityProfile {
+            target_bitrate_kbps: 1_000,
+            scale_percent: 60,
+            ..perfil()
+        };
+        pump.set_quality(&con_poca_red, 100).expect("cambia");
+        let mut ahora = 0;
+        let mut anchos = |pump: &mut ScreenPump, ms: u64| {
+            let desde = ahora;
+            ahora += ms;
+            (desde..ahora)
+                .step_by(5)
+                .filter_map(|t| match pump.tick(Timestamp(t)) {
+                    Pumped::Frame(f) => Some((f.width, f.keyframe)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let cambia = || {
+            capturer
+                .guion
+                .lock()
+                .expect("sano")
+                .push(Respuesta::Pantalla);
+        };
+
+        assert_eq!(anchos(&mut pump, 900), [(192, true)]);
+        assert_eq!(anchos(&mut pump, 900), [(320, true)], "quieta, entera");
+
+        cambia();
+        pump.encoder = Box::new(DePeso(vec![300]));
+        assert_eq!(anchos(&mut pump, 900), [(320, false)], "eso cabe de sobra");
+
+        // Que la red cambie no se nota: ya se esta viendo entera.
+        let peor = QualityProfile {
+            scale_percent: 50,
+            ..con_poca_red
+        };
+        pump.set_quality(&peor, 100).expect("cambia");
+        assert_eq!(anchos(&mut pump, 900), []);
+
+        cambia();
+        pump.encoder = Box::new(DePeso(vec![200_000]));
+        assert_eq!(
+            anchos(&mut pump, 900),
+            [(160, true)],
+            "lo que no cabe no se envia: sale ya reducida"
+        );
+        assert_eq!(anchos(&mut pump, 900), [(320, true)]);
+    }
+
+    #[test]
+    fn si_la_red_baja_mientras_se_mueve_se_reduce_en_el_acto() {
+        let capturer = Guionizado::nuevo(vec![Respuesta::Pantalla], Respuesta::SinCambios);
+        let mut pump = bombeo(capturer.clone());
+        for ms in (0..3_000).step_by(5) {
+            pump.tick(Timestamp(ms));
+        }
+        // Cabe de sobra, pero ya no esta quieta.
+        capturer
+            .guion
+            .lock()
+            .expect("sano")
+            .push(Respuesta::Pantalla);
+        pump.encoder = Box::new(DePeso(vec![5_000]));
+        assert!(matches!(pump.tick(Timestamp(3_000)), Pumped::Frame(_)));
+
+        let poca = QualityProfile {
+            scale_percent: 50,
+            ..perfil()
+        };
+        pump.set_quality(&poca, 100).expect("cambia");
+        let Pumped::Frame(f) = pump.tick(Timestamp(3_050)) else {
+            panic!("la calidad nueva tiene que verse");
+        };
+        assert_eq!(f.width, 160);
+    }
+
     #[test]
     fn cambiar_de_calidad_cambia_el_tamano_que_se_envia() {
         let mut pump = bombeo(Guionizado::nuevo(vec![], Respuesta::Pantalla));
@@ -1033,7 +1351,7 @@ mod tests {
         assert_eq!(antes.width, ANCHO as usize);
 
         let fluido = QualityProfile::from_preset(QualityPreset::Fluido);
-        pump.set_quality(&fluido).expect("cambia la calidad");
+        pump.set_quality(&fluido, 60).expect("cambia la calidad");
         assert_eq!(pump.profile().scale_percent, 60);
 
         let Pumped::Frame(despues) = pump.tick(instante(2)) else {
@@ -1056,7 +1374,7 @@ mod tests {
             target_bitrate_kbps: 2_000,
             ..perfil()
         };
-        pump.set_quality(&apretado).expect("cambia la tasa");
+        pump.set_quality(&apretado, 100).expect("cambia la tasa");
         assert_eq!(pump.profile(), apretado);
 
         let Pumped::Frame(f) = pump.tick(instante(2)) else {

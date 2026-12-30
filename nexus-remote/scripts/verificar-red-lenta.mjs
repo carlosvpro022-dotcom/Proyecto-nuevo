@@ -138,6 +138,31 @@ try {
     `       ${nombre}: ${v.fps} fps, ${v.ancho} px, ${v.mbps.toFixed(1)} Mbps, `
     + `${v.retraso} ms de retraso, ${v.parada} ms la pausa mas larga`);
 
+  /** Lo marcados que estan los bordes del texto en la imagen que se ve. */
+  const nitidez = () => page.evaluate(() => {
+    const video = document.querySelector('video');
+    const lienzo = document.createElement('canvas');
+    [lienzo.width, lienzo.height] = [640, 640];
+    const ctx = lienzo.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(video, 0, video.videoHeight / 9, video.videoWidth / 2, video.videoHeight * 8 / 9, 0, 0, 640, 640);
+    const { data } = ctx.getImageData(0, 0, 640, 640);
+    let suma = 0;
+    for (let i = 4; i < data.length; i += 4) suma += (data[i] - data[i - 4]) ** 2;
+    return Math.round(suma / 640 / 640);
+  });
+  /** Para la pantalla y mira si lo quieto se acaba viendo mejor. */
+  const parar = async () => {
+    host.stdin.write('quieta\n');
+    const pasos = [];
+    for (let i = 0; i < 9; i += 1) {
+      await esperar(400);
+      pasos.push(await nitidez());
+    }
+    const gasto = (await mirar(1)).mbps;
+    console.log(`       nitidez al pararse: ${pasos.join(' ')}`);
+    return { pasos, gasto };
+  };
+
   console.log('Red buena');
   await mirar(3);
   const buena = await mirar(4);
@@ -153,6 +178,13 @@ try {
     comprobar(v.retraso < 400, `lo que se ve es de hace ${v.retraso} ms`);
     comprobar(v.fps >= 10, `y sigue moviendose (${v.fps} fps)`);
   }
+  const { pasos, gasto } = await parar();
+  comprobar(pasos.at(-1) > pasos[0] * 3, 'al pararse, se ve entera y nitida');
+  comprobar(gasto < 0.05, `y quieta no gasta (${gasto.toFixed(3)} Mbps)`);
+  host.stdin.write('mover\n');
+  const otra = await mirar(3);
+  contar('al moverse otra vez', otra);
+  comprobar(otra.ancho < 1280 && otra.parada < 1000, `vuelve a moverse sin atascarse (${otra.parada} ms)`);
 
   console.log('La red vuelve');
   red(50);

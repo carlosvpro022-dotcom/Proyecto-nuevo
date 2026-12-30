@@ -151,7 +151,7 @@ async fn intercambiar(
             enviados = true;
             for (i, datos) in (0_u32..).zip(fotogramas) {
                 pantalla
-                    .send_frame(datos, inicio + Duration::from_millis(33) * i)
+                    .send_frame(datos, inicio + Duration::from_millis(33) * i, i == 0)
                     .await
                     .expect("escribe el fotograma en la pista");
             }
@@ -422,7 +422,7 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
                 let inicio = std::time::Instant::now();
                 for (i, datos) in (0_u32..).zip(&codificados) {
                     pantalla
-                        .send_frame(datos, inicio + Duration::from_millis(33) * i)
+                        .send_frame(datos, inicio + Duration::from_millis(33) * i, i == 0)
                         .await
                         .expect("envia el fotograma codificado");
                 }

@@ -21,6 +21,7 @@
 //! aceptar / rechazar     contesta a la sesion que este llamando
 //! cortar                 corta la sesion en curso
 //! revocar                retira la autorizacion a todos los dispositivos
+//! quieta / mover         para el texto en movimiento, o lo deja seguir
 //! ```
 //!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
@@ -29,6 +30,7 @@
 //! `LLAMA <nombre>` cuando uno quiere conectarse. Se queda atendiendo hasta que
 //! se le mate.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -77,6 +79,9 @@ impl CapturerSource for PantallaSintetica {
         Ok(Box::new(nexus_capture::SyntheticCapturer::new(pantalla())))
     }
 }
+
+/// Si el texto en movimiento esta parado, como un escritorio que nadie toca.
+static QUIETA: AtomicBool = AtomicBool::new(false);
 
 /// Texto que se desplaza junto a un video, con la hora dibujada arriba. **No es captura.**
 ///
@@ -128,6 +133,9 @@ impl ScreenCapturer for TextoEnMovimiento {
     }
 
     fn capture_frame(&mut self, now: Timestamp) -> Result<Frame, CaptureError> {
+        if QUIETA.load(Ordering::Relaxed) {
+            return Err(CaptureError::WouldBlock);
+        }
         self.fila = (self.fila + 4) % (FILAS - 720);
         let desde = self.fila * PASO;
         let mut data = self.texto[desde..desde + PASO * 720].to_vec();
@@ -256,6 +264,8 @@ fn atender_ordenes(
                     corte.cut(sesion);
                 }
             }
+            ("quieta", _) => QUIETA.store(true, Ordering::Relaxed),
+            ("mover", _) => QUIETA.store(false, Ordering::Relaxed),
             ("revocar", _) => {
                 for dispositivo in host.list_devices().unwrap_or_default() {
                     if let Err(error) = host.revoke_device(dispositivo.info.id, ahora) {

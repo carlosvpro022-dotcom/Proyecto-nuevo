@@ -1104,12 +1104,13 @@ impl HostRuntime {
             return None;
         };
 
-        let visto = (handler.quality(), handler.active_monitor());
+        let calidad = handler.quality();
+        let visto = (calidad, handler.active_monitor(), calidad.scale_percent);
         let (ordenes, recibe_ordenes) = std::sync::mpsc::channel();
         let (fotogramas, recibe_fotogramas) = mpsc::channel::<ScreenOutput>(FRAME_QUEUE_DEPTH);
         let fuente = Arc::clone(&self.capturers);
         let envia = fotogramas;
-        let (perfil, monitor) = visto;
+        let (perfil, monitor, _) = visto;
 
         // El reenvio va en su propia tarea y no en el bucle de la sesion. Si
         // estuviera en el bucle, un envio lento por la pista de video dejaria
@@ -1619,12 +1620,12 @@ struct Bombeo {
     /// Pedirla otra vez con la pantalla en marcha significa "he perdido el
     /// hilo": lo que hace falta es un fotograma completo.
     peticiones: u64,
-    /// Calidad y monitor que el bombeo ya conoce.
+    /// Calidad, monitor y escala con la pantalla quieta que el bombeo ya conoce.
     ///
     /// Sin esto habria que repetirle la orden en cada vuelta del bucle, y cada
     /// cambio de calidad rehace el codificador y obliga a un fotograma
     /// completo: repetirlo sin motivo se veria como un parpadeo.
-    visto: (QualityProfile, u8),
+    visto: (QualityProfile, u8, u8),
     /// Ajusta la calidad pedida a lo que cabe por la red.
     adaptar: Adaptation,
 }
@@ -1653,11 +1654,15 @@ impl Bombeo {
             let _ = self.ordenes.send(ScreenCommand::Keyframe);
         }
 
-        let calidad = self.adaptar.profile(handler.quality(), red, Instant::now());
-        let ahora = (calidad, handler.active_monitor());
-        if ahora.0 != self.visto.0 {
-            tracing::debug!(?red, calidad = ?ahora.0, "cambia la calidad de la pantalla");
-            let _ = self.ordenes.send(ScreenCommand::Quality(ahora.0));
+        let pedida = handler.quality();
+        let calidad = self.adaptar.profile(pedida, red, Instant::now());
+        // Lo que se recorta por la red es para que se mueva: quieta, va entera.
+        let ahora = (calidad, handler.active_monitor(), pedida.scale_percent);
+        if (ahora.0, ahora.2) != (self.visto.0, self.visto.2) {
+            tracing::debug!(?red, ?calidad, "cambia la calidad de la pantalla");
+            let _ = self
+                .ordenes
+                .send(ScreenCommand::Quality(calidad, pedida.scale_percent));
         }
         if ahora.1 != self.visto.1 {
             let _ = self.ordenes.send(ScreenCommand::Monitor(ahora.1));
@@ -1704,7 +1709,7 @@ async fn reenviar_pantalla(
                 captured_at,
                 keyframe,
             } => {
-                if let Err(error) = pista.send_frame(&data, captured_at).await {
+                if let Err(error) = pista.send_frame(&data, captured_at, keyframe).await {
                     tracing::warn!(%error, keyframe, "no se pudo enviar un fotograma");
                 }
             }

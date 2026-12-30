@@ -48,7 +48,8 @@ verdad:
 | Retirar la autorización sin red | El PC la rechaza y deja de insistir |
 | Desconectar mientras vuelve | No vuelve |
 
-En Safari, con el iPhone y Tailscale, todavía no está probado.
+En Safari, con el iPhone y Tailscale, el propietario comprobó el 30/12/2026 que vuelve sola
+al quitar el WiFi y al cambiar de aplicación. Ahí no se han medido los tiempos.
 
 ## Consecuencias
 

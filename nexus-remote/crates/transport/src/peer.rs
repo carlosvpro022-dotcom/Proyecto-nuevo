@@ -662,8 +662,16 @@ impl ScreenSender {
     /// # Errors
     ///
     /// [`TransportError::Peer`] si la conexion ya no admite envios.
-    pub async fn send_frame(&self, data: &[u8], captured_at: Instant) -> TransportResult<()> {
-        self.traffic.room().await;
+    pub async fn send_frame(
+        &self,
+        data: &[u8],
+        captured_at: Instant,
+        keyframe: bool,
+    ) -> TransportResult<()> {
+        // Uno completo tira lo que este esperando: no hay a que esperar.
+        if !keyframe {
+            self.traffic.room().await;
+        }
         // El cerrojo se mantiene durante el envio: la marca y los paquetes que
         // la llevan tienen que salir juntos y en orden.
         let mut reloj = self.reloj.lock().await;
