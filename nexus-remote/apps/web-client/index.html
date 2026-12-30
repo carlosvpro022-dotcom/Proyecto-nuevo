@@ -73,6 +73,15 @@
       }
       video.viva {
         display: block;
+        transform-origin: 0 0;
+      }
+      #escenario:has(.viva) {
+        overflow: hidden;
+      }
+      /* Con la pantalla delante, el sitio es para ella: el ultimo paso ya sale
+         arriba. */
+      #escenario:has(.viva) + #pasos {
+        display: none;
       }
       .tarjeta {
         width: min(560px, 100% - 32px);

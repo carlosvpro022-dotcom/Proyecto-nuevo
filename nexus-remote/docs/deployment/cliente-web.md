@@ -21,7 +21,7 @@ node scripts/verificar-cliente-web.mjs
 | **El navegador comprueba al PC** | Verifica la firma del PC contra su clave pública, que no viene del servidor. Si no cuadra corta, lo dice, y no sale ni una tecla. |
 | **Pantalla** | Decodifica H.264 a unos 29 fotogramas por segundo con el perfil de 30, y la imagen cambia cuando cambia la del PC. |
 | **Ratón** | Clic izquierdo y derecho, arrastre, rueda. Soltar fuera de la imagen también suelta. |
-| **Dedo** | Tocar es un clic; arrastrar, arrastrar; mantener, el botón derecho; dos dedos desplazan. |
+| **Dedo** | Tocar es un clic; arrastrar, arrastrar; mantener, el botón derecho. Separar dos dedos amplía la imagen y moverlos juntos desplaza el PC; con la imagen ampliada mueven la vista y, al llegar al borde, siguen desplazando el PC. |
 | **Teclado** | El texto viaja como texto (`ñ`, `€`, espacios), los atajos enteros y las teclas especiales por su nombre. |
 | **Recuperación** | Si la captura se rompe, el navegador vuelve a pedir la pantalla. Si pierde paquetes, pide un fotograma completo y el host contesta aunque la pantalla esté quieta. |
 

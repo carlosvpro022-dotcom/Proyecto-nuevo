@@ -341,6 +341,60 @@ try {
   await new Promise((r) => setTimeout(r, 500));
   const conDosDedos = host.entrada.slice(antesDeDosDedos);
   comprobar(!conDosDedos.some((l) => /^Button/.test(l)), `y no hacen clic (${conDosDedos.length} ordenes)`);
+
+  await page.setViewportSize({ width: 390, height: 664 });
+  const imagenEn = () => page.evaluate(() => {
+    const v = document.querySelector('video');
+    const { left, top, width, height } = v.getBoundingClientRect();
+    const escala = Math.min(width / v.videoWidth, height / v.videoHeight);
+    const [ancho, alto] = [v.videoWidth * escala, v.videoHeight * escala];
+    return { x: left + (width - ancho) / 2, y: top + (height - alto) / 2, ancho, alto };
+  });
+  const fotograma = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const conDos = async (desde, hasta) => {
+    await dedos('touchStart', desde[0]);
+    await dedos('touchStart', ...desde);
+    for (let i = 1; i <= 8; i += 1) {
+      await dedos('touchMove', ...desde.map(([x, y], n) => [
+        x + ((hasta[n][0] - x) * i) / 8, y + ((hasta[n][1] - y) * i) / 8]));
+      await fotograma();
+    }
+    await dedos('touchEnd');
+    await fotograma();
+  };
+  await fotograma();
+  const normal = await imagenEn();
+  const escenario = await page.locator('#escenario').boundingBox();
+  comprobar(escenario.height > 560, `de pie, casi todo el alto es para la pantalla (${escenario.height} de 664)`);
+  const [mx, my] = [195, escenario.y + escenario.height / 2];
+  const antesDeAmpliar = host.entrada.length;
+  // Los dos dedos caen en las bandas negras: de pie, la imagen es una tira.
+  await conDos([[mx, my - 130], [mx, my + 130]], [[mx, my - 260], [mx, my + 260]]);
+  const ampliada = await imagenEn();
+  comprobar(ampliada.ancho > normal.ancho * 1.6, `separar dos dedos amplia (x${(ampliada.ancho / normal.ancho).toFixed(1)})`);
+  comprobar(Math.abs(ampliada.x + ampliada.ancho / 2 - mx) < 3, 'alrededor de donde estan los dedos');
+  await conDos([[mx - 40, my], [mx + 40, my]], [[mx + 40, my], [mx + 120, my]]);
+  const movida = await imagenEn();
+  comprobar(Math.abs(movida.x - ampliada.x - 80) < 3 && movida.ancho === ampliada.ancho, 'con ella ampliada, dos dedos mueven la vista');
+  await conDos([[mx - 100, my], [mx - 20, my]], [[mx + 100, my], [mx + 180, my]]);
+  await conDos([[mx - 100, my], [mx - 20, my]], [[mx + 100, my], [mx + 180, my]]);
+  comprobar(Math.abs((await imagenEn()).x) < 1, 'sin pasarse del borde');
+  await new Promise((r) => setTimeout(r, 300));
+  const mientras = host.entrada.slice(antesDeAmpliar).filter((l) => /^(Button|MoveCursor)/.test(l));
+  comprobar(mientras.length === 0, `y nada de eso toca el PC (${mientras.length} ordenes)`);
+  await page.screenshot({ path: join(CAPTURAS, 'ampliada.png') });
+  const ahora = await imagenEn();
+  const [tx, ty] = [100, Math.round(my)];
+  const x = Math.round(((tx - ahora.x) / ahora.ancho) * 1280);
+  const y = Math.round(((ty - ahora.y) / ahora.alto) * 720);
+  await comprobarEntrada('tocar en la imagen ampliada es tocar lo que se ve', () => page.touchscreen.tap(tx, ty), [
+    new RegExp(`^MoveCursor \\{ x: (${x - 1}|${x}|${x + 1}), y: (${y - 1}|${y}|${y + 1}) \\}`), izquierdo('Down'), izquierdo('Up')]);
+  await comprobarEntrada('al llegar al borde, dos dedos vuelven a desplazar el PC',
+    () => conDos([[mx - 40, my + 100], [mx + 40, my + 100]], [[mx - 40, my - 150], [mx + 40, my - 150]]), [/^Scroll .*y: -\d/]);
+  await conDos([[mx, my - 250], [mx, my + 250]], [[mx, my - 60], [mx, my + 60]]);
+  comprobar(Math.abs((await imagenEn()).ancho - normal.ancho) < 1, 'juntar los dedos la devuelve a su tamano');
+  await page.setViewportSize(tamano);
+  await fotograma();
   await page.mouse.click(...centro);
   await comprobarEntrada('el texto llega como texto, con su ñ y sus espacios', async () => {
     await page.keyboard.type(' a');

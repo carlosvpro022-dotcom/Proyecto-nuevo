@@ -13,13 +13,19 @@
 // las teclas que no producen texto y los atajos viajan por su nombre.
 //
 // **El dedo no es un raton.** Tocar es un clic donde se toca, arrastrar es
-// arrastrar, mantener es el boton derecho y dos dedos desplazan.
+// arrastrar y mantener es el boton derecho. Separar dos dedos amplia la imagen;
+// moverlos juntos desplaza el PC o, con la imagen ampliada, la vista, y al llegar
+// a su borde sigue desplazando el PC.
+
+import { Ampliacion } from "./ampliacion.js";
 
 /** Evento de entrada tal como lo define el protocolo. */
 export type Evento = Record<string, unknown>;
 
 /** Cuanto hay que mover el dedo para que sea arrastrar y no tocar. */
 const UMBRAL_DE_ARRASTRE = 10;
+/** Cuanto tiene que cambiar la separacion de dos dedos para que sea ampliar. */
+const UMBRAL_DE_AMPLIAR = 16;
 /** Cuanto hay que mantener el dedo para el boton derecho. */
 const MANTENER_MS = 500;
 /** Pixeles de desplazamiento que equivalen a un clic de rueda. */
@@ -126,14 +132,29 @@ export function conectarEntrada(
 
   // El video no lleva el cursor del PC (el host lo quita a proposito), y con el
   // dedo no hay cursor propio: sin esta marca no se sabria donde se toco.
+  let marcado: Punto | null = null;
   const marcar = (punto: Punto): void => {
+    marcado = punto;
     const caja = imagen();
     if (caja) {
-      cursor.style.display = "block";
+      const marco = video.parentElement?.getBoundingClientRect();
+      const y = caja.top + punto.y * caja.height;
+      // Con la imagen ampliada puede quedar fuera, encima de los botones.
+      const fuera = marco && (y < marco.top || y > marco.bottom);
+      cursor.style.display = fuera ? "none" : "block";
       cursor.style.left = `${caja.left + punto.x * caja.width}px`;
       cursor.style.top = `${caja.top + punto.y * caja.height}px`;
     }
   };
+
+  const ampliacion = new Ampliacion(video, () => {
+    if (marcado) {
+      marcar(marcado);
+    }
+  });
+  // Girar el telefono cambia el hueco.
+  const hueco = new ResizeObserver(() => ampliacion.aplicar());
+  hueco.observe(video.parentElement ?? video);
 
   // --- raton y lapiz ---
   const nombres = ["left", "middle", "right"];
@@ -155,13 +176,65 @@ export function conectarEntrada(
     inicio = null;
   };
 
-  const tocar = (evento: PointerEvent, punto: Punto): void => {
+  // Se mira una vez por fotograma y no con cada aviso: los dedos avisan de uno en
+  // uno, y dos que bajan juntos parecerian separarse entre un aviso y el otro.
+  let gesto: { x: number; y: number; separacion: number; es: "" | "ampliar" | "mover" } | null =
+    null;
+  let pendiente = 0;
+  const pareja = (): { x: number; y: number; separacion: number } | null => {
+    const [a, b] = [...dedos.values()];
+    return a && b
+      ? {
+          x: (a.x + b.x) / 2,
+          y: (a.y + b.y) / 2,
+          separacion: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        }
+      : null;
+  };
+  const seguirGesto = (): void => {
+    cancelAnimationFrame(pendiente);
+    pendiente = 0;
+    const ahora = pareja();
+    if (!gesto || !ahora) {
+      return;
+    }
+    const { es } = gesto;
+    const dx = ahora.x - gesto.x;
+    const dy = ahora.y - gesto.y;
+    if (!es) {
+      if (Math.abs(ahora.separacion - gesto.separacion) >= UMBRAL_DE_AMPLIAR) {
+        // Se empieza a contar desde aqui: si no, la imagen daria un salto.
+        gesto = { ...ahora, es: "ampliar" };
+      } else if (Math.hypot(dx, dy) >= UMBRAL_DE_ARRASTRE) {
+        gesto.es = "mover";
+        seguirGesto();
+      }
+      return;
+    }
+    if (es === "ampliar") {
+      ampliacion.ampliar(ahora.separacion / gesto.separacion, gesto.x, gesto.y);
+      ampliacion.mover(dx, dy);
+    } else {
+      const sobra = ampliacion.activa ? ampliacion.mover(dx, dy) : { x: dx, y: dy };
+      desplazar(-sobra.x, -sobra.y);
+    }
+    gesto = { ...ahora, es };
+  };
+
+  /** Sin `punto`, el dedo cayo en las bandas negras: no toca nada del PC. */
+  const tocar = (evento: PointerEvent, punto: Punto | null): void => {
+    seguirGesto();
     dedos.set(evento.pointerId, { x: evento.clientX, y: evento.clientY });
     if (dedos.size > 1) {
-      // Entro el segundo dedo: esto es desplazar, no tocar.
+      // Entro el segundo dedo: esto es ampliar o desplazar, no tocar.
       olvidarToque();
       soltarTodo();
       resto = { x: 0, y: 0 };
+      const ahora = pareja();
+      gesto = ahora && { ...ahora, es: "" };
+      return;
+    }
+    if (!punto) {
       return;
     }
     marcar(punto);
@@ -175,17 +248,12 @@ export function conectarEntrada(
   };
 
   const deslizar = (evento: PointerEvent, punto: Punto): void => {
-    const antes = dedos.get(evento.pointerId);
-    if (!antes) {
+    if (!dedos.has(evento.pointerId)) {
       return;
     }
     dedos.set(evento.pointerId, { x: evento.clientX, y: evento.clientY });
     if (dedos.size > 1) {
-      // Repartido entre los dedos: dos que bajan juntos avisan los dos.
-      desplazar(
-        (antes.x - evento.clientX) / dedos.size,
-        (antes.y - evento.clientY) / dedos.size,
-      );
+      pendiente ||= requestAnimationFrame(seguirGesto);
       return;
     }
     if (inicio) {
@@ -205,8 +273,15 @@ export function conectarEntrada(
     }
   };
 
-  const levantar = (evento: PointerEvent): void => {
+  const quitarDedo = (evento: PointerEvent): void => {
+    seguirGesto();
     dedos.delete(evento.pointerId);
+    const ahora = pareja();
+    gesto = ahora && { ...ahora, es: gesto?.es ?? "" };
+  };
+
+  const levantar = (evento: PointerEvent): void => {
+    quitarDedo(evento);
     if (inicio) {
       const { punto } = inicio;
       olvidarToque();
@@ -234,15 +309,17 @@ export function conectarEntrada(
     "pointerdown",
     (evento) => {
       const punto = normalizar(evento, false);
+      if (evento.pointerType === "touch") {
+        evento.preventDefault();
+        video.setPointerCapture(evento.pointerId);
+        tocar(evento, punto);
+        return;
+      }
       if (!punto) {
         return;
       }
       evento.preventDefault();
       video.setPointerCapture(evento.pointerId);
-      if (evento.pointerType === "touch") {
-        tocar(evento, punto);
-        return;
-      }
       teclado.focus({ preventScroll: true });
       const nombre = nombres[evento.button];
       if (nombre) {
@@ -305,7 +382,7 @@ export function conectarEntrada(
   video.addEventListener(
     "pointercancel",
     (evento) => {
-      dedos.delete(evento.pointerId);
+      quitarDedo(evento);
       olvidarToque();
       soltarTodo();
     },
@@ -417,6 +494,10 @@ export function conectarEntrada(
   return () => {
     olvidarToque();
     soltarTodo();
+    cancelAnimationFrame(pendiente);
+    hueco.disconnect();
+    marcado = null;
+    ampliacion.quitar();
     cursor.style.display = "none";
     fin.abort();
   };
