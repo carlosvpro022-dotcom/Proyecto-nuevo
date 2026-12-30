@@ -84,6 +84,7 @@ export function conectarEntrada(
   cursor: HTMLElement,
   teclado: HTMLTextAreaElement,
   enviar: (evento: Evento) => void,
+  alAmpliar: (veces: number) => void,
 ): Entrada {
   const fin = new AbortController();
   const opciones = { signal: fin.signal };
@@ -161,6 +162,7 @@ export function conectarEntrada(
   };
 
   const ampliacion = new Ampliacion(video, () => {
+    alAmpliar(ampliacion.veces);
     if (marcado) {
       marcar(marcado);
     }
@@ -322,22 +324,28 @@ export function conectarEntrada(
   };
 
   // Los dedos se leen de los eventos tactiles y no de los de puntero: aquellos dejan
-  // decirle a Safari que el gesto es de esta pagina. Con los de puntero sobre el
-  // video, en un iPhone real no se podia ampliar, aunque en Chromium si.
-  const dedo =
+  // decirle a Safari que el gesto es de esta pagina.
+  //
+  // Se escuchan en la ventana, y no en la capa. En un iPhone y un iPad de verdad,
+  // escuchando solo en la capa no se podia ampliar, y con otro que escuchaba en la
+  // ventana, si. La capa esta oculta cuando empieza la sesion, y parece que Safari no
+  // se entera de que despues ocupa sitio. En Chromium funciona de las dos maneras.
+  const enLaCapa =
     (hacer: (evento: TouchEvent) => void) =>
-    (evento: TouchEvent): void => {
-      evento.preventDefault();
-      hacer(evento);
+    (evento: Event): void => {
+      if (evento.target === capa) {
+        evento.preventDefault();
+        hacer(evento as TouchEvent);
+      }
     };
-  const tactil = { ...opciones, passive: false };
-  capa.addEventListener("touchstart", dedo(tocar), tactil);
-  capa.addEventListener("touchmove", dedo(deslizar), tactil);
-  capa.addEventListener("touchend", dedo(levantar), tactil);
-  capa.addEventListener("touchcancel", dedo(cancelar), tactil);
+  const tactil = { ...opciones, passive: false, capture: true };
+  window.addEventListener("touchstart", enLaCapa(tocar), tactil);
+  window.addEventListener("touchmove", enLaCapa(deslizar), tactil);
+  window.addEventListener("touchend", enLaCapa(levantar), tactil);
+  window.addEventListener("touchcancel", enLaCapa(cancelar), tactil);
   // Solo existen en Safari.
   for (const nombre of ["gesturestart", "gesturechange"]) {
-    capa.addEventListener(nombre, (evento) => evento.preventDefault(), tactil);
+    window.addEventListener(nombre, enLaCapa(() => {}), tactil);
   }
 
   /** Acumula pixeles y envia clics de rueda enteros. Positivo es hacia abajo. */

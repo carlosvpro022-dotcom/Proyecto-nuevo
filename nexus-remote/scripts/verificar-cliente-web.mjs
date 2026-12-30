@@ -398,6 +398,7 @@ try {
   await page.tap('#ampliar');
   await fotograma();
   comprobar((await imagenEn()).ancho > normal.ancho * 2, 'el boton + tambien amplia');
+  comprobar((await page.locator('#estado').innerText()).includes('×'), 'y arriba dice cuanto');
   await page.screenshot({ path: join(CAPTURAS, 'botones.png') });
   await page.tap('#reducir');
   await page.tap('#reducir');

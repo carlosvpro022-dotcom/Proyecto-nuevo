@@ -134,6 +134,13 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     elemento("cursor"),
     teclado,
     (evento) => sesion.enviarEntrada(evento),
+    (veces) => {
+      if (veces > 1) {
+        estado.textContent = `${veces.toFixed(1)}×`;
+      } else if (estado.textContent?.endsWith("×")) {
+        estado.textContent = "tamaño normal";
+      }
+    },
   );
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);

@@ -22,6 +22,11 @@ export class Ampliacion {
     return this.zoom > 1;
   }
 
+  /** Cuantas veces mas grande se ve. */
+  get veces(): number {
+    return this.zoom;
+  }
+
   /** Amplia por `factor` dejando quieto el punto de la pantalla que se indica. */
   ampliar(factor: number, clientX: number, clientY: number): void {
     const antes = this.zoom;

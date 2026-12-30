@@ -50,9 +50,9 @@ midió el retardo.
 Chromium no avisó de tres cosas que solo se vieron allí:
 
 - Safari no acepta cualquier perfil de H.264: hay que ofrecerle `42e01f`.
-- Ampliar con dos dedos no funcionaba con los eventos de puntero sobre el video.
-  Funciona con los táctiles y una capa encima del video. No se midió cuál de los dos
-  cambios lo arregló, así que no conviene quitar ninguno.
+- Ampliar con dos dedos no funcionaba escuchando los dedos en el video, ni en una capa
+  puesta encima. Funcionó cuando algo los escuchaba en toda la ventana, y dejó de
+  funcionar al quitarlo. Por eso se escuchan ahí.
 - Si se cambia de aplicación, iOS para la página y la sesión se corta en medio
   minuto. Hay que volver a pulsar **Conectar**.
 
