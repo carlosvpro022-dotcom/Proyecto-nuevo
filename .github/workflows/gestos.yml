@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   gestos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        s: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.s }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -19,5 +23,5 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: capturas
+          name: capturas-${{ matrix.s }}
           path: capturas
