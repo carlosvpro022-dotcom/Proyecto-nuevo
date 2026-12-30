@@ -147,7 +147,7 @@ La semana de 8.6 sigue a la entrega de la fase y no está dentro de las 8–12.
 | N.º | Pregunta | Cuándo |
 |---|---|---|
 | P1 | ¿Confirma I1–I5? | Antes de la fase 2 |
-| P2 | ¿El gestor actual está en uso, con datos que conservar? | Antes de la fase 2 |
+| P2 | ¿El gestor actual está en uso, con datos que conservar? | **Respondida el 30/12/2026: no se conserva nada** |
 | P3 | ¿Existe una versión 1 de los documentos? | Antes de la fase 2 |
 | P4 | ¿Cuántas personas lo usarán y quién podrá aprobar gasto? | Antes de la fase 2 |
 | P5 | ¿Dónde se alojará, y se crea un proyecto de Supabase nuevo? | Antes de la fase 2 |

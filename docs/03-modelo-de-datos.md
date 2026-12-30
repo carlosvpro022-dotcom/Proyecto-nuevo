@@ -177,5 +177,4 @@ una sola aprobación la cubre; cada destinatario lleva su propio estado.
 | `broadcast_lists`, `broadcast_members` | Lista guardada. **No** implica consentimiento |
 | `processed_events`, `settings` | No se migran |
 
-No se ha escrito el migrador: P2 sigue sin respuesta. El código del gestor anterior
-queda en el historial de git, así que se puede hacer si aparecen datos.
+No hay migrador: el propietario confirmó el 30/12/2026 que no hay datos que conservar (P2).

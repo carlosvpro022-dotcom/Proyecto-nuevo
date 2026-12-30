@@ -76,6 +76,5 @@ enviaba a toda la lista sin permiso registrado.
 
 ## 7. Qué necesita la fase 4
 
-Autorización del propietario. Para usar esto de verdad, además: P2 (¿hay datos que
-conservar?), P5 (alojamiento y proyecto de Supabase) y P7 (número, negocio
+Autorización del propietario. Para usar esto de verdad, además: P5 (alojamiento y proyecto de Supabase) y P7 (número, negocio
 verificado y método de pago en WhatsApp).
