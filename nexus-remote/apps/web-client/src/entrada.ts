@@ -122,9 +122,8 @@ export function conectarEntrada(
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
   };
 
-  // Un movimiento por fotograma del navegador. El canal es fiable y ordenado:
-  // mandar los cientos por segundo que da un raton haria cola, y el puntero del
-  // PC iria por detras de la mano.
+  // Un movimiento por fotograma del navegador: mas no se ven, y los cientos por
+  // segundo que da un raton solo gastarian red.
   let porEnviar: Punto | null = null;
   const vaciar = (): void => {
     if (porEnviar) {

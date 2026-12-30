@@ -44,8 +44,8 @@ use nexus_input::InputInjector;
 use nexus_security::registry::DeviceRecord;
 use nexus_security::{AuthRole, BindingProof, DeviceIdentity, DevicePublicKey, SessionBinding};
 use nexus_transport::peer::{
-    CONTROL_CHANNEL, FILES_CHANNEL, INPUT_CHANNEL, LinkPhase, NetworkOptions, PeerEvent, PeerRole,
-    PeerSender, PeerSession, ScreenSender, resolve_public_ip,
+    CONTROL_CHANNEL, FILES_CHANNEL, INPUT_CHANNEL, LinkPhase, NetworkOptions, POINTER_CHANNEL,
+    PeerEvent, PeerRole, PeerSender, PeerSession, ScreenSender, resolve_public_ip,
 };
 use nexus_transport::{IceConfiguration, TransportError};
 use tokio::sync::{mpsc, watch};
@@ -1302,7 +1302,7 @@ impl HostRuntime {
                     return None;
                 }
 
-                if label != INPUT_CHANNEL && label != CONTROL_CHANNEL {
+                if ![INPUT_CHANNEL, CONTROL_CHANNEL, POINTER_CHANNEL].contains(&label.as_str()) {
                     tracing::warn!(canal = %label, "canal desconocido");
                     return None;
                 }
@@ -1312,7 +1312,12 @@ impl HostRuntime {
                     return None;
                 };
 
-                match handler.handle(texto) {
+                let hecho = if label == POINTER_CHANNEL {
+                    handler.handle_pointer(texto)
+                } else {
+                    handler.handle(texto)
+                };
+                match hecho {
                     Ok(Some(respuesta)) => {
                         responder(peer, &respuesta).await;
                     }

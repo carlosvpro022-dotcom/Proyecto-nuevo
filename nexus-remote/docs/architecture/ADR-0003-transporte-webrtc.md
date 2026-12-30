@@ -65,6 +65,7 @@ Dos matices que importan y que esta decisión no anticipaba:
   [ADR-0009](ADR-0009-atadura-de-sesion.md), que es consecuencia directa de
   haber implementado esta decisión y mirarla de cerca.
 
-Los canales de datos son `control` e `input`, los dos ordenados y fiables. El
+Los canales de datos `control`, `input` y `files` son ordenados y fiables; `pointer`, para
+los movimientos del ratón, no ([ADR-0021](ADR-0021-movimientos-del-raton-aparte.md)). El
 razonamiento está en `crates/transport/src/peer.rs`. La pista de medios para la
 pantalla llega en la etapa 5.

@@ -315,6 +315,10 @@ jobs:
         run: |
           navegador=$(node -p "require('playwright').chromium.executablePath()")
           sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-red-lenta.sh "$navegador"
+      - name: El raton con una red que pierde paquetes
+        run: |
+          navegador=$(node -p "require('playwright').chromium.executablePath()")
+          sudo env "PATH=$PATH" "HOME=$HOME" scripts/verificar-raton.sh "$navegador"
       - name: Cambiar de red y volver a la pagina
         run: |
           navegador=$(node -p "require('playwright').chromium.executablePath()")

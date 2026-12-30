@@ -70,6 +70,12 @@ use crate::outlet::{Outlet, Traffic};
 pub const CONTROL_CHANNEL: &str = "control";
 /// Canal de raton y teclado.
 pub const INPUT_CHANNEL: &str = "input";
+/// Canal de los movimientos del raton, y de nada mas.
+///
+/// No repite lo que se pierde ni guarda el orden: el siguiente movimiento ya trae la
+/// posicion buena. Por [`INPUT_CHANNEL`], uno perdido deja esperando a todos los que
+/// vienen detras y el cursor se atasca. Los botones y las teclas siguen yendo por alli.
+pub const POINTER_CHANNEL: &str = "pointer";
 /// Pista por la que viaja la pantalla del host.
 ///
 /// El video no va por un canal de datos: va por una pista de medios, que es
@@ -470,6 +476,15 @@ fn reliable_channel() -> RTCDataChannelInit {
         ordered: true,
         max_packet_life_time: None,
         max_retransmits: None,
+        ..Default::default()
+    }
+}
+
+/// Canal que no espera a nada. Ver [`POINTER_CHANNEL`].
+fn lossy_channel() -> RTCDataChannelInit {
+    RTCDataChannelInit {
+        ordered: false,
+        max_retransmits: Some(0),
         ..Default::default()
     }
 }
@@ -899,9 +914,14 @@ impl PeerSession {
         // de una sesion es una fuente de fallos que no hace falta tener.
         let mut screen = None;
         if role == PeerRole::Offerer {
-            for label in [CONTROL_CHANNEL, INPUT_CHANNEL, FILES_CHANNEL] {
+            for (label, init) in [
+                (CONTROL_CHANNEL, reliable_channel()),
+                (INPUT_CHANNEL, reliable_channel()),
+                (FILES_CHANNEL, reliable_channel()),
+                (POINTER_CHANNEL, lossy_channel()),
+            ] {
                 let channel = connection
-                    .create_data_channel(label, Some(reliable_channel()))
+                    .create_data_channel(label, Some(init))
                     .await
                     .map_err(|e| TransportError::Peer(e.to_string()))?;
                 register_channel(&channels, &sender, channel).await;
@@ -1208,6 +1228,14 @@ mod tests {
         // `RTCConfiguration` no deja leer sus campos, asi que lo que se
         // comprueba aqui es solo que la construccion completa no falla.
         let _ = rtc_configuration(&IceConfiguration::new(vec![stun(), turn()]));
+    }
+
+    #[test]
+    fn only_the_pointer_channel_may_lose_things() {
+        let init = lossy_channel();
+        assert!(!init.ordered, "uno que falta no puede parar a los demas");
+        assert_eq!(init.max_retransmits, Some(0));
+        assert_eq!(init.max_packet_life_time, None, "las dos cosas no caben");
     }
 
     #[test]

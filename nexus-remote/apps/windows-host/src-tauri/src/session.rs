@@ -65,6 +65,8 @@ pub struct SessionHandler {
     /// como parametro de cada paso, porque el despacho tiene muchas ramas y
     /// pasarlo por todas invitaria a olvidarlo en una.
     current_request: RequestId,
+    /// La orden de raton o teclado mas nueva que se ha atendido, si hay alguna.
+    last_input: Option<RequestId>,
     files: FileService,
     /// Descargas aceptadas que todavia no se han puesto en marcha.
     ///
@@ -116,6 +118,7 @@ impl SessionHandler {
             power: default_power(),
             confirmations: SharedConfirmations::default(),
             current_request: RequestId::FIRST,
+            last_input: None,
             // Sin carpetas declaradas no se comparte nada. Es el valor por
             // omision a proposito: el acceso al disco se concede, no se hereda
             // de tener permiso de archivos.
@@ -269,6 +272,41 @@ impl SessionHandler {
             // nada pendiente y sabra que algo envio mal.
             Err(reason) => return self.deny("bad_request", &reason).map(Some),
         };
+        self.attend(id, request)
+    }
+
+    /// Atiende un mensaje del canal de los movimientos.
+    ///
+    /// Alli las cosas se pierden y se adelantan unas a otras, asi que solo se admite lo
+    /// que lo aguanta: mover el raton. Un movimiento que llega despues de algo mas
+    /// nuevo no se aplica, porque llevaria el cursor hacia atras.
+    ///
+    /// # Errors
+    ///
+    /// Los mismos que [`SessionHandler::handle`].
+    pub fn handle_pointer(&mut self, raw: &str) -> HostResult<Option<String>> {
+        let (id, request) = match Self::decode(raw) {
+            Ok(decodificado) => decodificado,
+            Err(reason) => return self.deny("bad_request", &reason).map(Some),
+        };
+        if !matches!(
+            request,
+            ControlRequest::Input {
+                event: InputEvent::PointerMove { .. }
+            }
+        ) {
+            return self
+                .deny("bad_request", "por este canal solo se mueve el raton")
+                .map(Some);
+        }
+        if self.last_input.is_some_and(|ultima| id <= ultima) {
+            return Ok(None);
+        }
+        self.attend(id, request)
+    }
+
+    /// Atiende una peticion ya leida, venga por donde venga.
+    fn attend(&mut self, id: RequestId, request: ControlRequest) -> HostResult<Option<String>> {
         self.current_request = id;
 
         // Primero el permiso. Antes de mirar que pide.
@@ -299,7 +337,10 @@ impl SessionHandler {
     /// puede llegar aqui habiendo pasado por ella.
     fn dispatch(&mut self, request: ControlRequest) -> HostResult<Option<String>> {
         match request {
-            ControlRequest::Input { event } => self.handle_input(&event),
+            ControlRequest::Input { event } => {
+                self.last_input = self.last_input.max(Some(self.current_request));
+                self.handle_input(&event)
+            }
             // No cuenta como orden: no cambia nada, y quien mira la pantalla la usa
             // cada poco para saber si este equipo sigue ahi.
             ControlRequest::ListMonitors => self
@@ -834,6 +875,79 @@ mod tests {
             [ResolvedInput::MoveCursor { x: 960, y: 540 }]
         );
         assert_eq!(probe.handler.applied(), 1);
+    }
+
+    fn sobre(id: u64, request: ControlRequest) -> String {
+        Envelope::new(ControlMessage::request(RequestId(id), request))
+            .encode()
+            .expect("codifica")
+    }
+
+    fn movimiento(id: u64, x: f32) -> String {
+        sobre(
+            id,
+            ControlRequest::Input {
+                event: InputEvent::PointerMove { x, y: 0.0 },
+            },
+        )
+    }
+
+    #[test]
+    fn un_movimiento_que_llega_tarde_no_devuelve_el_cursor_atras() {
+        let mut probe = Probe::with(PermissionSet::standard());
+        let h = &mut probe.handler;
+        for raw in [movimiento(5, 0.5), movimiento(4, 0.1), movimiento(5, 0.1)] {
+            assert_eq!(h.handle_pointer(&raw).expect("atiende"), None);
+        }
+        // Lo del canal seguro se aplica siempre: es la posicion de un clic.
+        h.handle(&movimiento(3, 0.25)).expect("atiende");
+        // Y sigue contando lo mas nuevo de los dos canales.
+        h.handle_pointer(&movimiento(4, 0.1)).expect("atiende");
+        h.handle(&movimiento(8, 0.75)).expect("atiende");
+        h.handle_pointer(&movimiento(7, 0.1)).expect("atiende");
+        let xs: Vec<_> = probe
+            .injector
+            .injected()
+            .iter()
+            .map(|i| match i {
+                ResolvedInput::MoveCursor { x, .. } => *x,
+                otro => panic!("solo movimientos, llego {otro:?}"),
+            })
+            .collect();
+        assert_eq!(xs, [960, 480, 1439]);
+    }
+
+    #[test]
+    fn por_el_canal_de_los_movimientos_no_pasa_nada_mas() {
+        let mut probe = Probe::with(PermissionSet::full());
+        let clic = ControlRequest::Input {
+            event: InputEvent::PointerButton {
+                button: PointerButton::Left,
+                state: KeyState::Down,
+            },
+        };
+        let texto = ControlRequest::Input {
+            event: InputEvent::Text { text: "a".into() },
+        };
+        for (id, request) in [(1, clic), (2, texto), (3, ControlRequest::StartScreen)] {
+            let raw = sobre(id, request);
+            let respuesta = probe.handler.handle_pointer(&raw).expect("atiende");
+            assert!(respuesta.is_some_and(|r| r.contains("bad_request")));
+        }
+        assert!(probe.injector.injected().is_empty());
+        assert_eq!(probe.handler.screen_requests(), 0);
+    }
+
+    #[test]
+    fn sin_permiso_tampoco_se_mueve_por_el_canal_de_los_movimientos() {
+        let mut probe = Probe::with(PermissionSet::view_only());
+        let respuesta = probe.handler.handle_pointer(&movimiento(1, 0.5));
+        assert!(
+            respuesta
+                .expect("atiende")
+                .is_some_and(|r| r.contains("permission_denied"))
+        );
+        assert!(probe.injector.injected().is_empty());
     }
 
     #[test]

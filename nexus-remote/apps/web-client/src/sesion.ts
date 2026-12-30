@@ -55,6 +55,10 @@ export const CALIDADES = {
 export type Calidad = keyof typeof CALIDADES;
 /** Canal por el que viaja el raton y el teclado. */
 export const CANAL_ENTRADA = "input";
+/** Canal de los movimientos del raton: lo que se pierde no se repite. */
+export const CANAL_PUNTERO = "pointer";
+/** Lo que tiene que parar el raton para asegurar donde se quedo. */
+const PARADO_MS = 100;
 
 /** Veces que se reintenta una pantalla que se rompe. */
 const MAX_REANUDACIONES = 5;
@@ -115,6 +119,10 @@ export class Sesion {
   private readonly observador: Observador;
   private control: RTCDataChannel | null = null;
   private entrada: RTCDataChannel | null = null;
+  private puntero: RTCDataChannel | null = null;
+  /** Lo ultimo que se movio por el canal que pierde cosas, si no se ha asegurado. */
+  private sinAsegurar: Record<string, unknown> | null = null;
+  private parado = 0;
   private siguienteId = 1;
   /** Candidatos propios que se han enviado, para poder diagnosticar. */
   readonly enviados: string[] = [];
@@ -261,6 +269,8 @@ export class Sesion {
       canal.onclose = () => this.terminar("el PC cerro la sesion", this.sinNoticias());
     } else if (canal.label === CANAL_ENTRADA) {
       this.entrada = canal;
+    } else if (canal.label === CANAL_PUNTERO) {
+      this.puntero = canal;
     }
   }
 
@@ -515,14 +525,47 @@ export class Sesion {
     );
   }
 
-  /** Envia un evento de raton o teclado por su canal. */
+  /**
+   * Envia un evento de raton o teclado.
+   *
+   * Los movimientos van por un canal que no repite lo que se pierde: por el otro, uno
+   * perdido deja parado el cursor hasta que se repite, con todos los demas detras. Un
+   * clic, en cambio, tiene que caer en su sitio, asi que antes de cualquier otra cosa
+   * se repite la ultima posicion por el canal seguro.
+   */
   enviarEntrada(evento: Record<string, unknown>): void {
     if (!this.hostComprobado || this.entrada?.readyState !== "open") {
       return;
     }
+    // Un PC con una version anterior no abre el canal nuevo.
+    if (evento["kind"] === "pointer_move" && this.puntero?.readyState === "open") {
+      this.sinAsegurar = evento;
+      clearTimeout(this.parado);
+      this.parado = setTimeout(() => this.asegurar(), PARADO_MS);
+      // Si el anterior no ha salido, este haria cola: saldra el siguiente.
+      if (this.puntero.bufferedAmount === 0) {
+        this.mandarEntrada(this.puntero, evento);
+      }
+      return;
+    }
+    this.asegurar();
+    this.mandarEntrada(this.entrada, evento);
+  }
+
+  /** Manda por el canal seguro la ultima posicion del raton, si no se ha hecho ya. */
+  private asegurar(): void {
+    clearTimeout(this.parado);
+    const evento = this.sinAsegurar;
+    this.sinAsegurar = null;
+    if (evento && this.entrada?.readyState === "open") {
+      this.mandarEntrada(this.entrada, evento);
+    }
+  }
+
+  private mandarEntrada(canal: RTCDataChannel, evento: Record<string, unknown>): void {
     const id = this.siguienteId;
     this.siguienteId += 1;
-    this.entrada.send(
+    canal.send(
       JSON.stringify({
         v: 1,
         ts: Date.now(),
@@ -576,6 +619,9 @@ export class Sesion {
       sctp: this.pc.sctp?.state ?? "sin sctp",
       canalControl: this.control?.readyState ?? "sin canal",
       canalEntrada: this.entrada?.readyState ?? "sin canal",
+      canalPuntero: this.puntero
+        ? `${this.puntero.readyState}, repite ${String(this.puntero.maxRetransmits)}`
+        : "sin canal",
       candidatosEnviados: this.enviados,
       candidatosRecibidos: this.recibidos,
       pistas,
@@ -587,6 +633,7 @@ export class Sesion {
     this.acabada = true;
     clearTimeout(this.gracia);
     clearInterval(this.latido);
+    clearTimeout(this.parado);
     if (this.enElServidor) {
       // Cortar el enlace sin mas ya no significa irse: hay que decirlo.
       this.sig.enviar({ type: "bye", session_id: this.enElServidor });
