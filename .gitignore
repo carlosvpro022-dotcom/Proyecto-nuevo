@@ -8,3 +8,9 @@ data/media/
 .env.local
 *.log
 .DS_Store
+infra/.env
+.next/
+next-env.d.ts
+test-results/
+playwright-report/
+*.tsbuildinfo

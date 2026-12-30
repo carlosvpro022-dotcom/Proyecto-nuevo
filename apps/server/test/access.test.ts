@@ -1,0 +1,137 @@
+// Criterios 2.1, 2.2 y 2.3: cada ruta, con cada rol.
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { Role } from '@nexus/contracts';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { appPool, Client, createPerson, startApi, token, type Person } from './support.js';
+
+const ALL: Role[] = ['propietario', 'marketing', 'asesor'];
+const OWNER: Role[] = ['propietario'];
+const ID = '00000000-0000-4000-8000-000000000000';
+
+/** Quién entra en cada ruta. Una ruta nueva sin fila aquí hace fallar la prueba. */
+const ROUTES: Record<string, 'public' | 'partial' | Role[]> = {
+  'GET /api/health': 'public',
+  'POST /api/auth/login': 'public',
+  'POST /api/auth/invitation': 'public',
+  'POST /api/auth/refresh': 'public',
+  'POST /api/auth/logout': 'public',
+  'GET /api/auth/me': 'partial',
+  'POST /api/auth/mfa/enroll': 'partial',
+  'POST /api/auth/mfa/verify': 'partial',
+  'GET /api/users': OWNER,
+  'POST /api/users': OWNER,
+  'PATCH /api/users/:id': OWNER,
+  'POST /api/users/:id/access-link': OWNER,
+  'GET /api/audit': OWNER,
+  'GET /api/settings/business': ALL,
+  'PUT /api/settings/business': OWNER,
+  'GET /api/settings/emergency-stop': ALL,
+  'PUT /api/settings/emergency-stop': OWNER,
+  'GET /api/proposals': ALL,
+  'POST /api/proposals': ALL,
+  'GET /api/proposals/:id': ALL,
+  'POST /api/proposals/:id/approve': ALL,
+  'POST /api/proposals/:id/reject': ALL,
+  'POST /api/proposals/:id/cancel': ALL,
+  'POST /api/proposals/:id/resolve': ALL,
+};
+
+const db = appPool();
+let app: NestExpressApplication;
+let url: string;
+const people = {} as Record<Role, Person>;
+
+beforeAll(async () => {
+  ({ app, url } = await startApi());
+  for (const role of ALL) people[role] = await createPerson(db, role);
+});
+afterAll(async () => {
+  await app.close();
+  await db.end();
+});
+
+/** Petición sin cuerpo: si el acceso pasa, contesta otra cosa (200, 400, 404), nunca 401/403. */
+async function hit(route: string, accessToken?: string) {
+  const [method, path] = route.split(' ') as [string, string];
+  const res = await new Client(url, accessToken).call(method, path.replace('/api', '').replace(':id', ID));
+  // Los testigos de esta prueba no tienen sesión en Supabase. Si es él quien
+  // la rechaza, la petición ya había superado nuestro control de acceso.
+  return res.status === 401 && res.body.message !== 'Inicia sesión' ? 'pasó el control' : res.status;
+}
+const guarded = Object.entries(ROUTES).filter(([, a]) => a !== 'public');
+
+describe('acceso', () => {
+  it('la tabla cubre exactamente las rutas que existen', () => {
+    const stack = ((app.getHttpAdapter().getInstance() as any).router.stack as any[]).filter((l) => l.route);
+    const real = stack.flatMap((l) => Object.keys(l.route.methods).map((m) => `${m.toUpperCase()} ${l.route.path}`));
+    expect(real.length).toBeGreaterThan(10);
+    expect(real.sort()).toEqual(Object.keys(ROUTES).sort());
+  });
+
+  it.each(guarded)('%s exige sesión', async (route) => {
+    expect(await hit(route)).toBe(401);
+    expect(await hit(route, 'no-es-un-testigo')).toBe(401);
+  });
+
+  for (const role of ALL) {
+    it.each(guarded)(`%s como ${role}`, async (route, access) => {
+      const status = await hit(route, await token(people[role]));
+      if (access === 'partial' || (access as Role[]).includes(role)) expect([401, 403]).not.toContain(status);
+      else expect(status).toBe(403);
+    });
+  }
+
+  it.each(['propietario', 'marketing'] as const)('%s no trabaja sin doble factor', async (role) => {
+    const aal1 = await token(people[role], 'aal1');
+    for (const [route, access] of guarded) {
+      const status = await hit(route, aal1);
+      if (access === 'partial') expect(status, route).not.toBe(403);
+      else expect(status, route).toBe(403);
+    }
+  });
+
+  it('un asesor que activó el doble factor ya no entra sin él', async () => {
+    const p = await createPerson(db, 'asesor', { mfa: true });
+    expect(await hit('GET /api/proposals', await token(p, 'aal1'))).toBe(403);
+    expect(await hit('GET /api/proposals', await token(p))).toBe(200);
+  });
+
+  it('rechaza testigos caducados, de otro emisor o de alguien ajeno al negocio', async () => {
+    const p = people.asesor;
+    expect(await hit('GET /api/proposals', await token(p, 'aal2', { expired: true }))).toBe(401);
+    expect(await hit('GET /api/proposals', await token(p, 'aal2', { issuer: 'https://otro.example' }))).toBe(401);
+    expect(await hit('GET /api/proposals', await token({ ...p, authId: ID }))).toBe(401);
+  });
+
+  it('desactivar a una persona la expulsa al momento', async () => {
+    const owner = new Client(url, await token(people.propietario));
+    const p = await createPerson(db, 'asesor');
+    const theirs = new Client(url, await token(p));
+    expect((await theirs.call('GET', '/proposals')).status).toBe(200);
+    expect((await owner.call('PATCH', `/users/${p.id}`, { disabled: true })).status).toBe(200);
+    expect((await theirs.call('GET', '/proposals')).status).toBe(401);
+  });
+
+  it('una web ajena no puede usar la sesión', async () => {
+    const c = new Client(url, await token(people.propietario));
+    const body = { active: true, reason: 'ataque' };
+    expect((await c.call('PUT', '/settings/emergency-stop', body, { origin: 'https://otra.example' })).status).toBe(403);
+    expect((await c.call('PUT', '/settings/emergency-stop', body, { origin: '' })).status).toBe(403);
+    const read = await c.call('GET', '/settings/emergency-stop', undefined, { origin: 'https://otra.example' });
+    expect(read.headers.get('access-control-allow-origin')).toBeNull();
+    expect(read.body.active).toBe(false);
+  });
+
+  it('nunca se queda sin propietario, ni con dos bajas a la vez', async () => {
+    await db.query(`update users set status = 'disabled' where role = 'propietario'`);
+    const [a, b] = [await createPerson(db, 'propietario'), await createPerson(db, 'propietario')];
+    const [ca, cb] = [new Client(url, await token(a)), new Client(url, await token(b))];
+    const results = await Promise.all([
+      ca.call('PATCH', `/users/${b.id}`, { disabled: true }),
+      cb.call('PATCH', `/users/${a.id}`, { role: 'asesor' }),
+    ]);
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    const { rows } = await db.query(`select 1 from users where role = 'propietario' and status = 'active'`);
+    expect(rows).toHaveLength(1);
+  });
+});

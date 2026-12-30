@@ -1,24 +1,42 @@
 {
-  "name": "wa-manager",
+  "name": "nexus-business-ai",
   "private": true,
-  "version": "0.1.0",
-  "description": "Gestor de mensajes estilo WhatsApp Web sobre la WhatsApp Business Cloud API oficial",
+  "version": "0.2.0",
+  "description": "Plataforma privada para administrar un único negocio, con aprobación humana obligatoria",
   "workspaces": [
+    "packages/contracts",
+    "apps/server",
+    "apps/web",
     "server",
     "web"
   ],
   "scripts": {
-    "dev": "concurrently -n server,web -c green,cyan \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "npm run dev -w server",
-    "dev:web": "npm run dev -w web",
-    "build": "npm run build -w server && npm run build -w web",
-    "start": "npm run start -w server",
-    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+    "claves:local": "node scripts/claves-locales.mjs",
+    "servicios": "docker compose -f infra/compose.yaml --env-file infra/.env up -d --wait",
+    "servicios:parar": "docker compose -f infra/compose.yaml --env-file infra/.env down",
+    "build": "npm run build -w @nexus/contracts && npm run build -w @nexus/server && npm run build -w @nexus/web",
+    "migrar": "node --env-file-if-exists=infra/.env apps/server/dist/cli/migrate.js",
+    "crear-propietario": "node --env-file-if-exists=infra/.env apps/server/dist/cli/create-owner.js",
+    "start:api": "node --env-file-if-exists=infra/.env apps/server/dist/main.api.js",
+    "start:worker": "node --env-file-if-exists=infra/.env apps/server/dist/main.worker.js",
+    "start:web": "npm run start -w @nexus/web",
+    "typecheck": "npm run build -w @nexus/contracts && npm run typecheck -w @nexus/server && npm run typecheck -w @nexus/web",
+    "lint": "eslint .",
+    "test": "npm run test -w @nexus/server",
+    "e2e": "playwright test",
+    "gestor:dev": "concurrently -n server,web -c green,cyan \"npm run dev -w server\" \"npm run dev -w web\"",
+    "gestor:build": "npm run build -w server && npm run build -w web"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "1.63.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.17.0",
+    "jose": "^6.3.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.79.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

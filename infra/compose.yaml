@@ -1,0 +1,54 @@
+# Servicios para desarrollar y probar. No es la configuración de producción.
+# Antes: npm run claves:local
+name: nexus-dev
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: nexus
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: ["./init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexus -h 127.0.0.1"]
+      interval: 1s
+      retries: 60
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--maxmemory-policy", "noeviction", "--save", ""]
+    ports: ["127.0.0.1:63790:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      retries: 60
+  # El mismo servidor de identidad que usa Supabase.
+  auth:
+    image: supabase/gotrue:v2.180.0
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://localhost:9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://postgres:${PG_PASSWORD}@postgres:5432/nexus?search_path=auth
+      GOTRUE_SITE_URL: http://localhost:3000
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_JWT_SECRET: ${AUTH_JWT_SECRET}
+      GOTRUE_JWT_KEYS: ${AUTH_JWT_KEYS}
+      GOTRUE_JWT_ISSUER: http://localhost:9999
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_EXP: 900
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_PASSWORD_MIN_LENGTH: 12
+      GOTRUE_RATE_LIMIT_VERIFY: 1000
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: 1000
+    ports: ["127.0.0.1:9999:9999"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:9999/health"]
+      interval: 1s
+      retries: 60
