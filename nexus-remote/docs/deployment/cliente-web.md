@@ -43,6 +43,10 @@ probó con el iPhone y el PC del propietario, por WiFi y Tailscale: se ve la pan
 funcionan tocar, el teclado, ampliar con dos dedos y los botones − y +. Ninguna orden
 rechazada.
 
+Ese mismo día, con el vídeo codificado por la tarjeta gráfica y la imagen entera, el
+propietario la vio más nítida y mucho más fluida, y ampliar respondió sin problemas. No
+se anotó a cuántas imágenes por segundo llegaba. También entra desde su iPad.
+
 Con datos móviles y sin WiFi también conecta. Al mirarlo, Tailscale no había encontrado
 camino directo y retransmitía la conexión, cifrada, por uno de sus servidores. No se
 midió el retardo.
