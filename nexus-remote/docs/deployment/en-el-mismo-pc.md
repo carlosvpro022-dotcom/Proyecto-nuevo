@@ -8,6 +8,25 @@ uno gratuito.
 
 ---
 
+## Lo más fácil: sin tocar el router
+
+Con [Tailscale](https://tailscale.com), una red privada entre sus dispositivos, no hay
+que abrir puertos ni importa que el operador comparta la IP. A cambio depende de otra
+empresa: qué sabe y qué no está en el
+[ADR-0017](../architecture/ADR-0017-red-privada-de-tailscale.md).
+
+1. Instale Tailscale en el PC y en el iPhone, y entre en los dos con **la misma cuenta**.
+2. En el PC, `tailscale status --json` dice en `DNSName` el nombre completo, que acaba en
+   `.ts.net`.
+3. Abra `configurar-servidor.bat` y escriba ese nombre. Si Tailscale enseña un enlace,
+   ábralo para permitir *Serve* y los certificados. **No active *Funnel*.**
+4. Siga desde el [paso 6](#6-arrancar-y-comprobar). En la aplicación, la *Dirección
+   pública* es ese mismo nombre.
+
+El resto de esta guía es para quien prefiera abrir puertos y no depender de nadie.
+
+---
+
 ## Antes de empezar: la comprobación que lo decide todo
 
 Para que el iPhone encuentre su PC desde fuera de casa, su operador tiene que

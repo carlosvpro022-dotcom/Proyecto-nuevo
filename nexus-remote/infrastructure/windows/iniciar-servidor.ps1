@@ -1,6 +1,7 @@
 # Mantiene en marcha el servidor de NEXUS REMOTE en este PC.
 #
-# Vigila dos programas, el servidor y Caddy, y los vuelve a levantar si se caen.
+# Vigila dos programas, el servidor y Caddy, y los vuelve a levantar si se caen. Con
+# Tailscale (un nombre *.ts.net) solo el servidor: Caddy no hace falta.
 # Con DuckDNS, avisa ademas de la IP de casa cada cinco minutos. Todo ocurre en
 # esta ventana: cerrarla lo detiene, y si algo la mata de golpe, tambien.
 param([switch]$SinAplicacion)
@@ -77,7 +78,7 @@ function LanzarServidor {
         NEXUS_PUBLIC_URL = "wss://$($ajustes.nombre)/v1/signaling"
         NEXUS_ALLOW_NO_RELAY = 'true'
         # Al servidor solo se llega desde este PC, y desde fuera a traves de
-        # Caddy, que es quien sabe de donde viene cada conexion.
+        # Caddy o de Tailscale, que es quien sabe de donde viene cada conexion.
         NEXUS_TRUST_PROXY_HEADER = 'true'
         NEXUS_WEB_ROOT = Join-Path $PSScriptRoot 'web'
         NEXUS_HOSTS_FILE = Join-Path $datos 'hosts.json'
@@ -90,6 +91,22 @@ function LanzarServidor {
     } finally {
         # Que ningun otro programa que salga de aqui herede el testigo.
         foreach ($k in $entorno.Keys) { [Environment]::SetEnvironmentVariable($k, $null) }
+    }
+}
+# Con Tailscale se entra solo desde los dispositivos del propietario. Si alguien activa
+# "Funnel", el mismo servidor pasa a verse desde todo Internet: no se arranca asi.
+function RevisarTailscale {
+    $programa = "$env:ProgramFiles\Tailscale\tailscale.exe"
+    if (-not (Test-Path $programa)) { $programa = 'tailscale' }
+    $estado = ''
+    try { $estado = & $programa serve status --json | Out-String } catch { }
+    if ($estado -match '"AllowFunnel"\s*:\s*\{[^}]*true') {
+        Write-Host 'Tailscale tiene activado "Funnel": este servidor se veria desde todo Internet.' -ForegroundColor Red
+        Write-Host 'Quitelo con:  tailscale funnel --https=443 off   y vuelva a probar.' -ForegroundColor Red
+        exit 1
+    }
+    if (-not $estado.Contains('127.0.0.1:8443')) {
+        Decir 'Tailscale no comparte este servidor: vuelva a ejecutar configurar-servidor.bat.' 'Yellow'
     }
 }
 function LanzarCaddy {
@@ -122,7 +139,9 @@ try {
     # Nadie contesta en el puerto: esta libre.
 } finally { $ocupado.Close() }
 
-$lanzadores = [ordered]@{ servidor = ${function:LanzarServidor}; caddy = ${function:LanzarCaddy} }
+$lanzadores = [ordered]@{ servidor = ${function:LanzarServidor} }
+if ($ajustes.nombre.EndsWith('.ts.net')) { RevisarTailscale }
+else { $lanzadores['caddy'] = ${function:LanzarCaddy} }
 $procesos = @{}
 $desde = @{}
 $duck = $ajustes.nombre.EndsWith('.duckdns.org') -and (Test-Path (Join-Path $datos 'duckdns.dpapi'))

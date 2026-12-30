@@ -25,3 +25,4 @@ de otra manera**, que es lo que se pierde con el tiempo.
 | [0014](ADR-0014-bombeo-de-pantalla.md) | La pantalla se pide, se bombea en su propio hilo y nunca se tira un fotograma | Aceptada |
 | [0015](ADR-0015-lista-de-conocidos.md) | El servidor sabe a quién conoce cada PC, y para a los demás | Aceptada |
 | [0016](ADR-0016-sesion-independiente-del-servidor.md) | Una sesión abierta no depende del servidor | Aceptada |
+| [0017](ADR-0017-red-privada-de-tailscale.md) | Entrar por una red privada de Tailscale | Aceptada |

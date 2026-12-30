@@ -44,9 +44,11 @@ Si la aplicacion no llega a abrirse, instale "WebView2 Runtime" de Microsoft
 ENTRAR DESDE EL IPHONE
 ======================
 
-Cuando lo anterior funcione. Hace falta un nombre (gratis en duckdns.org) y
-abrir tres puertos en su router. La guia completa, con el router paso a paso,
-esta en docs/deployment/en-el-mismo-pc.md del proyecto.
+Cuando lo anterior funcione. Hay dos formas:
+- Con Tailscale en el PC y en el iPhone, con la misma cuenta. El nombre es el que
+  Tailscale da a este PC y acaba en .ts.net. No hay que tocar el router.
+- Con un nombre gratis de duckdns.org y tres puertos abiertos en su router.
+La guia completa esta en docs/deployment/en-el-mismo-pc.md del proyecto.
 
 1. Cierre la ventana negra de la prueba.
 2. Abra configurar-servidor.bat y conteste. Al final le dice que puertos abrir y

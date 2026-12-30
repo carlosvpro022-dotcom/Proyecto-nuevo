@@ -15,6 +15,25 @@ try {
     Bien 'contesta'
 } catch { Mal 'no contesta. Abra iniciar-servidor.bat y dejelo abierto' }
 
+if ($ajustes.nombre.EndsWith('.ts.net')) {
+    $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
+    if (-not (Test-Path $tailscale)) { $tailscale = 'tailscale' }
+    Write-Host '2. La red privada (Tailscale)'
+    $estado = ''
+    try { $estado = & $tailscale serve status --json | Out-String } catch { }
+    if ($estado -match '"AllowFunnel"\s*:\s*\{[^}]*true') { Mal '"Funnel" esta activado: se ve desde todo Internet' }
+    elseif ($estado.Contains('127.0.0.1:8443')) { Bien 'comparte el servidor solo con sus dispositivos' }
+    else { Mal 'no comparte el servidor. Ejecute configurar-servidor.bat' }
+    Write-Host '3. La pagina segura'
+    try {
+        $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "https://$($ajustes.nombre)/health"
+        Bien 'contesta con certificado valido'
+    } catch { Mal 'no contesta. La primera vez el certificado puede tardar un minuto' }
+    Write-Host '4. Desde el telefono, con Tailscale encendido y sin WiFi, abra:'
+    Write-Host "      https://$($ajustes.nombre)/health"
+    exit
+}
+
 Write-Host '2. Su IP publica'
 $publica = $null
 try {

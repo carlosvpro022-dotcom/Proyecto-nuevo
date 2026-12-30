@@ -36,6 +36,11 @@ if ($Nombre -notmatch "^$etiqueta(\.$etiqueta)*\.[a-z][a-z0-9-]*[a-z0-9]$") {
     Write-Host "'$Nombre' no es un nombre valido. Escribalo sin https:// ni barras." -ForegroundColor Red
     exit 1
 }
+# Con un nombre *.ts.net se llega por Tailscale, la red privada de sus dispositivos:
+# no hay puertos que abrir y el cifrado lo pone Tailscale en lugar de Caddy.
+$privado = $Nombre.EndsWith('.ts.net')
+$tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
+if (-not (Test-Path $tailscale)) { $tailscale = 'tailscale' }
 if (-not $Puerto) {
     $anterior = 51820
     if ($previo) { $anterior = $previo.puerto }
@@ -71,6 +76,7 @@ if ($Nombre.EndsWith('.duckdns.org') -and -not $SoloArchivos) {
 }
 
 # --- Caddy: el cifrado de cara a internet -----------------------------------
+if (-not $privado) {
 $politica = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; " +
     "img-src 'self' data:; connect-src 'self' wss://$Nombre; base-uri 'none'; " +
     "form-action 'none'; frame-ancestors 'none'"
@@ -93,11 +99,18 @@ $Nombre {
 	}
 }
 "@ | Set-Content -Encoding ASCII (Join-Path $datos 'Caddyfile')
+}
 
 if (-not $SoloArchivos) {
-    # --- El cortafuegos de Windows ------------------------------------------
+    # --- La red privada, o el cortafuegos de Windows ------------------------
     Write-Host ''
-    if (Confirmar "Abrir en el cortafuegos de Windows los puertos TCP 80 y 443 y UDP $Puerto, solo para estos programas?") {
+    if ($privado) {
+        # Queda guardado en Tailscale y vuelve solo al reiniciar. Si falta permiso,
+        # Tailscale ensena el enlace para darlo y espera. El cortafuegos no se toca:
+        # Tailscale ya deja entrar lo que llega por su red, y solo eso.
+        & $tailscale serve --bg 8443
+        if ($LASTEXITCODE -ne 0) { Write-Host 'Tailscale no quiso compartir el servidor.' -ForegroundColor Yellow }
+    } elseif (Confirmar "Abrir en el cortafuegos de Windows los puertos TCP 80 y 443 y UDP $Puerto, solo para estos programas?") {
         $caddy = (Join-Path $PSScriptRoot 'caddy.exe').Replace("'", "''")
         $app = (Join-Path $PSScriptRoot 'nexus-host.exe').Replace("'", "''")
         $orden = @"
@@ -136,8 +149,12 @@ New-NetFirewallRule -Group 'NEXUS REMOTE' -DisplayName 'NEXUS REMOTE: sesion' -D
 }
 
 Write-Host ''
-Write-Host 'EN EL ROUTER, reenvie estos puertos a este PC:' -ForegroundColor Cyan
-Write-Host "  TCP 80     TCP 443     UDP $Puerto"
+if ($privado) {
+    Write-Host 'EN EL ROUTER no hay que tocar nada.' -ForegroundColor Cyan
+} else {
+    Write-Host 'EN EL ROUTER, reenvie estos puertos a este PC:' -ForegroundColor Cyan
+    Write-Host "  TCP 80     TCP 443     UDP $Puerto"
+}
 Write-Host ''
 Write-Host 'EN LA APLICACION, pantalla Configuracion:' -ForegroundColor Cyan
 Write-Host '  URL del servidor:    ws://127.0.0.1:8443/v1/signaling'
