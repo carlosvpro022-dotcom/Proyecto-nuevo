@@ -85,23 +85,27 @@ pub const SCREEN_TRACK: &str = "pantalla";
 /// congelado detras de ella hasta terminar.
 pub const FILES_CHANNEL: &str = "files";
 
-/// Codec con el que se negocia la pantalla: H.264 de perfil base.
+/// Codec con el que se negocia la pantalla: H.264 de perfil base restringido.
 ///
 /// Lo elige el otro extremo, no este. Un iPhone y un iPad decodifican este
 /// perfil por hardware, que es la diferencia entre una hora de uso y media
-/// hora de bateria. Los parametros son exactamente los que la biblioteca
-/// registra para la carga 102, de modo que la negociacion no tiene que
-/// inventar nada.
+/// hora de bateria.
+///
+/// **Restringido** (`42e01f`) y no base a secas (`42001f`): Safari en iPhone solo
+/// admite el primero, y al ser la unica oferta rechazaba el video y con el la
+/// sesion entera. Los demas navegadores admiten los dos. Los parametros son
+/// exactamente los que la biblioteca registra para la carga 125, de modo que la
+/// negociacion no tiene que inventar nada.
 const VIDEO_MIME: &str = "video/H264";
 
 /// Reloj de RTP para video, fijado por el estandar.
 const VIDEO_CLOCK_RATE: u32 = 90_000;
 
-/// Parametros del perfil base, tal como los registra la biblioteca.
-const VIDEO_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42001f";
+/// Parametros del perfil base restringido, tal como los registra la biblioteca.
+const VIDEO_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f";
 
 /// Tipo de carga que corresponde a esos parametros.
-const VIDEO_PAYLOAD_TYPE: u8 = 102;
+const VIDEO_PAYLOAD_TYPE: u8 = 125;
 
 /// Tope de bytes que un canal puede tener pendientes de salir.
 ///
@@ -1505,5 +1509,29 @@ mod reloj {
         let t0 = Instant::now();
         reloj.avanzar(t0);
         assert_eq!(reloj.avanzar(t0), 1, "ni aunque el instante sea el mismo");
+    }
+
+    #[tokio::test]
+    async fn el_video_se_ofrece_en_el_perfil_que_admite_un_iphone() {
+        // Safari en iPhone no admite `42001f`. Era lo unico que se ofrecia: el
+        // telefono rechazaba el video y la sesion moria nada mas aceptarla.
+        let sesion = PeerSession::open_with(
+            &IceConfiguration::new(vec![]),
+            PeerRole::Offerer,
+            &NetworkOptions {
+                same_machine: true,
+                ..NetworkOptions::default()
+            },
+        )
+        .await
+        .expect("deberia abrir");
+        let oferta = sesion.create_offer().await.expect("deberia ofrecer");
+        let perfiles: Vec<_> = oferta
+            .lines()
+            .filter_map(|linea| linea.split("profile-level-id=").nth(1))
+            .map(str::trim)
+            .collect();
+        assert_eq!(perfiles, ["42e01f"], "{oferta}");
+        let _ = sesion.close().await;
     }
 }

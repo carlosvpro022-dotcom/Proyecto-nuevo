@@ -455,6 +455,24 @@ mod tests {
     }
 
     #[test]
+    fn lo_codificado_cumple_el_perfil_base_restringido() {
+        // Es lo que la sesion promete al ofrecer el video (`42e01f`), y lo unico
+        // que un iPhone acepta. La cabecera del flujo tiene que decir lo mismo.
+        let mut encoder = OpenH264Encoder::new(ANCHO, ALTO, &perfil_sin_escala()).expect("prepara");
+        let primero = encoder
+            .encode(&pantalla(0))
+            .expect("codifica")
+            .expect("el primero sale");
+        let cabecera = primero
+            .data
+            .windows(6)
+            .find(|v| v[..3] == [0, 0, 1] && v[3] & 0x1f == 7)
+            .expect("el primero lleva su cabecera");
+        assert_eq!(cabecera[4], 66, "perfil base");
+        assert_eq!(cabecera[5] & 0x40, 0x40, "restringido: {:08b}", cabecera[5]);
+    }
+
+    #[test]
     fn el_perfil_de_calidad_decide_el_tamano() {
         let fluido = QualityProfile::from_preset(QualityPreset::Fluido);
         let encoder = OpenH264Encoder::new(1920, 1080, &fluido).expect("prepara");
