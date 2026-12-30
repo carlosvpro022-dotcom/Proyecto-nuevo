@@ -128,16 +128,22 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   alIrse = () => sesion.terminar("se dejo la pagina");
   expuesto.fotogramas = () => sesion.fotogramasDecodificados();
   expuesto.diagnostico = () => sesion.diagnostico();
-  const soltarEntrada = conectarEntrada(video, elemento("cursor"), teclado, (evento) =>
-    sesion.enviarEntrada(evento),
+  const entrada = conectarEntrada(
+    video,
+    elemento("capa"),
+    elemento("cursor"),
+    teclado,
+    (evento) => sesion.enviarEntrada(evento),
   );
+  elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
+  elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
   for (const boton of [verTeclado, desconectar]) {
     boton.hidden = false;
   }
   limpiar = () => {
     limpiar = null;
     alIrse = null;
-    soltarEntrada();
+    entrada.soltar();
     sesion.cerrar();
     video.srcObject = null;
     video.classList.remove("viva");
@@ -151,6 +157,9 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   };
   recordar(servidor, host);
 }
+
+/** Cuanto amplia cada pulsacion del boton. */
+const PASO_DE_AMPLIAR = 1.5;
 
 /** Lo que dura abierta la ventana de emparejamiento en el PC. */
 const PLAZO_DE_EMPAREJAMIENTO_MS = 300_000;

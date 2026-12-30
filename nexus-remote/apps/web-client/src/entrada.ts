@@ -65,13 +65,26 @@ export function trocear(texto: string, tope = TOPE_DE_TEXTO): string[] {
   return trozos;
 }
 
-/** Conecta la entrada de la pagina con una sesion. Devuelve como soltarla. */
+/** La entrada de una sesion en marcha. */
+export interface Entrada {
+  soltar(): void;
+  /** Amplia la imagen alrededor de lo ultimo que se toco, o del centro. */
+  ampliar(factor: number): void;
+}
+
+/**
+ * Conecta la entrada de la pagina con una sesion.
+ *
+ * `capa` es lo que recibe el raton y los dedos, encima del video: Safari tiene
+ * gestos propios para los videos.
+ */
 export function conectarEntrada(
   video: HTMLVideoElement,
+  capa: HTMLElement,
   cursor: HTMLElement,
   teclado: HTMLTextAreaElement,
   enviar: (evento: Evento) => void,
-): () => void {
+): Entrada {
   const fin = new AbortController();
   const opciones = { signal: fin.signal };
   const boton = (button: string, state: string): void =>
@@ -318,13 +331,13 @@ export function conectarEntrada(
       hacer(evento);
     };
   const tactil = { ...opciones, passive: false };
-  video.addEventListener("touchstart", dedo(tocar), tactil);
-  video.addEventListener("touchmove", dedo(deslizar), tactil);
-  video.addEventListener("touchend", dedo(levantar), tactil);
-  video.addEventListener("touchcancel", dedo(cancelar), tactil);
+  capa.addEventListener("touchstart", dedo(tocar), tactil);
+  capa.addEventListener("touchmove", dedo(deslizar), tactil);
+  capa.addEventListener("touchend", dedo(levantar), tactil);
+  capa.addEventListener("touchcancel", dedo(cancelar), tactil);
   // Solo existen en Safari.
   for (const nombre of ["gesturestart", "gesturechange"]) {
-    video.addEventListener(nombre, (evento) => evento.preventDefault(), tactil);
+    capa.addEventListener(nombre, (evento) => evento.preventDefault(), tactil);
   }
 
   /** Acumula pixeles y envia clics de rueda enteros. Positivo es hacia abajo. */
@@ -341,7 +354,7 @@ export function conectarEntrada(
     }
   };
 
-  video.addEventListener(
+  capa.addEventListener(
     "pointerdown",
     (evento) => {
       const punto = normalizar(evento, false);
@@ -349,7 +362,7 @@ export function conectarEntrada(
         return;
       }
       evento.preventDefault();
-      video.setPointerCapture(evento.pointerId);
+      capa.setPointerCapture(evento.pointerId);
       teclado.focus({ preventScroll: true });
       const nombre = nombres[evento.button];
       if (nombre) {
@@ -360,7 +373,7 @@ export function conectarEntrada(
     },
     opciones,
   );
-  video.addEventListener(
+  capa.addEventListener(
     "pointermove",
     (evento) => {
       const punto = normalizar(evento, pulsados.size > 0);
@@ -394,7 +407,7 @@ export function conectarEntrada(
       }
     }
   };
-  video.addEventListener(
+  capa.addEventListener(
     "pointerup",
     (evento) => {
       if (evento.pointerType !== "touch") {
@@ -404,7 +417,7 @@ export function conectarEntrada(
     },
     opciones,
   );
-  video.addEventListener(
+  capa.addEventListener(
     "pointercancel",
     (evento) => {
       if (evento.pointerType !== "touch") {
@@ -413,8 +426,8 @@ export function conectarEntrada(
     },
     opciones,
   );
-  video.addEventListener("contextmenu", (evento) => evento.preventDefault(), opciones);
-  video.addEventListener(
+  capa.addEventListener("contextmenu", (evento) => evento.preventDefault(), opciones);
+  capa.addEventListener(
     "wheel",
     (evento) => {
       evento.preventDefault();
@@ -516,7 +529,21 @@ export function conectarEntrada(
   teclado.addEventListener("compositionend", escribir, opciones);
   reponer();
 
-  return () => {
+  const ampliar = (factor: number): void => {
+    const marco = capa.getBoundingClientRect();
+    const caja = imagen();
+    const dentro = (valor: number, desde: number, lado: number): number =>
+      Math.min(desde + lado, Math.max(desde, valor));
+    const x = caja && marcado ? caja.left + marcado.x * caja.width : marco.left + marco.width / 2;
+    const y = caja && marcado ? caja.top + marcado.y * caja.height : marco.top + marco.height / 2;
+    ampliacion.ampliar(
+      factor,
+      dentro(x, marco.left, marco.width),
+      dentro(y, marco.top, marco.height),
+    );
+  };
+
+  const soltar = (): void => {
     olvidarToque();
     soltarTodo();
     cancelAnimationFrame(pendiente);
@@ -526,5 +553,6 @@ export function conectarEntrada(
     cursor.style.display = "none";
     fin.abort();
   };
+  return { soltar, ampliar };
 }
 
