@@ -108,6 +108,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     pantalla: (flujo) => {
       video.srcObject = flujo;
       video.classList.add("viva");
+      document.body.classList.add("viendo");
       tarjeta.style.display = "none";
       expuesto.pantallaViva = true;
       void video.play().catch(() => {
@@ -140,6 +141,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     sesion.cerrar();
     video.srcObject = null;
     video.classList.remove("viva");
+    document.body.classList.remove("viendo");
     tarjeta.style.display = "";
     botonConectar.disabled = false;
     expuesto.pantallaViva = false;
@@ -227,6 +229,29 @@ function nombreDelDispositivo(): string {
   return "Navegador";
 }
 
+/** Deja dicho, para despues de recargar, que se estaba conectando. */
+const CONECTANDO = "nexus-conectando";
+
+/**
+ * Si el PC sirve ya otra version de esta pagina.
+ *
+ * Una pestana puede llevar dias abierta: Safari la conserva al cambiar de
+ * aplicacion, y seguiria sin las correcciones hasta que alguien la recargase.
+ */
+async function hayOtraVersion(): Promise<boolean> {
+  try {
+    const pagina = await fetch(location.pathname, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(3_000),
+    });
+    const programa = new URL(import.meta.url).pathname.split("/").pop() ?? "";
+    return pagina.ok && !(await pagina.text()).includes(programa);
+  } catch {
+    // Sin respuesta no se sabe, y conectar dira mejor que pasa.
+    return false;
+  }
+}
+
 async function arrancar(): Promise<void> {
   if (!window.isSecureContext) {
     paso("esta pagina necesita HTTPS: sin contexto seguro no hay claves ni WebRTC", true);
@@ -253,6 +278,7 @@ async function arrancar(): Promise<void> {
   campoHost.value = parametros.get("host") ?? recordado("nexus-host");
   campoClave.value = parametros.get("clave") ?? recordado("nexus-clave-pc");
 
+  let recienCargada = true;
   const intentar = async (emparejamiento: string | null = null): Promise<void> => {
     const servidor = campoServidor.value.trim();
     const host: Host = {
@@ -269,6 +295,12 @@ async function arrancar(): Promise<void> {
         // El enlace ya cumplio: si se queda en la direccion, recargar la pagina
         // volveria a pedir permiso.
         history.replaceState(null, "", location.pathname + location.search);
+      } else if (!recienCargada && (await hayOtraVersion())) {
+        paso("hay una version nueva de esta pagina; se recarga");
+        recordar(servidor, host);
+        sessionStorage.setItem(CONECTANDO, "si");
+        location.reload();
+        return;
       }
       await conectar(identidad, servidor, host);
     } catch (error) {
@@ -279,9 +311,14 @@ async function arrancar(): Promise<void> {
   };
   botonConectar.addEventListener("click", () => void intentar());
 
-  if (parametros.has("servidor") && campoHost.value) {
+  // Recien cargada no se vuelve a mirar: si el servidor diera siempre otra cosa,
+  // se quedaria recargando.
+  const seguir = sessionStorage.getItem(CONECTANDO) !== null;
+  sessionStorage.removeItem(CONECTANDO);
+  if ((seguir || parametros.has("servidor")) && campoHost.value) {
     await intentar(parametros.get("emparejar"));
   }
+  recienCargada = false;
 }
 
 // Abrir otro enlace del PC con la pagina ya abierta solo cambia lo de detras de

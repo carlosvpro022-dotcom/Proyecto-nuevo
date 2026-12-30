@@ -75,12 +75,12 @@
         display: block;
         transform-origin: 0 0;
       }
-      #escenario:has(.viva) {
+      .viendo #escenario {
         overflow: hidden;
       }
       /* Con la pantalla delante, el sitio es para ella: el ultimo paso ya sale
          arriba. */
-      #escenario:has(.viva) + #pasos {
+      .viendo #pasos {
         display: none;
       }
       .tarjeta {

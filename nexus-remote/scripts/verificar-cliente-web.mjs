@@ -432,8 +432,26 @@ try {
   comprobar(await esperarHasta(() => acabadas() === 1, 2_000),
     'y el PC da la sesion por terminada, aunque no haya servidor que se lo diga');
 
-  await page.goto(enlace(base, pc));
+  // Una pestana que se quedo abierta mientras cambiaba la version en el PC.
+  await page.evaluate(() => { globalThis.antigua = true; });
+  let preguntas = 0;
+  const otraVersion = (ruta) => {
+    if (ruta.request().resourceType() !== 'fetch') return ruta.continue();
+    preguntas += 1;
+    return ruta.fulfill({ contentType: 'text/html', body: '<script src="./assets/index-otra.js"></script>' });
+  };
+  await page.route(`${base}/**`, otraVersion);
+  await page.click('#conectar');
   await host.aviso('LLAMA');
+  comprobar(!(await page.evaluate(() => globalThis.antigua)) && preguntas === 1,
+    'si el PC sirve otra version de la pagina, Conectar la recarga una vez y sigue');
+  await page.unroute(`${base}/**`, otraVersion);
+  host.ordenar('rechazar');
+  await esperarHasta(async () => (await errorDe(page)) !== null);
+  await page.evaluate(() => { globalThis.antigua = true; });
+  await page.click('#conectar');
+  await host.aviso('LLAMA');
+  comprobar(await page.evaluate(() => globalThis.antigua), 'y si es la misma, no recarga');
   host.ordenar('aceptar');
   comprobar(await esperarHasta(async () => (await fotogramas()) > 0), 'se puede volver a entrar');
   await page.goto('about:blank');
