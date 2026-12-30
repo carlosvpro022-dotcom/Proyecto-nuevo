@@ -56,7 +56,7 @@ pub struct EncodedFrame {
 /// Convierte fotogramas capturados en flujo H.264.
 pub trait Encoder: Send {
     /// Nombre estable del codificador, para registros y para el panel.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
 
     /// Codifica un fotograma.
     ///
@@ -80,10 +80,9 @@ pub trait Encoder: Send {
 
 /// Codificador por software, el mismo en todas las plataformas.
 ///
-/// Funciona en cualquier equipo sin depender del hardware. En un PC moderno,
-/// Windows ofrece ademas codificacion por hardware, que gasta mucha menos CPU;
-/// cuando se implemente ira detras de este mismo rasgo y este seguira siendo
-/// la alternativa cuando el hardware no este disponible.
+/// Funciona en cualquier equipo sin depender del hardware. Es la alternativa
+/// cuando no hay codificador en la tarjeta grafica o cuando deja de contestar
+/// (ver [`crate::fallback`]).
 pub struct OpenH264Encoder {
     encoder: OpenEncoder,
     scale_percent: u8,
@@ -192,15 +191,15 @@ impl Encoder for OpenH264Encoder {
     }
 
     fn encode(&mut self, frame: &Frame) -> VideoResult<Option<EncodedFrame>> {
-        let bgra = scale::prepare(frame, self.scale_percent)?;
-        if (bgra.width, bgra.height) != self.size {
+        let (bgra, (ancho, alto)) = scale::view(frame, self.scale_percent)?;
+        if (ancho, alto) != self.size {
             // La pantalla cambio de resolucion a mitad de sesion. Rehacer el
             // codificador es trabajo de quien lo usa, que tambien tiene que
             // avisar al otro extremo: aqui se dice y no se adivina.
             return Err(VideoError::BadDimensions {
                 reason: format!(
                     "el fotograma mide {}x{} y el codificador se preparo para {}x{}",
-                    bgra.width, bgra.height, self.size.0, self.size.1
+                    ancho, alto, self.size.0, self.size.1
                 ),
             });
         }
@@ -211,8 +210,7 @@ impl Encoder for OpenH264Encoder {
 
         // `from_bgra8_source` y no `from_rgb_source`: esta ultima pregunta pixel a
         // pixel en coma flotante y tarda veinte veces mas.
-        let yuv =
-            YUVBuffer::from_bgra8_source(BgraSliceU8::new(&bgra.data, (bgra.width, bgra.height)));
+        let yuv = YUVBuffer::from_bgra8_source(BgraSliceU8::new(&bgra, (ancho, alto)));
         let salida = self
             .encoder
             .encode(&yuv)
@@ -239,8 +237,8 @@ impl Encoder for OpenH264Encoder {
         Ok(Some(EncodedFrame {
             data,
             keyframe,
-            width: bgra.width,
-            height: bgra.height,
+            width: ancho,
+            height: alto,
         }))
     }
 
@@ -335,6 +333,38 @@ mod tests {
             }
         }
         rgb
+    }
+
+    /// Hace falta una tarjeta grafica, y los equipos de integracion no tienen:
+    /// se ejecuta a mano en un PC con `--ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "necesita un PC con codificador en la tarjeta grafica"]
+    fn la_tarjeta_grafica_entrega_lo_mismo_que_se_le_da() {
+        use crate::platform::windows::MediaFoundationEncoder;
+
+        let mut codificador = MediaFoundationEncoder::new(ANCHO, ALTO, &perfil_sin_escala())
+            .expect("hay codificador en la tarjeta");
+        println!("codificador: {}", codificador.name());
+        let mut decoder = Decoder::new().expect("decodificador");
+
+        for i in 0..90 {
+            if i == 40 {
+                codificador.request_keyframe();
+            }
+            let entrada = pantalla(i);
+            let salida = codificador
+                .encode(&entrada)
+                .expect("codifica")
+                .expect("una imagen por cada imagen");
+            assert_eq!(salida.keyframe, i == 0 || i == 40, "fotograma {i}");
+            if salida.keyframe {
+                assert!(crate::annexb::contains(&salida.data, crate::annexb::SPS));
+            }
+            let vuelta = decodificar(&mut decoder, &salida.data).expect("se ve");
+            let distancia = diferencia(&como_rgb(&entrada), &vuelta);
+            assert!(distancia < 6.0, "fotograma {i}: difiere en {distancia}");
+        }
     }
 
     #[test]

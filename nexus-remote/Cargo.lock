@@ -2709,6 +2709,8 @@ dependencies = [
  "nexus-core",
  "openh264",
  "thiserror 2.0.21",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

@@ -43,7 +43,7 @@ use nexus_capture::frame::Frame;
 use nexus_capture::pacing::FramePacer;
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::{QualityProfile, Timestamp};
-use nexus_video::{EncodedFrame, Encoder, OpenH264Encoder, VideoError};
+use nexus_video::{EncodedFrame, Encoder, VideoError, best_encoder};
 
 /// Tiempo fallando sin una sola captura buena antes de darse por vencido.
 ///
@@ -124,12 +124,12 @@ impl ScreenPump {
         let (width, height) = size_of(&layout, monitor)?;
         capturer.select_monitor(monitor)?;
 
-        let encoder = OpenH264Encoder::new(width, height, profile)
+        let encoder = best_encoder(width, height, profile)
             .map_err(|e| CaptureError::System(e.to_string()))?;
 
         Ok(Self {
             capturer,
-            encoder: Box::new(encoder),
+            encoder,
             pacer: FramePacer::from_profile(profile),
             profile: *profile,
             monitor,
@@ -223,13 +223,11 @@ impl ScreenPump {
                     alto = frame.height,
                     "la pantalla cambio de tamano"
                 );
-                OpenH264Encoder::new(frame.width, frame.height, &self.profile).and_then(
-                    |mut nuevo| {
-                        let salida = nuevo.encode(frame);
-                        self.encoder = Box::new(nuevo);
-                        salida
-                    },
-                )
+                best_encoder(frame.width, frame.height, &self.profile).and_then(|mut nuevo| {
+                    let salida = nuevo.encode(frame);
+                    self.encoder = nuevo;
+                    salida
+                })
             }
             otro => otro,
         };
@@ -270,10 +268,10 @@ impl ScreenPump {
         let layout = self.capturer.enumerate_monitors()?;
         let (width, height) = size_of(&layout, self.monitor)?;
 
-        let encoder = OpenH264Encoder::new(width, height, profile)
+        let encoder = best_encoder(width, height, profile)
             .map_err(|e| CaptureError::System(e.to_string()))?;
 
-        self.encoder = Box::new(encoder);
+        self.encoder = encoder;
         self.pacer.set_target_fps(profile.target_fps);
         self.profile = *profile;
         // Que se vea ya, aunque la pantalla no se mueva.
@@ -294,11 +292,11 @@ impl ScreenPump {
 
         // El codificador primero: si falla, no se ha cambiado de monitor y la
         // sesion sigue viendo lo que veia.
-        let encoder = OpenH264Encoder::new(width, height, &self.profile)
+        let encoder = best_encoder(width, height, &self.profile)
             .map_err(|e| CaptureError::System(e.to_string()))?;
         self.capturer.select_monitor(index)?;
 
-        self.encoder = Box::new(encoder);
+        self.encoder = encoder;
         self.monitor = index;
         // La ultima captura es del monitor anterior: repetirla seria ensenar
         // lo que ya no se quiere ver.

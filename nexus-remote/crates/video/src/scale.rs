@@ -18,6 +18,8 @@
 //! se vuelve gris. Un gris es mucho mas legible que un hueco, y ademas el
 //! codificador lo comprime mejor que un patron de puntos.
 
+use std::borrow::Cow;
+
 use nexus_capture::frame::{Frame, PixelFormat};
 
 use crate::error::{VideoError, VideoResult};
@@ -44,6 +46,32 @@ pub fn target_size(width: u32, height: u32, scale_percent: u8) -> (usize, usize)
     let ancho = ((f64::from(width) * escala).round() as usize).max(2) & !1;
     let alto = ((f64::from(height) * escala).round() as usize).max(2) & !1;
     (ancho.max(2), alto.max(2))
+}
+
+/// Pixeles BGRA de filas pegadas, con su ancho y su alto.
+pub type Pixels<'a> = (Cow<'a, [u8]>, (usize, usize));
+
+/// Los pixeles listos para codificar y su tamano, copiando solo si hace falta.
+///
+/// Al 100 % la captura ya viene como la quiere el codificador, y copiarla entera
+/// sesenta veces por segundo cuesta varios milisegundos por imagen.
+///
+/// # Errors
+///
+/// Los de [`prepare`].
+pub fn view(frame: &Frame, scale_percent: u8) -> VideoResult<Pixels<'_>> {
+    let origen = (frame.width as usize, frame.height as usize);
+    let largo = origen.0 * origen.1 * 4;
+    if frame.format == PixelFormat::Bgra8
+        && frame.stride == origen.0 * 4
+        && largo > 0
+        && target_size(frame.width, frame.height, scale_percent) == origen
+        && let Some(pixeles) = frame.data.get(..largo)
+    {
+        return Ok((Cow::Borrowed(pixeles), origen));
+    }
+    let lista = prepare(frame, scale_percent)?;
+    Ok((Cow::Owned(lista.data), (lista.width, lista.height)))
 }
 
 /// Convierte un fotograma capturado en BGRA compacto del tamano pedido.
@@ -197,6 +225,46 @@ mod tests {
             captured_at: Timestamp(0),
             monitor_index: 0,
         }
+    }
+
+    #[test]
+    fn al_cien_por_cien_no_se_copia_y_con_relleno_si() {
+        let pegado = Frame {
+            width: 4,
+            height: 2,
+            format: PixelFormat::Bgra8,
+            stride: 16,
+            data: (0..32).collect(),
+            captured_at: nexus_core::Timestamp(0),
+            monitor_index: 0,
+        };
+        let (pixeles, tamano) = view(&pegado, 100).expect("valido");
+        assert!(matches!(pixeles, Cow::Borrowed(_)));
+        assert_eq!((pixeles.as_ref(), tamano), (&pegado.data[..], (4, 2)));
+
+        // El relleno del final de cada fila no puede llegar al codificador.
+        let mut data = pegado.data.clone();
+        data.splice(16..16, [99; 8]);
+        data.extend([99; 8]);
+        let con_relleno = Frame {
+            stride: 24,
+            data,
+            ..pegado
+        };
+        let (pixeles, _) = view(&con_relleno, 100).expect("valido");
+        assert_eq!(pixeles.len(), 32);
+        assert!(!pixeles.contains(&99));
+
+        // Y uno que miente sobre su tamano se rechaza igual que siempre.
+        let corto = Frame {
+            stride: 16,
+            data: vec![0; 20],
+            ..con_relleno
+        };
+        assert!(matches!(
+            view(&corto, 100),
+            Err(VideoError::MalformedFrame(_))
+        ));
     }
 
     #[test]

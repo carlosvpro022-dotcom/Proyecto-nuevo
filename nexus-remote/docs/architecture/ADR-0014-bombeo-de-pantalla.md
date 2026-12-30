@@ -61,6 +61,9 @@ señalización, el teclado y las transferencias.
 
 ### El codificador no se queda con la máquina
 
+(Esto es para el del procesador. Desde el [ADR-0018](ADR-0018-codificador-de-la-tarjeta-grafica.md),
+en Windows codifica la tarjeta gráfica si puede.)
+
 Sin decírselo, openh264 coge todos los núcleos que encuentra. Se le dan la
 mitad, nunca más de cuatro: por arriba reparte el fotograma en más trozos y
 comprime algo peor sin ir mucho más rápido. Un escritorio remoto que acapara el
