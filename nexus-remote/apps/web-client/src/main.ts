@@ -35,6 +35,7 @@ const tarjeta = elemento<HTMLDivElement>("tarjeta");
 const teclado = elemento<HTMLTextAreaElement>("teclado");
 const verTeclado = elemento<HTMLButtonElement>("ver-teclado");
 const desconectar = elemento<HTMLButtonElement>("desconectar");
+const botonConectar = elemento<HTMLButtonElement>("conectar");
 
 const expuesto: Expuesto = {
   identidad: null,
@@ -140,6 +141,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     video.srcObject = null;
     video.classList.remove("viva");
     tarjeta.style.display = "";
+    botonConectar.disabled = false;
     expuesto.pantallaViva = false;
     for (const boton of [verTeclado, desconectar]) {
       boton.hidden = true;
@@ -257,6 +259,9 @@ async function arrancar(): Promise<void> {
       id: campoHost.value.trim(),
       clavePublicaHex: campoClave.value.replace(/\s/g, "").toLowerCase(),
     };
+    // El servidor admite una conexion por dispositivo: pulsar otra vez mientras
+    // el PC decide anularia la peticion que ya esta viendo.
+    botonConectar.disabled = true;
     try {
       if (emparejamiento) {
         await emparejar(identidad, servidor, host, emparejamiento);
@@ -268,9 +273,11 @@ async function arrancar(): Promise<void> {
       await conectar(identidad, servidor, host);
     } catch (error) {
       paso(`fallo: ${error instanceof Error ? error.message : String(error)}`, true);
+    } finally {
+      botonConectar.disabled = limpiar !== null;
     }
   };
-  elemento("conectar").addEventListener("click", () => void intentar());
+  botonConectar.addEventListener("click", () => void intentar());
 
   if (parametros.has("servidor") && campoHost.value) {
     await intentar(parametros.get("emparejar"));

@@ -61,6 +61,7 @@
         align-items: center;
         justify-content: center;
         min-height: 0;
+        overflow: auto;
         background: #000;
       }
       video {
@@ -74,8 +75,9 @@
         display: block;
       }
       .tarjeta {
-        max-width: 560px;
-        margin: 16px;
+        width: min(560px, 100% - 32px);
+        /* `auto` y no `align-items`: si no cabe, se desplaza desde arriba. */
+        margin: auto;
         padding: 20px;
         background: var(--panel);
         border: 1px solid var(--borde);
@@ -134,7 +136,11 @@
         font: inherit;
         font-weight: 600;
       }
+      button:disabled {
+        opacity: 0.5;
+      }
       #pasos {
+        flex-shrink: 0;
         margin: 0;
         padding: 10px 16px;
         max-height: 26vh;

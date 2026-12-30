@@ -237,6 +237,20 @@ try {
   const identidad = await identidadDe(page);
   comprobar(/^[0-9a-f-]{36}$/.test(identidad.dispositivoId), 'el navegador se da un identificador');
   comprobar(identidad.clavePublicaHex.length === 64, 'y una clave publica Ed25519');
+  const tamano = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 664 });
+  const tapados = await page.evaluate(() => {
+    const pasos = document.querySelector('#pasos');
+    pasos.append(...Array.from({ length: 12 }, () => pasos.firstElementChild.cloneNode(true)));
+    return ['#tarjeta h1', '#conectar'].filter((selector) => {
+      const pieza = document.querySelector(selector);
+      pieza.scrollIntoView({ block: 'nearest' });
+      const { left, top, width, height } = pieza.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, top + height / 2) !== pieza;
+    });
+  });
+  comprobar(tapados.length === 0, `en un iPhone de pie se llega a todo${tapados.map((t) => `; no a ${t}`)}`);
+  await page.setViewportSize(tamano);
   host = arrancarHost();
   const pc = await host.presentacion;
   await mkdir(CAPTURAS, { recursive: true });
@@ -261,6 +275,8 @@ try {
   comprobar(!page.url().includes('emparejar'), 'autorizado, se conecta solo y olvida el enlace');
   comprobar((await page.evaluate(() => globalThis.nexus.fotogramas())) === 0,
     'pero no ve nada hasta que aceptan en el PC');
+  comprobar(await page.locator('#conectar').isDisabled(),
+    'y mientras tanto no se puede pulsar Conectar otra vez, que anularia la peticion');
   host.ordenar('aceptar');
   const fotogramas = () => page.evaluate(() => globalThis.nexus.fotogramas());
   const hayImagen = await esperarHasta(async () => (await fotogramas()) > 0);
@@ -357,6 +373,7 @@ try {
 
   await page.click('#desconectar');
   comprobar(await page.locator('#tarjeta').isVisible(), 'desconectar vuelve al principio');
+  comprobar(await page.locator('#conectar').isEnabled(), 'y se puede volver a conectar');
   const acabadas = () => host.registro.join('').split('SessionEnded').length - 1;
   comprobar(await esperarHasta(() => acabadas() === 1, 2_000),
     'y el PC da la sesion por terminada, aunque no haya servidor que se lo diga');
