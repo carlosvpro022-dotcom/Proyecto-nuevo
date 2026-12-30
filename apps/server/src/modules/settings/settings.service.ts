@@ -1,5 +1,5 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import type { BusinessProfile, EmergencyStop } from '@nexus/contracts';
+import type { BusinessProfile, EmergencyStop, MessengerSettings } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
 
@@ -26,6 +26,18 @@ export class SettingsService {
       );
       await this.audit.record(q, actor, 'negocio.modificado', null, { ...p });
       return rows[0]!;
+    });
+  }
+
+  async messenger(): Promise<MessengerSettings> {
+    return (await this.db.query<MessengerSettings>('select messenger_human_agent "humanAgent" from system_flags')).rows[0]!;
+  }
+
+  async updateMessenger(actor: Actor, v: MessengerSettings): Promise<MessengerSettings> {
+    return this.db.tx(async (q) => {
+      await q.query('update system_flags set messenger_human_agent = $1', [v.humanAgent]);
+      await this.audit.record(q, actor, 'messenger.modificado', null, { ...v });
+      return v;
     });
   }
 

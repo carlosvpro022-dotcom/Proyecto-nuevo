@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export * from './conversations.js';
+export * from './page.js';
 
 // ─── Personas ───────────────────────────────────────────────────────────────
 
@@ -57,6 +58,12 @@ export type ProposalState = (typeof PROPOSAL_STATES)[number];
 export const PROPOSAL_KINDS = {
   'whatsapp.mensaje': { label: 'Mensaje de WhatsApp', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
   'whatsapp.lectura': { label: 'Confirmación de lectura', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
+  'messenger.mensaje': { label: 'Mensaje de Messenger', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
+  'messenger.lectura': { label: 'Confirmación de lectura', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
+  'pagina.publicar': { label: 'Publicación en Facebook', approvers: ['propietario', 'marketing'], spends: false },
+  'pagina.editar': { label: 'Cambio en una publicación de Facebook', approvers: ['propietario', 'marketing'], spends: false },
+  'pagina.borrar': { label: 'Borrar una publicación de Facebook', approvers: ['propietario', 'marketing'], spends: false },
+  'pagina.responder': { label: 'Respuesta a un comentario de Facebook', approvers: ['propietario', 'marketing'], spends: false },
   'simulado.mensaje': { label: 'Mensaje (simulado)', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
   'simulado.publicacion': { label: 'Publicación (simulada)', approvers: ['propietario', 'marketing'], spends: false },
   'simulado.anuncio': { label: 'Anuncio con gasto (simulado)', approvers: ['propietario'], spends: true },
@@ -142,6 +149,10 @@ export interface EmergencyStop {
   reason: string | null;
   changedAt: string;
 }
+
+/** Permiso de Meta para responder a mano en Messenger hasta 7 días después. */
+export const messengerSettingsInput = z.object({ humanAgent: z.boolean() });
+export type MessengerSettings = z.infer<typeof messengerSettingsInput>;
 
 export interface AuditEntry {
   id: number;

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Inject, Put } from '@nestjs/common';
-import { businessProfileInput, emergencyStopInput, ROLES } from '@nexus/contracts';
+import { businessProfileInput, emergencyStopInput, messengerSettingsInput, ROLES } from '@nexus/contracts';
 import type { z } from 'zod';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { Roles, Session, type CurrentSession } from '../auth/access.js';
@@ -22,6 +22,21 @@ export class SettingsController {
     @Body(new ZodPipe(businessProfileInput)) body: z.infer<typeof businessProfileInput>,
   ) {
     return this.settings.updateProfile({ id: s.user.id, ip: s.ip }, body);
+  }
+
+  @Get('messenger')
+  @Roles(...ROLES)
+  messenger() {
+    return this.settings.messenger();
+  }
+
+  @Put('messenger')
+  @Roles('propietario')
+  updateMessenger(
+    @Session() s: CurrentSession,
+    @Body(new ZodPipe(messengerSettingsInput)) body: z.infer<typeof messengerSettingsInput>,
+  ) {
+    return this.settings.updateMessenger({ id: s.user.id, ip: s.ip }, body);
   }
 
   @Get('emergency-stop')

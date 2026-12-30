@@ -28,8 +28,10 @@ const env = {
   WHATSAPP_ACCESS_TOKEN: 'credencial-de-prueba-1234567890',
   WHATSAPP_PHONE_NUMBER_ID: '111',
   WHATSAPP_BUSINESS_ACCOUNT_ID: '222',
-  WHATSAPP_APP_SECRET: 'secreto-de-prueba',
-  WHATSAPP_VERIFY_TOKEN: 'verificacion-de-prueba',
+  FACEBOOK_PAGE_ACCESS_TOKEN: 'credencial-de-pagina-1234567890',
+  FACEBOOK_PAGE_ID: '444',
+  META_APP_SECRET: 'secreto-de-prueba',
+  META_VERIFY_TOKEN: 'verificacion-de-prueba',
 };
 
 export default defineConfig({

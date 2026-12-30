@@ -9,7 +9,8 @@ import { Db } from '../../common/db.js';
 import { Webhook } from '../auth/access.js';
 import { QUEUES } from '../jobs/queues.js';
 
-@Controller('webhooks/whatsapp')
+/** La aplicación de Meta es una: los canales comparten firma y comprobación. */
+@Controller(['webhooks/whatsapp', 'webhooks/facebook'])
 export class WebhookController {
   constructor(
     @Inject(WEBHOOK_CONFIG) private readonly config: WebhookConfig,
@@ -22,7 +23,7 @@ export class WebhookController {
   @Header('content-type', 'text/plain')
   verify(@Query() query: Record<string, unknown>) {
     const token = query['hub.verify_token'];
-    const expected = this.config.WHATSAPP_VERIFY_TOKEN;
+    const expected = this.config.META_VERIFY_TOKEN;
     if (!expected || typeof token !== 'string' || !same(token, expected)) throw new ForbiddenException();
     const challenge = query['hub.challenge'];
     return typeof challenge === 'string' ? challenge : '';
@@ -36,8 +37,8 @@ export class WebhookController {
   @Webhook()
   @HttpCode(200)
   async receive(@Req() req: RawBodyRequest<Request>) {
-    const secret = this.config.WHATSAPP_APP_SECRET;
-    if (!secret) throw new ServiceUnavailableException('WhatsApp no está conectado');
+    const secret = this.config.META_APP_SECRET;
+    if (!secret) throw new ServiceUnavailableException('Meta no está conectada');
     const raw = req.rawBody;
     const signature = req.get('x-hub-signature-256') ?? '';
     if (!raw || !same(signature, `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`)) {

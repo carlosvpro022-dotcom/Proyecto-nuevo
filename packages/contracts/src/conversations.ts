@@ -86,8 +86,10 @@ export interface Message {
   error: string | null;
   sentAt: string;
   authorName: string | null;
+  /** Escrito desde Facebook, fuera de Nexus. */
+  isExternal: boolean;
   proposalId: string | null;
-  /** Se puede citar o reaccionar solo si WhatsApp ya le dio identificador. */
+  /** Se puede citar o reaccionar solo si el canal ya le dio identificador. */
   addressable: boolean;
   quoted: { body: string | null; type: string; direction: 'in' | 'out' } | null;
   file: FileInfo | null;
@@ -96,6 +98,12 @@ export interface Message {
 }
 
 // ─── Conversaciones y contactos ─────────────────────────────────────────────
+
+export const CHANNELS = { whatsapp: 'WhatsApp', messenger: 'Messenger' } as const;
+export type Channel = keyof typeof CHANNELS;
+/** Lo que Messenger admite: menos texto, archivos de hasta 25 MB y sin texto al pie. */
+export const MESSENGER_MAX_TEXT = 2000;
+export const MESSENGER_MAX_BYTES = 25 * MB;
 
 export interface Label {
   id: string;
@@ -111,10 +119,14 @@ export interface Contact {
   notes: string | null;
   isBlocked: boolean;
   labels: Label[];
-  conversationId: string | null;
+  /** Una por canal; solo las que puede ver quien pregunta. */
+  conversations: Array<{ id: string; channel: Channel }>;
+  /** La última unión con otra ficha, si se puede deshacer. */
+  merge: { id: string; name: string; at: string } | null;
 }
 export interface Conversation {
   id: string;
+  channel: Channel;
   contact: Contact;
   assignedTo: { id: string; name: string } | null;
   lastMessageAt: string | null;
@@ -123,8 +135,10 @@ export interface Conversation {
   isArchived: boolean;
   isPinned: boolean;
   isMuted: boolean;
-  /** Pasada esta hora solo se admiten plantillas. */
+  /** Pasada esta hora, WhatsApp solo admite plantillas y Messenger nada. */
   windowClosesAt: string | null;
+  /** Messenger: límite para que responda una persona. Null si Meta no concedió el permiso. */
+  extendedUntil: string | null;
   pendingDrafts: number;
 }
 
@@ -135,6 +149,7 @@ export const conversationQuery = z.object({
   unread: flag.default(false),
   archived: flag.default(false),
   mine: flag.default(false),
+  channel: z.enum(['whatsapp', 'messenger']).optional(),
 });
 export const newConversationInput = z.object({
   phone: z
@@ -154,6 +169,7 @@ export const updateContactInput = z
   .object({ name: z.string().trim().max(120).nullable(), notes: z.string().max(4000).nullable(), isBlocked: z.boolean() })
   .partial();
 export const contactLabelsInput = z.object({ labelIds: z.array(z.uuid()).max(50) });
+export const mergeInput = z.object({ from: z.uuid() });
 export const labelInput = z.object({
   name: z.string().trim().min(1).max(40),
   color: z.string().toLowerCase().regex(/^#[0-9a-f]{6}$/, 'Color inválido'),
@@ -169,7 +185,8 @@ export const draftRuleInput = z
     enabled: z.boolean().default(true),
     keyword: z.string().trim().max(120).nullable().default(null),
     matchType: z.enum(['contains', 'equals', 'starts_with']).default('contains'),
-    replyText: z.string().trim().min(1).max(4096),
+    /** El límite de Messenger: el mismo borrador sirve en los dos canales. */
+    replyText: z.string().trim().min(1).max(MESSENGER_MAX_TEXT),
     activeFrom: minutes,
     activeTo: minutes,
     priority: z.int().min(0).max(100).default(0),

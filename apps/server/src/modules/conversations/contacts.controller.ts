@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
-import { contactLabelsInput, contactQuery, labelInput, ROLES, updateContactInput } from '@nexus/contracts';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { contactLabelsInput, contactQuery, labelInput, mergeInput, ROLES, updateContactInput } from '@nexus/contracts';
 import type { z } from 'zod';
 import { ZodPipe } from '../../common/zod.pipe.js';
 import { Roles, Session, type CurrentSession } from '../auth/access.js';
@@ -35,6 +35,20 @@ export class ContactsController {
     @Body(new ZodPipe(contactLabelsInput)) body: z.infer<typeof contactLabelsInput>,
   ) {
     return this.contacts.setLabels(actor(s), id, body.labelIds);
+  }
+
+  @Post('contacts/:id/merge')
+  @Roles(...ROLES)
+  @HttpCode(200)
+  merge(@Session() s: CurrentSession, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(mergeInput)) body: z.infer<typeof mergeInput>) {
+    return this.contacts.merge(actor(s), id, body.from);
+  }
+
+  @Post('contacts/:id/unmerge')
+  @Roles(...ROLES)
+  @HttpCode(200)
+  unmerge(@Session() s: CurrentSession, @Param('id', ParseUUIDPipe) id: string) {
+    return this.contacts.unmerge(actor(s), id);
   }
 
   @Get('labels')

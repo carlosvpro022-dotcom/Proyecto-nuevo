@@ -1,3 +1,5 @@
+import type { Conversation } from '@nexus/contracts';
+
 const TIME = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' });
 const DATE = new Intl.DateTimeFormat('es', { day: '2-digit', month: '2-digit', year: '2-digit' });
 const WEEKDAY = new Intl.DateTimeFormat('es', { weekday: 'long' });
@@ -31,6 +33,7 @@ export function timeLeft(closesAt: string | null, now: number): string | null {
   const ms = closesAt ? new Date(closesAt).getTime() - now : 0;
   if (ms <= 0) return null;
   const hours = Math.floor(ms / 3_600_000);
+  if (hours >= 48) return `${Math.floor(hours / 24)} días`;
   const minutes = Math.floor((ms % 3_600_000) / 60_000);
   return hours ? `${hours} h ${minutes} min` : `${minutes} min`;
 }
@@ -38,7 +41,7 @@ export function timeLeft(closesAt: string | null, now: number): string | null {
 const TYPES: Record<string, string> = {
   image: 'Foto', video: 'Vídeo', audio: 'Audio', sticker: 'Sticker', document: 'Documento', location: 'Ubicación',
   contacts: 'Contacto', order: 'Pedido', products: 'Productos', template: 'Plantilla',
-  unsupported: 'Mensaje que WhatsApp no permite mostrar aquí',
+  unsupported: 'Mensaje que no se puede mostrar aquí',
 };
 export const typeName = (type: string) => TYPES[type] ?? 'Mensaje';
 
@@ -47,4 +50,12 @@ export const toClock = (minutes: number | null) =>
 export function toMinutes(clockTime: string): number | null {
   const m = /^(\d{2}):(\d{2})/.exec(clockTime);
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** Qué se puede escribir ahora. `extended`: Messenger, solo una persona y hasta 7 días. */
+export function windowOf(c: Conversation, now: number): { state: 'open' | 'extended' | 'closed'; left: string | null } {
+  const open = timeLeft(c.windowClosesAt, now);
+  if (open) return { state: 'open', left: open };
+  const extended = timeLeft(c.extendedUntil, now);
+  return { state: extended ? 'extended' : 'closed', left: extended };
 }

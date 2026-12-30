@@ -1,10 +1,10 @@
 'use client';
 
-import { mediaKind, type Conversation, type FileInfo, type Message, type OutgoingMessage } from '@nexus/contracts';
+import { CHANNELS, mediaKind, MESSENGER_MAX_BYTES, MESSENGER_MAX_TEXT, type Channel, type Conversation, type FileInfo, type Message, type OutgoingMessage } from '@nexus/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Dialog, Failure, Input } from '@/components/ui';
 import { api, ApiError, useAction } from '@/lib/api';
-import { bytes, timeLeft, typeName } from '@/lib/format';
+import { bytes, typeName, windowOf } from '@/lib/format';
 import { useNow } from '@/lib/live';
 import { LocationPicker, ProductPicker, TemplatePicker } from './selectores';
 
@@ -38,7 +38,9 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
     area.current.style.height = `${area.current.scrollHeight}px`;
   }, [text]);
 
-  const windowOpen = timeLeft(c.windowClosesAt, now) !== null;
+  const { state } = windowOf(c, now);
+  const windowOpen = state !== 'closed';
+  const whatsapp = c.channel === 'whatsapp';
 
   /** El identificador nace aquí: si la red falla y se repite, no sale dos veces. */
   async function deliver(message: OutgoingMessage, done: () => void, id: string = crypto.randomUUID(), force = false): Promise<boolean> {
@@ -83,7 +85,17 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
           <Button onClick={collision.retry}>Enviar igualmente</Button>
         </div>
       )}
-      {!windowOpen && (
+      {state === 'extended' && (
+        <p className="mb-2 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950">
+          Han pasado más de 24 h. Meta permite contestar a mano a lo que preguntó; no se pueden mandar promociones ni ofertas.
+        </p>
+      )}
+      {!windowOpen && !whatsapp && (
+        <p className="mb-2 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950">
+          Ha pasado el plazo que da Messenger para contestar. Podrás escribirle cuando vuelva a hacerlo.
+        </p>
+      )}
+      {!windowOpen && whatsapp && (
         <div className="mb-2 flex flex-wrap items-center gap-3 rounded-md bg-amber-100 px-3 py-2 text-sm text-amber-950">
           <span className="flex-1">Han pasado más de 24 h desde su último mensaje. WhatsApp solo permite una plantilla.</span>
           <Button onClick={() => setOpen('template')}>Elegir plantilla</Button>
@@ -126,10 +138,10 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
           ref={area}
           rows={1}
           aria-label="Escribe un mensaje"
-          placeholder={windowOpen ? 'Escribe un mensaje' : 'Solo plantillas'}
+          placeholder={windowOpen ? 'Escribe un mensaje' : whatsapp ? 'Solo plantillas' : 'A la espera de que escriba'}
           disabled={!windowOpen}
           value={text}
-          maxLength={4096}
+          maxLength={whatsapp ? 4096 : MESSENGER_MAX_TEXT}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             // `isComposing`: con acentos y otros teclados, Intro confirma el carácter.
@@ -152,6 +164,10 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
             <button type="button" className={TOOL} onClick={() => picker.current?.click()}>
               Archivo
             </button>
+          </>
+        )}
+        {windowOpen && whatsapp && (
+          <>
             <button type="button" className={TOOL} onClick={() => setOpen('location')}>
               Ubicación
             </button>
@@ -160,9 +176,11 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
             </button>
           </>
         )}
-        <button type="button" className={TOOL} onClick={() => setOpen('template')}>
-          Plantilla
-        </button>
+        {whatsapp && (
+          <button type="button" className={TOOL} onClick={() => setOpen('template')}>
+            Plantilla
+          </button>
+        )}
         <input
           ref={picker}
           type="file"
@@ -180,6 +198,7 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
       {file && (
         <FileDialog
           file={file}
+          channel={c.channel}
           error={error}
           onClose={() => setFile(undefined)}
           onSend={(fileId, caption) =>
@@ -194,12 +213,19 @@ export function Composer({ conversation: c, seenSeq, text, setText, replyTo, cle
   );
 }
 
-function FileDialog(props: { file: File; error: string | undefined; onClose: () => void; onSend: (fileId: string, caption: string) => Promise<boolean> }) {
-  const { file, onClose, onSend } = props;
+function FileDialog(props: {
+  file: File;
+  channel: Channel;
+  error: string | undefined;
+  onClose: () => void;
+  onSend: (fileId: string, caption: string) => Promise<boolean>;
+}) {
+  const { file, channel, onClose, onSend } = props;
   const { busy, error, run } = useAction();
   const uploaded = useRef<string>(undefined);
   const mime = file.type || 'application/octet-stream';
-  const { kind, maxBytes } = mediaKind(mime);
+  const { kind, maxBytes: kindMax } = mediaKind(mime);
+  const maxBytes = channel === 'messenger' ? Math.min(kindMax, MESSENGER_MAX_BYTES) : kindMax;
   const tooBig = file.size > maxBytes;
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -217,8 +243,8 @@ function FileDialog(props: { file: File; error: string | undefined; onClose: () 
         <p className="text-sm break-words">
           {file.name} · {bytes(file.size)} · se enviará como {typeName(kind).toLowerCase()}
         </p>
-        {tooBig && <Failure>WhatsApp admite hasta {bytes(maxBytes)} en este tipo de archivo.</Failure>}
-        {kind !== 'audio' && kind !== 'sticker' && <Input label="Texto (opcional)" name="caption" maxLength={1024} />}
+        {tooBig && <Failure>{CHANNELS[channel]} admite hasta {bytes(maxBytes)} en este tipo de archivo.</Failure>}
+        {channel === 'whatsapp' && kind !== 'audio' && kind !== 'sticker' && <Input label="Texto (opcional)" name="caption" maxLength={1024} />}
         <Failure>{error ?? props.error}</Failure>
         <Button type="submit" disabled={busy || tooBig}>
           {busy ? 'Enviando…' : 'Enviar archivo'}

@@ -19,6 +19,11 @@ const RULES: Array<{ what: string; pattern: RegExp; allowed: string[] }> = [
     allowed: ['apps/server/src/modules/outbound/'],
   },
   {
+    what: 'escribir en Meta',
+    pattern: /\bGraphWriter\b|graph\.writer/,
+    allowed: ['apps/server/src/modules/outbound/', 'apps/server/src/worker.module.ts'],
+  },
+  {
     what: 'usar la pasarela de salida',
     pattern: /outbound\.gateway|\bOutboundGateway\b|\.deliver\(/,
     allowed: [
@@ -76,6 +81,12 @@ describe('frontera de salida', () => {
     const source = fs.readFileSync(path.join(ROOT, 'apps/server/src/modules/meta/graph.reader.ts'), 'utf8');
     expect(source).toMatch(/\bfetch\(url, \{/);
     expect(source).not.toMatch(/method|body\s*:|POST|PUT|PATCH|DELETE/);
+  });
+
+  it('4.5 · no hay nada de Instagram: ni permisos, ni tablas, ni pantallas', () => {
+    const files = [...sources('apps'), ...sources('packages'), ...fs.readdirSync(path.join(ROOT, 'db/migrations')).map((f) => `db/migrations/${f}`)];
+    expect(files.some((f) => f.endsWith('0003_messenger_y_pagina.sql'))).toBe(true);
+    expect(files.filter((f) => /instagram|\big_/i.test(f + fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
   });
 
   it('la API no carga la pasarela ni el lector de Meta', () => {

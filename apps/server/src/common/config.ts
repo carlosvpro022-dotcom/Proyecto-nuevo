@@ -27,37 +27,52 @@ const optional = z.string().optional().transform((v) => v || undefined);
 
 /** Lo que necesita la API para recibir avisos de Meta. */
 const webhookSchema = z
-  .object({ WHATSAPP_APP_SECRET: optional, WHATSAPP_VERIFY_TOKEN: optional })
-  .refine((c) => !c.WHATSAPP_APP_SECRET === !c.WHATSAPP_VERIFY_TOKEN, 'Faltan WHATSAPP_APP_SECRET o WHATSAPP_VERIFY_TOKEN');
+  .object({ META_APP_SECRET: optional, META_VERIFY_TOKEN: optional })
+  .refine((c) => !c.META_APP_SECRET === !c.META_VERIFY_TOKEN, 'Faltan META_APP_SECRET o META_VERIFY_TOKEN');
 export type WebhookConfig = z.infer<typeof webhookSchema>;
 export const WEBHOOK_CONFIG = Symbol('WEBHOOK_CONFIG');
 
 export function loadWebhookConfig(env: NodeJS.ProcessEnv = process.env): WebhookConfig {
-  if (env['NODE_ENV'] === 'production' && env['WHATSAPP_ACCESS_TOKEN']) {
-    throw new Error('WHATSAPP_ACCESS_TOKEN solo debe estar en el worker, no en la API');
-  }
+  const leaked = ['WHATSAPP_ACCESS_TOKEN', 'FACEBOOK_PAGE_ACCESS_TOKEN'].find((name) => env[name]);
+  if (env['NODE_ENV'] === 'production' && leaked) throw new Error(`${leaked} solo debe estar en el worker, no en la API`);
   return parse(webhookSchema, env);
 }
 
-/** Credenciales de WhatsApp. Solo las tiene el worker. Null: canal sin conectar. */
-const metaSchema = z.object({
+/** Credenciales de Meta. Solo las tiene el worker. Null: canal sin conectar. */
+const whatsappSchema = z.object({
   WHATSAPP_ACCESS_TOKEN: z.string().min(20),
   WHATSAPP_PHONE_NUMBER_ID: z.string().regex(/^\d+$/),
   WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().regex(/^\d+$/),
-  META_GRAPH_URL: z.url(),
 });
-export type MetaConfig = z.infer<typeof metaSchema>;
+/** La página sirve para Messenger y para las publicaciones. */
+const pageSchema = z.object({
+  FACEBOOK_PAGE_ACCESS_TOKEN: z.string().min(20),
+  FACEBOOK_PAGE_ID: z.string().regex(/^\d+$/),
+});
+export interface MetaConfig {
+  graphUrl: string;
+  whatsapp: { token: string; phoneNumberId: string; accountId: string } | null;
+  page: { token: string; id: string } | null;
+}
+export type MetaAccount = 'whatsapp' | 'page';
 export const META_CONFIG = Symbol('META_CONFIG');
 
-export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig | null {
-  if (!env['WHATSAPP_ACCESS_TOKEN']) return null;
+export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig {
   const real = 'https://graph.facebook.com';
-  const url = env['META_GRAPH_URL'] || real;
+  const graphUrl = env['META_GRAPH_URL'] || real;
   // El desvío a una Meta simulada no puede existir en producción: recibiría la credencial.
-  if (url !== real && env['NODE_ENV'] !== 'development' && env['NODE_ENV'] !== 'test') {
+  if (graphUrl !== real && env['NODE_ENV'] !== 'development' && env['NODE_ENV'] !== 'test') {
     throw new Error('META_GRAPH_URL solo se admite en desarrollo y pruebas');
   }
-  return parse(metaSchema, { ...env, META_GRAPH_URL: url });
+  const wa = env['WHATSAPP_ACCESS_TOKEN'] ? parse(whatsappSchema, env) : null;
+  const page = env['FACEBOOK_PAGE_ACCESS_TOKEN'] ? parse(pageSchema, env) : null;
+  return {
+    graphUrl,
+    whatsapp: wa && {
+      token: wa.WHATSAPP_ACCESS_TOKEN, phoneNumberId: wa.WHATSAPP_PHONE_NUMBER_ID, accountId: wa.WHATSAPP_BUSINESS_ACCOUNT_ID,
+    },
+    page: page && { token: page.FACEBOOK_PAGE_ACCESS_TOKEN, id: page.FACEBOOK_PAGE_ID },
+  };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

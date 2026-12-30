@@ -2,9 +2,9 @@ import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundExce
 import { canApprove, PROPOSAL_KINDS, type CreateProposal, type Proposal, type ProposalKind, type User } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
-import { obstacleTo } from '../conversations/outgoing.js';
 import { QUEUES } from '../jobs/queues.js';
 import { SettingsService } from '../settings/settings.service.js';
+import { obstacleOf } from './obstacles.js';
 
 const SELECT = `
   select p.id, p.kind, p.origin, p.summary, p.payload, p.conversation_id "conversationId",
@@ -13,7 +13,7 @@ const SELECT = `
          p.max_spend_minor "maxSpendMinor", p.currency, p.state,
          p.created_by "createdBy", c.name "createdByName",
          ap.name "approvedByName", a.approved_at "approvedAt",
-         e.external_id "externalId", e.error,
+         e.external_id "externalId", coalesce(e.error, p.cancel_reason) error,
          p.expires_at "expiresAt", p.created_at "createdAt"
     from action_proposals p
     left join users c on c.id = p.created_by
@@ -40,8 +40,8 @@ export class ProposalsService {
   async list(viewer: User): Promise<Proposal[]> {
     const { rows } = await this.db.query<Proposal>(
       `${SELECT} where ${VISIBLE}
-          and (p.conversation_id is null or (p.kind = 'whatsapp.mensaje' and (p.origin <> 'human' or p.state = 'unknown')))
-        order by (p.state = 'pending') desc, p.created_at desc limit 100`,
+          and (p.conversation_id is null or (p.kind in ('whatsapp.mensaje', 'messenger.mensaje') and (p.origin <> 'human' or p.state = 'unknown')))
+        order by (p.state in ('pending', 'approved')) desc, p.created_at desc limit 100`,
       visibility(viewer),
     );
     return rows;
@@ -84,12 +84,12 @@ export class ProposalsService {
       if (p.expired) throw new ConflictException('La propuesta ha caducado');
       if (p.payloadHash !== seenHash) throw new ConflictException('El contenido no coincide con lo que viste. Recarga y revisa.');
 
-      if (p.kind === 'whatsapp.mensaje') {
-        const obstacle = await obstacleTo(q, p.payload['conversationId'] as string, p.payload['message']);
-        if (obstacle) throw new ConflictException(obstacle);
-      }
+      const obstacle = await obstacleOf(q, { id, ...p });
+      if (obstacle && obstacle.code !== 'early') throw new ConflictException(obstacle);
+      const publishAt = p.payload['publishAt'] as string | undefined;
+      if (publishAt && !obstacle) throw new ConflictException('La hora programada ya ha pasado. Prepárala de nuevo.');
 
-      await this.authorize(q, actor.id, id, seenHash);
+      await this.authorize(q, actor.id, id, seenHash, publishAt);
       await this.audit.record(q, actor, 'propuesta.aprobada', target(id), { kind: p.kind, hash: seenHash });
       return this.find(q, actor.user, id);
     });
@@ -109,10 +109,10 @@ export class ProposalsService {
     await this.authorize(q, actor.id, id, rows[0]!.hash);
   }
 
-  private async authorize(q: Queryable, personId: string, id: string, hash: string): Promise<void> {
+  private async authorize(q: Queryable, personId: string, id: string, hash: string, runAt?: string): Promise<void> {
     await q.query('insert into approvals (proposal_id, approved_hash, approved_by) values ($1, $2, $3)', [id, hash, personId]);
     await q.query(`update action_proposals set state = 'approved' where id = $1`, [id]);
-    await q.query('insert into jobs_outbox (queue, ref_id) values ($1, $2)', [QUEUES.executions, id]);
+    await q.query('insert into jobs_outbox (queue, ref_id, run_at) values ($1, $2, coalesce($3, now()))', [QUEUES.executions, id, runAt ?? null]);
   }
 
   async reject(actor: Actor & { user: User }, id: string, reason: string): Promise<Proposal> {
@@ -156,8 +156,8 @@ export class ProposalsService {
   }
 
   private async lock(q: Queryable, viewer: User, id: string) {
-    const { rows } = await q.query<Pick<Proposal, 'kind' | 'state' | 'payload' | 'payloadHash'> & { expired: boolean }>(
-      `select p.kind, p.state, p.payload, p.payload_hash "payloadHash", p.expires_at <= now() expired
+    const { rows } = await q.query<Pick<Proposal, 'kind' | 'origin' | 'state' | 'payload' | 'payloadHash'> & { expired: boolean }>(
+      `select p.kind, p.origin, p.state, p.payload, p.payload_hash "payloadHash", p.expires_at <= now() expired
          from action_proposals p where ${VISIBLE} and p.id = $4 for update of p`,
       [...visibility(viewer), id],
     );

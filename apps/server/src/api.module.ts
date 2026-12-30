@@ -22,6 +22,8 @@ import { HealthController } from './modules/health/health.controller.js';
 import { LibraryController } from './modules/meta/library.controller.js';
 import { LibraryService } from './modules/meta/library.service.js';
 import { WebhookController } from './modules/meta/webhook.controller.js';
+import { PageController } from './modules/page/page.controller.js';
+import { PageService } from './modules/page/page.service.js';
 import { SettingsController } from './modules/settings/settings.controller.js';
 import { SettingsService } from './modules/settings/settings.service.js';
 import { UsersController } from './modules/users/users.controller.js';
@@ -34,6 +36,7 @@ import { UsersService } from './modules/users/users.service.js';
   controllers: [
     AuthController, UsersController, ProposalsController, SettingsController, AuditController, HealthController,
     WebhookController, ConversationsController, ContactsController, RulesController, FilesController, LibraryController, EventsController,
+    PageController,
   ],
   providers: [
     AuthClient,
@@ -48,6 +51,7 @@ import { UsersService } from './modules/users/users.service.js';
     EventsService,
     StorageClient,
     LibraryService,
+    PageService,
     { provide: WEBHOOK_CONFIG, useFactory: () => loadWebhookConfig() },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

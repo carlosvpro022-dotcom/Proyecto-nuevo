@@ -652,11 +652,14 @@ describe('organización', () => {
 describe('configuración', () => {
   it('la credencial no puede salir hacia un destino que no sea Meta ni estar en la API', () => {
     const env = { WHATSAPP_ACCESS_TOKEN: 'x'.repeat(30), WHATSAPP_PHONE_NUMBER_ID: '1', WHATSAPP_BUSINESS_ACCOUNT_ID: '2' };
-    expect(loadMetaConfig({})).toBeNull();
-    expect(loadMetaConfig(env)!.META_GRAPH_URL).toBe('https://graph.facebook.com');
+    const page = { FACEBOOK_PAGE_ACCESS_TOKEN: 'y'.repeat(30), FACEBOOK_PAGE_ID: '4' };
+    expect(loadMetaConfig({})).toMatchObject({ whatsapp: null, page: null });
+    expect(loadMetaConfig(page)).toMatchObject({ whatsapp: null, page: { id: '4' } });
+    expect(loadMetaConfig(env).graphUrl).toBe('https://graph.facebook.com');
     expect(() => loadMetaConfig({ ...env, NODE_ENV: 'production', META_GRAPH_URL: 'http://otro' })).toThrow();
     expect(() => loadMetaConfig({ ...env, META_GRAPH_URL: 'http://otro' })).toThrow();
     expect(() => loadWebhookConfig({ ...env, NODE_ENV: 'production' })).toThrow(/solo debe estar en el worker/);
-    expect(() => loadWebhookConfig({ WHATSAPP_APP_SECRET: 'x' })).toThrow();
+    expect(() => loadWebhookConfig({ ...page, NODE_ENV: 'production' })).toThrow(/solo debe estar en el worker/);
+    expect(() => loadWebhookConfig({ META_APP_SECRET: 'x' })).toThrow();
   });
 });

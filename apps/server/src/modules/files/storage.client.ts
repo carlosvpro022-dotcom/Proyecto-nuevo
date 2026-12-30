@@ -31,6 +31,11 @@ export class StorageClient {
     return res;
   }
 
+  /** Entero en memoria, para subirlo a un destino. */
+  async blob(id: string, mime: string): Promise<Blob> {
+    return new Blob([await (await this.get(id)).arrayBuffer()], { type: mime });
+  }
+
   private async ensureBucket(): Promise<void> {
     const headers = { 'content-type': 'application/json' };
     const body = JSON.stringify({ id: BUCKET, name: BUCKET, public: false });

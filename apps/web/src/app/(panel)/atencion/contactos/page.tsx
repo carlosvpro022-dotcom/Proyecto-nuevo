@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ContactCard } from '@/components/atencion/ficha';
 import { Sections } from '@/components/atencion/secciones';
-import { Button, Card, Dialog, Failure, Input, LabelChip, Select } from '@/components/ui';
+import { Button, Card, ChannelChip, Dialog, Failure, Input, LabelChip, Select } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
 import { useUser } from '@/lib/user';
 
@@ -28,7 +28,7 @@ export default function ContactsPage() {
 
   const write = (c: Contact) =>
     void run(async () => {
-      const id = c.conversationId ?? (await api<Conversation>('POST', '/conversations', { phone: c.phone })).id;
+      const id = c.conversations[0]?.id ?? (await api<Conversation>('POST', '/conversations', { phone: c.phone })).id;
       router.push(`/atencion?c=${id}`);
     });
 
@@ -58,6 +58,9 @@ export default function ContactsPage() {
               </p>
               <p className="text-sm text-slate-600">{c.phone ? `+${c.phone}` : 'Sin teléfono visible'}</p>
               <p className="mt-1 flex flex-wrap gap-1">
+                {c.conversations.map((v) => (
+                  <ChannelChip key={v.id} channel={v.channel} />
+                ))}
                 {c.labels.map((l) => (
                   <LabelChip key={l.id} label={l} />
                 ))}
@@ -73,7 +76,7 @@ export default function ContactsPage() {
       {!agent && labels.data && <Labels labels={labels.data} onChange={() => (void labels.reload(), void reload())} />}
       {current && (
         <Dialog title={current.name} onClose={() => setOpen(undefined)}>
-          <ContactCard contact={current} onChange={() => void reload()} />
+          <ContactCard key={current.merge?.id} contact={current} onChange={() => void reload()} />
         </Dialog>
       )}
     </div>

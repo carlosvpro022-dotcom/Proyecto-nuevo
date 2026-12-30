@@ -1,29 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
-  mediaKind, renderTemplate, templateFields,
-  type Conversation, type ConversationStats, type Message, type OutgoingMessage, type SendMessage, type User,
+  mediaKind, MESSENGER_MAX_BYTES, MESSENGER_MAX_TEXT, renderTemplate, templateFields,
+  type Channel, type Conversation, type ConversationStats, type Message, type OutgoingMessage, type SendMessage, type User,
 } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
+import { obstacleTo } from '../approvals/obstacles.js';
 import { ProposalsService } from '../approvals/proposals.service.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
 import { LibraryService } from '../meta/library.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { CONTACT_JSON, like, PHONE_JOIN, viewerParams, VISIBLE } from './access.js';
 import { lockIdentities, openConversation, resolveContact } from './identity.js';
-import { addressOf, obstacleTo, type StoredMessage, type WhatsAppPayload } from './outgoing.js';
+import { addressOf, type MessagePayload, type StoredMessage } from './outgoing.js';
 
 export type PersonActor = Actor & { user: User };
 
 const PAGE = 50;
 const SELECT = `
-  select c.id, ${CONTACT_JSON} contact,
+  select c.id, c.channel, ${CONTACT_JSON} contact,
          case when u.id is null then null else jsonb_build_object('id', u.id, 'name', u.name) end "assignedTo",
          c.last_message_at "lastMessageAt", m.last "lastMessage", c.unread_count "unreadCount",
          c.is_archived "isArchived", c.is_pinned "isPinned", c.is_muted "isMuted",
          c.last_inbound_at + interval '24 hours' "windowClosesAt",
+         case when c.channel = 'messenger' and f.messenger_human_agent then c.last_inbound_at + interval '7 days' end "extendedUntil",
          (select count(*) from action_proposals p where p.conversation_id = c.id and p.state = 'pending' and p.expires_at > now()) "pendingDrafts"
     from conversations c
+    cross join system_flags f
     join contacts k on k.id = c.contact_id and k.merged_into is null
     ${PHONE_JOIN}
     left join users u on u.id = c.assigned_to
@@ -38,6 +41,7 @@ export interface ConversationFilter {
   unread: boolean;
   archived: boolean;
   mine: boolean;
+  channel?: Channel | undefined;
 }
 
 @Injectable()
@@ -57,8 +61,9 @@ export class ConversationsService {
          and ($6::uuid is null or exists (select 1 from contact_labels x where x.contact_id = k.id and x.label_id = $6))
          and ($7 = '' or concat_ws(' ', k.name, k.profile_name, i.phone) ilike $8
               or exists (select 1 from messages x where x.conversation_id = c.id and x.body ilike $8))
+         and ($9::text is null or c.channel = $9)
        order by c.is_pinned desc, c.last_message_at desc nulls last limit 300`,
-      [...viewerParams(viewer), f.archived, f.unread, f.mine, f.labelId ?? null, f.q, like(f.q)],
+      [...viewerParams(viewer), f.archived, f.unread, f.mine, f.labelId ?? null, f.q, like(f.q), f.channel ?? null],
     );
     return rows;
   }
@@ -73,7 +78,7 @@ export class ConversationsService {
       `select m.id, m.seq, m.direction, m.type, m.body, m.payload, m.status, m.error, m.sent_at "sentAt",
               m.proposal_id "proposalId", m.external_id is not null addressable,
               m.customer_reaction "customerReaction", m.own_reaction "ownReaction",
-              u.name "authorName",
+              u.name "authorName", m.is_external "isExternal",
               case when x.id is null then null
                    else jsonb_build_object('body', left(x.body, 200), 'type', x.type, 'direction', x.direction) end quoted,
               case when f.id is null then null
@@ -94,8 +99,8 @@ export class ConversationsService {
   async open(actor: PersonActor, phone: string, name?: string): Promise<Conversation> {
     return this.db.tx(async (q) => {
       await lockIdentities(q);
-      const contactId = await resolveContact(q, { phone });
-      const id = await openConversation(q, contactId);
+      const contactId = await resolveContact(q, 'whatsapp', { phone });
+      const id = await openConversation(q, contactId, 'whatsapp');
       const { rows } = await q.query<{ name: string | null }>(
         `select u.name from conversations c join users u on u.id = c.assigned_to where c.id = $1 and c.assigned_to <> $2`,
         [id, actor.id],
@@ -152,8 +157,9 @@ export class ConversationsService {
         [id],
       );
       if (rows[0] && running && !c.is_blocked) {
-        await this.proposals.sendNow(q, actor, randomUUID(), 'whatsapp.lectura', 'Confirmación de lectura', {
+        await this.proposals.sendNow(q, actor, randomUUID(), `${c.channel}.lectura`, 'Confirmación de lectura', {
           conversationId: id,
+          to: await addressOf(q, c.contact_id, c.channel),
           messageId: rows[0].external_id,
         });
       }
@@ -161,7 +167,7 @@ export class ConversationsService {
     });
   }
 
-  /** Vuelve a marcarla como pendiente en el panel. En WhatsApp no cambia nada. */
+  /** Vuelve a marcarla como pendiente en el panel. Fuera no cambia nada. */
   async markUnread(viewer: User, id: string): Promise<{ ok: true }> {
     return this.db.tx(async (q) => {
       await this.lock(q, viewer, id);
@@ -184,15 +190,15 @@ export class ConversationsService {
         return { id: input.id };
       }
 
-      const message = await this.prepare(q, actor, id, input.message);
-      const obstacle = await obstacleTo(q, id, message);
+      const message = await (c.channel === 'whatsapp' ? this.prepare(q, actor, id, input.message) : this.forMessenger(q, actor, id, input.message));
+      const obstacle = await obstacleTo(q, id, message, 'human');
       if (obstacle) throw new ConflictException(obstacle);
       if (!input.force && message.type !== 'reaction') await this.assertNobodyAnswered(q, actor, id, input.seenSeq);
 
-      const to = await addressOf(q, c.contact_id);
+      const to = await addressOf(q, c.contact_id, c.channel);
       if (!to) throw new ConflictException('No hay forma de escribir a este contacto');
-      const payload: WhatsAppPayload = { conversationId: id, to, message };
-      await this.proposals.sendNow(q, actor, input.id, 'whatsapp.mensaje', 'Mensaje escrito por una persona', payload);
+      const payload: MessagePayload = { conversationId: id, to, message };
+      await this.proposals.sendNow(q, actor, input.id, `${c.channel}.mensaje`, 'Mensaje escrito por una persona', payload);
       await this.audit.record(q, actor, 'mensaje.enviado', { entity: 'proposal', id: input.id }, { type: message.type, conversationId: id });
       return { id: input.id };
     });
@@ -200,13 +206,28 @@ export class ConversationsService {
 
   private async assertNobodyAnswered(q: Queryable, actor: Actor, id: string, seenSeq: number): Promise<void> {
     const { rows } = await q.query<{ name: string }>(
-      `select u.name from messages m join approvals a on a.proposal_id = m.proposal_id join users u on u.id = a.approved_by
-        where m.conversation_id = $1 and m.seq > $2 and a.approved_by <> $3 order by m.seq desc limit 1`,
+      `select coalesce(u.name, 'Alguien desde Facebook') as name
+         from messages m left join approvals a on a.proposal_id = m.proposal_id left join users u on u.id = a.approved_by
+        where m.conversation_id = $1 and m.seq > $2 and (m.is_external or a.approved_by <> $3) order by m.seq desc limit 1`,
       [id, seenSeq, actor.id],
     );
     if (rows[0]) {
       throw new ConflictException({ message: `${rows[0].name} acaba de responder. Revisa antes de enviar.`, code: 'collision' });
     }
+  }
+
+  /** Messenger admite menos cosas que WhatsApp, y con otros límites. */
+  private async forMessenger(q: Queryable, actor: Actor, id: string, m: OutgoingMessage): Promise<StoredMessage> {
+    if (m.type !== 'text' && m.type !== 'file' && m.type !== 'reaction') throw new BadRequestException('Messenger no admite este tipo de mensaje');
+    if (m.type === 'text' && m.text.length > MESSENGER_MAX_TEXT) {
+      throw new BadRequestException(`Messenger admite hasta ${MESSENGER_MAX_TEXT} caracteres por mensaje`);
+    }
+    if (m.type === 'file') {
+      if (m.caption) throw new BadRequestException('En Messenger el texto va en un mensaje aparte');
+      const { rows } = await q.query('select 1 from files where id = $1 and size > $2', [m.fileId, MESSENGER_MAX_BYTES]);
+      if (rows.length) throw new BadRequestException('Messenger admite archivos de hasta 25 MB');
+    }
+    return this.prepare(q, actor, id, m);
   }
 
   /** Traduce lo que pide la pantalla a lo que se envía, comprobando cada referencia. */
@@ -287,8 +308,8 @@ export class ConversationsService {
   }
 
   private async lock(q: Queryable, viewer: User, id: string) {
-    const { rows } = await q.query<{ contact_id: string; assigned_to: string | null; unread_count: number; is_blocked: boolean }>(
-      `select c.contact_id, c.assigned_to, c.unread_count, k.is_blocked
+    const { rows } = await q.query<{ contact_id: string; channel: Channel; assigned_to: string | null; unread_count: number; is_blocked: boolean }>(
+      `select c.contact_id, c.channel, c.assigned_to, c.unread_count, k.is_blocked
          from conversations c join contacts k on k.id = c.contact_id and k.merged_into is null
         where ${VISIBLE} and c.id = $3 for update of c`,
       [...viewerParams(viewer), id],

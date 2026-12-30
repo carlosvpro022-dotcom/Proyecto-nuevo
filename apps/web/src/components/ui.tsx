@@ -1,6 +1,6 @@
 'use client';
 
-import type { Label } from '@nexus/contracts';
+import { CHANNELS, type Channel, type Label } from '@nexus/contracts';
 import { useEffect, useId, useRef, type ComponentProps, type ReactNode } from 'react';
 
 const TONES = {
@@ -122,6 +122,11 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       {children}
     </dialog>
   );
+}
+
+const CHANNEL_STYLES: Record<Channel, string> = { whatsapp: 'bg-green-100 text-green-900', messenger: 'bg-indigo-100 text-indigo-900' };
+export function ChannelChip({ channel }: { channel: Channel }) {
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${CHANNEL_STYLES[channel]}`}>{CHANNELS[channel]}</span>;
 }
 
 export function LabelChip({ label }: { label: Label }) {

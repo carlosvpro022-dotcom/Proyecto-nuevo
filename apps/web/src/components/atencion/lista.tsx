@@ -1,8 +1,8 @@
 'use client';
 
-import type { Conversation, Label } from '@nexus/contracts';
+import { CHANNELS, type Conversation, type Label } from '@nexus/contracts';
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
-import { Button, Dialog, Failure, Input, LabelChip } from '@/components/ui';
+import { Button, Dialog, ChannelChip, Failure, Input, LabelChip } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
 import { shortDate, typeName } from '@/lib/format';
 import { useLive } from '@/lib/live';
@@ -18,11 +18,12 @@ const FILTERS = [
 export function ConversationList({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
   const [filter, setFilter] = useState('');
   const [labelId, setLabelId] = useState('');
+  const [channel, setChannel] = useState('');
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const [opening, setOpening] = useState(false);
   const { data: labels } = useResource<Label[]>('/labels');
-  const query = [filter, labelId && `labelId=${labelId}`, search && `q=${encodeURIComponent(search)}`].filter(Boolean).join('&');
+  const query = [filter, channel && `channel=${channel}`, labelId && `labelId=${labelId}`, search && `q=${encodeURIComponent(search)}`].filter(Boolean).join('&');
   const { data, error, reload } = useResource<Conversation[]>(`/conversations?${query}`, 30_000);
   useLive(() => void reload());
 
@@ -69,6 +70,19 @@ export function ConversationList({ selected, onSelect }: { selected: string | nu
               {f.label}
             </button>
           ))}
+          <select
+            aria-label="Filtrar por canal"
+            value={channel}
+            onChange={(e) => setChannel(e.target.value)}
+            className="max-w-36 rounded-full border border-slate-300 bg-white px-2 py-1 text-xs"
+          >
+            <option value="">Canal</option>
+            {Object.entries(CHANNELS).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
           <select
             aria-label="Filtrar por etiqueta"
             value={labelId}
@@ -136,6 +150,7 @@ function Row({ conversation: c, current, onSelect }: { conversation: Conversatio
         )}
       </span>
       <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-600">
+        <ChannelChip channel={c.channel} />
         {c.pendingDrafts > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">Borrador por aprobar</span>}
         <span>{c.assignedTo ? c.assignedTo.name : 'Sin responsable'}</span>
         {c.isPinned && <span>· Fijada</span>}
@@ -160,12 +175,12 @@ function NewConversation({ onClose, onOpened }: { onClose: () => void; onOpened:
     });
   }
   return (
-    <Dialog title="Nueva conversación" onClose={onClose}>
+    <Dialog title="Nueva conversación de WhatsApp" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
-        <Input label="Teléfono" name="phone" type="tel" hint="Con prefijo de país, p. ej. +34 600 111 222" required autoFocus />
+        <Input label="Teléfono" name="phone" type="tel" hint="Con prefijo de país, p. ej. +57 300 000 0000" required autoFocus />
         <Input label="Nombre (opcional)" name="name" maxLength={120} />
         <p className="text-sm text-slate-600">
-          Si no te ha escrito en las últimas 24 h, el primer mensaje tiene que ser una plantilla. Escribe solo a quien te haya dado permiso.
+          En Messenger siempre empieza el cliente. En WhatsApp, si no te ha escrito en las últimas 24 h, el primer mensaje tiene que ser una plantilla. Escribe solo a quien te haya dado permiso.
         </p>
         <Failure>{error}</Failure>
         <Button type="submit" disabled={busy}>

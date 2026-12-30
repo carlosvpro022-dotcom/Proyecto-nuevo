@@ -1,10 +1,11 @@
 'use client';
 
-import type { Conversation, Message, Proposal } from '@nexus/contracts';
+import { CHANNELS, type Channel, type Conversation, type Message, type Proposal } from '@nexus/contracts';
+import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Dialog, Failure, when } from '@/components/ui';
+import { Button, ChannelChip, Dialog, Failure, when } from '@/components/ui';
 import { api, messageOf, useAction, useResource } from '@/lib/api';
-import { dayTitle, timeLeft } from '@/lib/format';
+import { dayTitle, windowOf } from '@/lib/format';
 import { useLive, useNow } from '@/lib/live';
 import { useUser } from '@/lib/user';
 import { ContactCard } from './ficha';
@@ -74,7 +75,7 @@ export function ConversationView({ id, onBack }: { id: string; onBack: () => voi
       <section aria-label={`Conversación con ${c.contact.name}`} className="flex min-w-0 flex-1 flex-col">
         <Header conversation={c} onBack={onBack} onChange={reloadAll} onCard={() => setShowCard(!showCard)} />
         <Failure>{action.error ?? messagesError}</Failure>
-        <Thread messages={messages} older={older} loadOlder={loadOlder} actions={actions} />
+        <Thread channel={c.channel} messages={messages} older={older} loadOlder={loadOlder} actions={actions} />
         {drafts?.map((d) => (
           <Draft
             key={d.id}
@@ -98,7 +99,7 @@ export function ConversationView({ id, onBack }: { id: string; onBack: () => voi
       </section>
       {showCard && (
         <Dialog title={c.contact.name} onClose={() => setShowCard(false)}>
-          <ContactCard contact={c.contact} onChange={() => void reload()} />
+          <ContactCard key={c.contact.merge?.id} contact={c.contact} onChange={() => void reload()} />
         </Dialog>
       )}
     </div>
@@ -148,8 +149,8 @@ function useMessages(id: string) {
   return { messages, error, refresh, older, loadOlder };
 }
 
-function Thread(props: { messages: Message[] | undefined; older: boolean; loadOlder: () => Promise<void>; actions: MessageActions }) {
-  const { messages, older, loadOlder, actions } = props;
+function Thread(props: { channel: Channel; messages: Message[] | undefined; older: boolean; loadOlder: () => Promise<void>; actions: MessageActions }) {
+  const { channel, messages, older, loadOlder, actions } = props;
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const last = messages?.at(-1)?.id;
@@ -191,7 +192,7 @@ function Thread(props: { messages: Message[] | undefined; older: boolean; loadOl
         return (
           <div key={m.id} className="space-y-2">
             {(!previous || dayTitle(previous.sentAt) !== day) && <p className="text-center text-xs text-slate-600 first-letter:uppercase">{day}</p>}
-            <MessageItem message={m} actions={actions} />
+            <MessageItem message={m} channel={channel} actions={actions} />
           </div>
         );
       })}
@@ -205,7 +206,11 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
   const { data: team } = useResource<Array<{ id: string; name: string }>>('/conversations/team');
   const { busy, error, run } = useAction();
   const now = useNow();
-  const left = timeLeft(c.windowClosesAt, now);
+  const window = windowOf(c, now);
+  const allowed =
+    window.state === 'open' ? `Texto libre durante ${window.left}`
+    : window.state === 'extended' ? `Solo respuesta personal, durante ${window.left}`
+    : c.channel === 'whatsapp' ? 'Solo plantillas' : 'A la espera de que escriba';
   const act = (work: () => Promise<unknown>) =>
     void run(async () => {
       try {
@@ -226,8 +231,11 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="truncate font-semibold">{c.contact.name}</h1>
-          <p className="text-xs text-slate-600">
-            {c.contact.phone ? `+${c.contact.phone}` : 'Sin teléfono visible'} · {left ? `Texto libre durante ${left}` : 'Solo plantillas'}
+          <p className="flex flex-wrap items-center gap-x-2 text-xs text-slate-600">
+            <ChannelChip channel={c.channel} />
+            <span>
+              {c.contact.phone ? `+${c.contact.phone}` : 'Sin teléfono visible'} · {allowed}
+            </span>
           </p>
         </div>
         <label className="flex items-center gap-2 text-sm">
@@ -253,6 +261,13 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
         )}
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        {c.contact.conversations
+          .filter((o) => o.id !== c.id)
+          .map((o) => (
+            <Link key={o.id} href={`/atencion?c=${o.id}`} className="font-medium text-marca underline">
+              Ver su {CHANNELS[o.channel]}
+            </Link>
+          ))}
         <button type="button" className="text-marca underline" onClick={onCard}>
           Ficha
         </button>

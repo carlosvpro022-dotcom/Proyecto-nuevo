@@ -6,6 +6,8 @@ import { ExecutionService } from '../approvals/execution.service.js';
 import { InboundService } from '../conversations/inbound.service.js';
 import { DownloadService } from '../files/download.service.js';
 import { LibrarySync } from '../meta/library.sync.js';
+import { ProfileService } from '../meta/profile.service.js';
+import { PageSync } from '../page/page.sync.js';
 import { QUEUES, type QueueName } from './queues.js';
 
 const RELAY_EVERY_MS = 250;
@@ -43,6 +45,8 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     @Inject(InboundService) inbound: InboundService,
     @Inject(DownloadService) downloads: DownloadService,
     @Inject(LibrarySync) private readonly library: LibrarySync,
+    @Inject(PageSync) private readonly page: PageSync,
+    @Inject(ProfileService) profiles: ProfileService,
   ) {
     this.connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
     this.handlers = {
@@ -50,7 +54,8 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
       // De uno en uno: conserva el orden de llegada.
       [QUEUES.webhooks]: { concurrency: 1, run: (id) => inbound.process(id) },
       [QUEUES.files]: { concurrency: 2, run: (id) => downloads.run(id), giveUp: (id) => downloads.giveUp(id) },
-      [QUEUES.library]: { concurrency: 1, run: () => library.run() },
+      [QUEUES.profiles]: { concurrency: 2, run: (id) => profiles.run(id) },
+      [QUEUES.library]: { concurrency: 1, run: () => this.readMeta() },
     };
   }
 
@@ -74,15 +79,20 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     this.loops.push(
       loop('relevo', RELAY_EVERY_MS, () => this.relay()),
       loop('barrido', SWEEP_EVERY_MS, () => this.executions.sweep()),
-      loop('biblioteca', LIBRARY_EVERY_MS, () => this.library.run()),
+      loop('biblioteca', LIBRARY_EVERY_MS, () => this.readMeta()),
       loop('limpieza', PURGE_EVERY_MS, () => this.purge()),
     );
+  }
+
+  private async readMeta(): Promise<void> {
+    await this.library.run();
+    await this.page.run();
   }
 
   async relay(): Promise<void> {
     const { rows } = await this.db.query<{ id: string; queue: string; ref_id: string; attempts: number }>(
       `select id, queue, ref_id, attempts from jobs_outbox
-        where done_at is null and failed_at is null
+        where done_at is null and failed_at is null and run_at <= now()
           and (dispatched_at is null or dispatched_at < now() - make_interval(secs => least(3600, $1 * 2 ^ (attempts - 1))))
         order by created_at limit 100`,
       [REDISPATCH_SECONDS],

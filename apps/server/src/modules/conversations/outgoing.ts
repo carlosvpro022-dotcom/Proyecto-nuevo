@@ -1,5 +1,5 @@
 import type { Queryable } from '../../common/db.js';
-import type { MediaKind } from '@nexus/contracts';
+import type { Channel, MediaKind } from '@nexus/contracts';
 
 /** Lo que se aprueba y se envía. Se guarda en la propuesta y no cambia después. */
 export type StoredMessage =
@@ -14,31 +14,20 @@ export interface Address {
   phone?: string;
   userId?: string;
 }
-export interface WhatsAppPayload {
+export interface MessagePayload {
   conversationId: string;
   to: Address;
   message: StoredMessage;
 }
 
-/** Con teléfono, WhatsApp admite todo; sin él se usa el identificador de usuario. */
-export async function addressOf(q: Queryable, contactId: string): Promise<Address | null> {
+/** Con teléfono, WhatsApp admite todo; sin él, y siempre en Messenger, se usa el identificador de usuario. */
+export async function addressOf(q: Queryable, contactId: string, channel: Channel): Promise<Address | null> {
   const { rows } = await q.query<{ kind: string; value: string }>(
-    `select kind, value from contact_identities where contact_id = $1 and channel = 'whatsapp' and is_current`,
-    [contactId],
+    `select kind, value from contact_identities where contact_id = $1 and channel = $2 and is_current`,
+    [contactId, channel],
   );
   const phone = rows.find((r) => r.kind === 'phone')?.value;
   if (phone) return { phone };
   const userId = rows.find((r) => r.kind === 'user_id')?.value;
   return userId ? { userId } : null;
-}
-
-export const OBSTACLES: Record<string, { message: string; code: string }> = {
-  blocked: { message: 'El contacto está bloqueado', code: 'blocked' },
-  window: { message: 'Han pasado más de 24 h desde su último mensaje: solo se puede enviar una plantilla', code: 'window_closed' },
-};
-
-export async function obstacleTo(q: Queryable, conversationId: string, message: unknown) {
-  const { rows } = await q.query<{ obstacle: string | null }>('select outgoing_obstacle($1, $2) obstacle', [conversationId, message]);
-  const found = rows[0]?.obstacle;
-  return found ? OBSTACLES[found]! : null;
 }

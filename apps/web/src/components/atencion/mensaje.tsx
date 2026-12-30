@@ -1,6 +1,6 @@
 'use client';
 
-import type { FileInfo, Message, MessageStatus } from '@nexus/contracts';
+import { CHANNELS, type Channel, type FileInfo, type Message, type MessageStatus } from '@nexus/contracts';
 import { useState } from 'react';
 import { bytes, clock, typeName } from '@/lib/format';
 
@@ -24,17 +24,18 @@ export interface MessageActions {
   resolve: (m: Message, result: 'executed' | 'failed') => void;
 }
 
-export function MessageItem({ message: m, actions }: { message: Message; actions: MessageActions }) {
+export function MessageItem({ message: m, channel, actions }: { message: Message; channel: Channel; actions: MessageActions }) {
   const [picking, setPicking] = useState(false);
   if (m.type === 'system') return <p className="mx-auto max-w-md rounded-md bg-slate-200 px-3 py-1 text-center text-xs">{m.body}</p>;
 
   const out = m.direction === 'out';
+  const author = m.authorName ?? (m.isExternal ? 'Desde Facebook' : null);
   const [symbol, label] = STATUS[m.status];
   const reactions = [m.customerReaction, m.ownReaction].filter(Boolean);
   return (
     <div className={`flex flex-col ${out ? 'items-end' : 'items-start'}`}>
       <article
-        aria-label={out ? `Mensaje de ${m.authorName ?? 'el equipo'}` : 'Mensaje del cliente'}
+        aria-label={out ? `Mensaje de ${author ?? 'el equipo'}` : 'Mensaje del cliente'}
         className={`max-w-[85%] rounded-lg px-3 py-2 text-sm sm:max-w-[70%] ${out ? 'bg-blue-100' : 'border border-slate-200 bg-white'}`}
       >
         {m.quoted && (
@@ -47,7 +48,7 @@ export function MessageItem({ message: m, actions }: { message: Message; actions
         {m.body && <p className="break-words whitespace-pre-wrap">{m.body}</p>}
         {m.type === 'unsupported' && <p className="text-slate-600 italic">{typeName(m.type)}</p>}
         <p className="mt-1 flex flex-wrap justify-end gap-x-2 text-xs text-slate-600">
-          {out && m.authorName && <span>{m.authorName}</span>}
+          {out && author && <span>{author}</span>}
           <time dateTime={m.sentAt}>{clock(m.sentAt)}</time>
           {out && (
             <span className={m.status === 'read' ? 'font-semibold text-marca' : m.status === 'failed' || m.status === 'unknown' ? 'font-semibold text-red-800' : ''}>
@@ -58,7 +59,7 @@ export function MessageItem({ message: m, actions }: { message: Message; actions
         {m.error && <p className="mt-1 text-xs text-red-800">{m.error}</p>}
         {m.status === 'unknown' && (
           <div className="mt-2 space-y-1 text-xs">
-            <p>Se cortó la conexión y no se sabe si llegó. No se reenvía solo. Compruébalo con el cliente o en WhatsApp:</p>
+            <p>Se cortó la conexión y no se sabe si llegó. No se reenvía solo. Compruébalo con el cliente o en {CHANNELS[channel]}:</p>
             <button type="button" className="mr-3 text-marca underline" onClick={() => actions.resolve(m, 'executed')}>
               Sí llegó
             </button>

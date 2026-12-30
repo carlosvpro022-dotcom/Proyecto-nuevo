@@ -38,7 +38,7 @@ export class FilesController {
     if (!req.is('application/octet-stream') || !(size > 0)) throw new BadRequestException('Archivo vacío o mal enviado');
     const { maxBytes } = mediaKind(q.mime);
     if (size > maxBytes) {
-      throw new PayloadTooLargeException(`WhatsApp admite hasta ${Math.floor((maxBytes / 1024 / 1024) * 10) / 10} MB en este tipo de archivo`);
+      throw new PayloadTooLargeException(`Se admiten hasta ${Math.floor((maxBytes / 1024 / 1024) * 10) / 10} MB en este tipo de archivo`);
     }
     const { rows } = await this.db.query<{ id: string }>(
       `insert into files (mime, name, size, state, created_by) values ($1, $2, $3, 'pending', $4) returning id`,
@@ -62,7 +62,8 @@ export class FilesController {
     const { rows } = await this.db.query<{ mime: string; name: string | null }>(
       `select f.mime, f.name from files f
         where f.id = $3 and f.state = 'ready' and (f.created_by = $2 or exists (
-          select 1 from messages m join conversations c on c.id = m.conversation_id where m.file_id = f.id and ${VISIBLE}))`,
+          select 1 from messages m join conversations c on c.id = m.conversation_id where m.file_id = f.id and ${VISIBLE})
+          or ($1 and exists (select 1 from action_proposals p where p.kind = 'pagina.publicar' and p.payload ->> 'fileId' = f.id::text)))`,
       [...viewerParams(s.user), id],
     );
     const file = rows[0];

@@ -5,7 +5,9 @@ export const QUEUES = {
   webhooks: 'avisos',
   /** Adjuntos de clientes por descargar. */
   files: 'archivos',
-  /** Plantillas, catálogo y estado de la conexión. */
+  /** Nombre de quien escribe por Messenger. */
+  profiles: 'perfiles',
+  /** Plantillas, catálogo, publicaciones y estado de la conexión. */
   library: 'biblioteca',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

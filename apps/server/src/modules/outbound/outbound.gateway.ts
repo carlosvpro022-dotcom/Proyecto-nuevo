@@ -3,6 +3,8 @@ export interface OutboundAction {
   executionId: string;
   kind: string;
   payload: Record<string, unknown>;
+  /** Respuesta fuera de las 24 h: Messenger exige marcarla como escrita por una persona. */
+  lateReply: boolean;
 }
 
 /** El destino contestó que no: se sabe que no salió nada. */

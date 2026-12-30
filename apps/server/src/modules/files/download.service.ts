@@ -14,14 +14,17 @@ export class DownloadService {
   ) {}
 
   async run(fileId: string): Promise<void> {
-    const { rows } = await this.db.query<{ external_id: string }>(
-      `select external_id from files where id = $1 and state = 'pending' and external_id is not null`,
+    const { rows } = await this.db.query<{ external_id: string | null; source_url: string | null }>(
+      `select external_id, source_url from files where id = $1 and state = 'pending'`,
       [fileId],
     );
-    if (!rows[0]) return;
-    const { bytes, mime } = await this.graph.download(rows[0].external_id);
+    const file = rows[0];
+    if (!file) return;
+    const { bytes, mime } = file.source_url
+      ? await this.graph.downloadUrl(file.source_url)
+      : await this.graph.download(file.external_id ?? '');
     await this.storage.put(fileId, bytes);
-    await this.db.query(`update files set state = 'ready', mime = $2, size = $3, sha256 = $4 where id = $1`, [
+    await this.db.query(`update files set state = 'ready', mime = $2, size = $3, sha256 = $4, source_url = null where id = $1`, [
       fileId,
       mime,
       bytes.length,

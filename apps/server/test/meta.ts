@@ -8,6 +8,13 @@ export interface Sent {
   id: string;
 }
 
+export interface PageCall {
+  method: string;
+  path: string;
+  body: any;
+  id: string;
+}
+
 const TEMPLATES = [
   {
     name: 'bienvenida', language: 'es', status: 'APPROVED', category: 'UTILITY',
@@ -24,6 +31,11 @@ export class FakeMeta {
   readonly sent: Sent[] = [];
   readonly uploads: string[] = [];
   readonly media = new Map<string, { mime: string; bytes: Buffer }>();
+  /** Todo lo que se escribe en la página o en Messenger. */
+  readonly page: PageCall[] = [];
+  /** Publicaciones que devuelve la lectura de la página. */
+  posts: any[] = [];
+  onPage: ((call: PageCall, res: http.ServerResponse) => boolean | Promise<boolean>) | undefined;
   /** Decide cada envío. Sin definir, acepta. */
   behaviour: ((sent: Sent, res: http.ServerResponse) => boolean | Promise<boolean>) | undefined;
   private readonly server = http.createServer((req, res) => void this.handle(req, res));
@@ -51,7 +63,9 @@ export class FakeMeta {
     const reply = (status: number, data: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
 
     if (path === '/_enviados') return reply(200, this.messages);
-    if (!req.headers.authorization?.startsWith('Bearer ')) return reply(401, { error: { message: 'Falta la credencial', code: 190 } });
+    if (path === '/_pagina') return reply(200, this.page);
+    // Los adjuntos de Messenger se descargan sin credencial, y no hay que mandarla.
+    if (!req.headers.authorization?.startsWith('Bearer ') && !path.startsWith('/descarga/fb-')) return reply(401, { error: { message: 'Falta la credencial', code: 190 } });
     if (req.method === 'POST' && path === '/111/messages') {
       const sent = { path, body: JSON.parse(raw.toString()), id: `wamid.${randomUUID()}` };
       this.sent.push(sent);
@@ -61,6 +75,21 @@ export class FakeMeta {
     if (req.method === 'POST' && path === '/111/media') {
       this.uploads.push(raw.toString('latin1'));
       return reply(200, { id: 'subido-1' });
+    }
+    if (path === '/444') return reply(200, { name: 'Página de prueba' });
+    if (path === '/444/published_posts') return reply(200, { data: this.posts });
+    if (path.startsWith('/psid-')) return reply(200, { first_name: 'Marta', last_name: 'Ríos' });
+    if (req.method === 'DELETE' || (req.method === 'POST' && /^\/(444|post|com)/.test(path))) {
+      const multipart = req.headers['content-type']?.startsWith('multipart/');
+      const call = { method: req.method, path, body: multipart ? raw.toString('utf8') : raw.length ? JSON.parse(raw.toString()) : null, id: randomUUID() };
+      this.page.push(call);
+      if (this.onPage && !(await this.onPage(call, res))) return;
+      if (path === '/444/messages') return reply(200, { recipient_id: call.body.recipient.id, ...(call.body.message ? { message_id: `mid.${call.id}` } : {}) });
+      if (path === '/444/message_attachments') return reply(200, { attachment_id: 'adjunto-1' });
+      if (path === '/444/photos') return reply(200, { id: 'foto', post_id: `post-${call.id}` });
+      if (path === '/444/feed') return reply(200, { id: `post-${call.id}` });
+      if (path.endsWith('/comments')) return reply(200, { id: `com-${call.id}` });
+      return reply(200, { success: true });
     }
     if (path === '/111') return reply(200, { display_phone_number: '+34 600 000 000', verified_name: 'Tienda', quality_rating: 'GREEN' });
     if (path === '/222/message_templates') {
@@ -83,13 +112,26 @@ export class FakeMeta {
 }
 
 /** Manda un aviso firmado a la API. */
-export async function webhook(apiUrl: string, value: object, opts: { secret?: string } = {}): Promise<number> {
-  const body = JSON.stringify({
+export function webhook(apiUrl: string, value: object, opts: { secret?: string } = {}): Promise<number> {
+  return post(`${apiUrl}/api/webhooks/whatsapp`, opts.secret, {
     object: 'whatsapp_business_account',
     entry: [{ id: '222', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: '111' }, ...value } }] }],
   });
-  const signature = createHmac('sha256', opts.secret ?? 'secreto-de-prueba').update(body).digest('hex');
-  const res = await fetch(`${apiUrl}/api/webhooks/whatsapp`, {
+}
+
+/** Aviso de la página: `messaging` para Messenger y `feed` para publicaciones y comentarios. */
+export function pageWebhook(apiUrl: string, entry: { messaging?: object[]; feed?: object }, pageId = '444'): Promise<number> {
+  const { messaging, feed } = entry;
+  return post(`${apiUrl}/api/webhooks/facebook`, undefined, {
+    object: 'page',
+    entry: [{ id: pageId, time: Date.now(), ...(messaging ? { messaging } : {}), ...(feed ? { changes: [{ field: 'feed', value: feed }] } : {}) }],
+  });
+}
+
+async function post(address: string, secret: string | undefined, content: object): Promise<number> {
+  const body = JSON.stringify(content);
+  const signature = createHmac('sha256', secret ?? 'secreto-de-prueba').update(body).digest('hex');
+  const res = await fetch(address, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${signature}` },
     body,

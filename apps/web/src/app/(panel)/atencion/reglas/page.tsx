@@ -1,6 +1,6 @@
 'use client';
 
-import type { DraftRule } from '@nexus/contracts';
+import { MESSENGER_MAX_TEXT, type DraftRule } from '@nexus/contracts';
 import { useState, type FormEvent } from 'react';
 import { Sections } from '@/components/atencion/secciones';
 import { Button, Card, Failure, Input, Select, Textarea } from '@/components/ui';
@@ -115,7 +115,7 @@ function RuleForm({ rule: r, onDone }: { rule: DraftRule | undefined; onDone: ()
           <Input label="Hasta" name="to" type="time" defaultValue={toClock(r?.activeTo ?? null)} required={kind === 'away'} />
           <Input label="Prioridad" name="priority" type="number" min={0} max={100} defaultValue={r?.priority ?? 0} required />
         </div>
-        <Textarea label="Texto del borrador" name="replyText" defaultValue={r?.replyText} maxLength={4096} required />
+        <Textarea label="Texto del borrador" name="replyText" defaultValue={r?.replyText} maxLength={MESSENGER_MAX_TEXT} required />
         <Failure>{error}</Failure>
         <div className="flex gap-2">
           <Button type="submit" disabled={busy}>

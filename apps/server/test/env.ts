@@ -22,8 +22,10 @@ if (process.env['NODE_ENV'] !== 'test' || !process.env['TEST_READY']) {
   process.env['WHATSAPP_ACCESS_TOKEN'] = 'credencial-de-prueba-1234567890';
   process.env['WHATSAPP_PHONE_NUMBER_ID'] = '111';
   process.env['WHATSAPP_BUSINESS_ACCOUNT_ID'] = '222';
-  process.env['WHATSAPP_APP_SECRET'] = 'secreto-de-prueba';
-  process.env['WHATSAPP_VERIFY_TOKEN'] = 'verificacion-de-prueba';
+  process.env['FACEBOOK_PAGE_ACCESS_TOKEN'] = 'credencial-de-pagina-1234567890';
+  process.env['FACEBOOK_PAGE_ID'] = '444';
+  process.env['META_APP_SECRET'] = 'secreto-de-prueba';
+  process.env['META_VERIFY_TOKEN'] = 'verificacion-de-prueba';
   process.env['NODE_ENV'] = 'test';
   process.env['TEST_READY'] = '1';
 }

@@ -1,17 +1,28 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { Contact, Label, User } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
 import { CONTACT_JSON, like, PHONE_JOIN, viewerParams, VISIBLE } from './access.js';
 import type { PersonActor } from './conversations.service.js';
+import { lockIdentities, merge } from './identity.js';
 
-const FROM = `from contacts k left join conversations c on c.contact_id = k.id and c.channel = 'whatsapp' ${PHONE_JOIN}
-  where k.merged_into is null and ${VISIBLE}`;
+const FROM = `from contacts k ${PHONE_JOIN}
+  where k.merged_into is null and (
+    exists (select 1 from conversations c where c.contact_id = k.id and ${VISIBLE})
+    or not exists (select 1 from conversations where contact_id = k.id))`;
 
 export interface ContactChange {
   name?: string | null | undefined;
   notes?: string | null | undefined;
   isBlocked?: boolean | undefined;
+}
+
+interface Snapshot {
+  name: string | null;
+  profile_name: string | null;
+  notes: string | null;
+  is_blocked: boolean;
+  labels: string[];
 }
 
 @Injectable()
@@ -56,6 +67,82 @@ export class ContactsService {
       await q.query('update contacts set is_blocked = is_blocked where id = $1', [id]);
       return this.find(q, actor.user, id);
     });
+  }
+
+  /**
+   * Une la ficha `from` a `into`: la misma persona vista en otro canal. Se anota
+   * cómo estaba la que queda para poder separarlas después.
+   */
+  async merge(actor: PersonActor, into: string, from: string): Promise<Contact> {
+    if (into === from) throw new BadRequestException('Elige otra ficha');
+    return this.db.tx(async (q) => {
+      await lockIdentities(q);
+      const target = await this.ownChannels(q, actor.user, into);
+      const source = await this.ownChannels(q, actor.user, from);
+      if (source.some((c) => target.includes(c))) {
+        throw new ConflictException('Las dos fichas ya tienen conversación en el mismo canal: son personas distintas para Meta');
+      }
+      const before = await this.snapshot(q, into);
+      await merge(q, from, into);
+      const { rows } = await q.query<{ id: string }>(
+        `insert into contact_merges (from_contact, into_contact, channels, before, after, merged_by) values ($1, $2, $3, $4, $5, $6) returning id`,
+        [from, into, source, before, await this.snapshot(q, into), actor.id],
+      );
+      await this.audit.record(q, actor, 'contacto.unido', { entity: 'contact', id: into }, { from, merge: rows[0]!.id });
+      return this.find(q, actor.user, into);
+    });
+  }
+
+  /** Separa la última unión. Lo que alguien cambió después de unir se queda como está. */
+  async unmerge(actor: PersonActor, id: string): Promise<Contact> {
+    return this.db.tx(async (q) => {
+      await lockIdentities(q);
+      await this.ownChannels(q, actor.user, id);
+      const { rows } = await q.query<{ id: string; from_contact: string; channels: string[]; before: Snapshot; after: Snapshot }>(
+        `select id, from_contact, channels, before, after from contact_merges
+          where into_contact = $1 and undone_at is null order by merged_at desc limit 1 for update`,
+        [id],
+      );
+      const m = rows[0];
+      if (!m) throw new NotFoundException('Esta ficha no está unida a ninguna otra');
+      const now = await this.snapshot(q, id);
+      const keep = <K extends keyof Snapshot>(key: K): Snapshot[K] => (now[key] === m.after[key] ? m.before[key] : now[key]);
+      // Un bloqueo puesto después de unir vale para las dos fichas.
+      const blockedSince = now.is_blocked && !m.after.is_blocked;
+      await q.query('update contacts set merged_into = null, is_blocked = is_blocked or $2 where id = $1', [m.from_contact, blockedSince]);
+      await q.query('update contact_identities set contact_id = $2 where contact_id = $1 and channel = any($3)', [id, m.from_contact, m.channels]);
+      await q.query('update conversations set contact_id = $2 where contact_id = $1 and channel = any($3)', [id, m.from_contact, m.channels]);
+      await q.query('delete from contact_labels where contact_id = $1 and label_id = any($2)', [
+        id,
+        m.after.labels.filter((l) => !m.before.labels.includes(l)),
+      ]);
+      await q.query('update contacts set name = $2, profile_name = $3, notes = $4, is_blocked = $5 where id = $1', [
+        id, keep('name'), keep('profile_name'), keep('notes'), keep('is_blocked'),
+      ]);
+      await q.query('update contact_merges set undone_at = now(), undone_by = $2 where id = $1', [m.id, actor.id]);
+      await this.audit.record(q, actor, 'contacto.separado', { entity: 'contact', id }, { from: m.from_contact, merge: m.id });
+      return this.find(q, actor.user, id);
+    });
+  }
+
+  /** Canales de la ficha. Quien no ve todas sus conversaciones no puede unirla ni separarla. */
+  private async ownChannels(q: Queryable, viewer: User, id: string): Promise<string[]> {
+    await this.find(q, viewer, id);
+    const { rows } = await q.query<{ channel: string; visible: boolean }>(
+      `select c.channel, ${VISIBLE} visible from conversations c where c.contact_id = $3`,
+      [...viewerParams(viewer), id],
+    );
+    if (rows.some((r) => !r.visible)) throw new ForbiddenException('Otra persona lleva una de las conversaciones de este contacto');
+    return rows.map((r) => r.channel);
+  }
+
+  private async snapshot(q: Queryable, id: string): Promise<Snapshot> {
+    const { rows } = await q.query<Snapshot>(
+      `select name, profile_name, notes, is_blocked, array(select label_id::text from contact_labels where contact_id = $1 order by 1) labels
+         from contacts where id = $1 for update`,
+      [id],
+    );
+    return rows[0]!;
   }
 
   async labels(): Promise<Label[]> {

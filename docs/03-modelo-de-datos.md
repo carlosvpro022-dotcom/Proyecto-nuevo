@@ -156,7 +156,8 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 | `ad_campaigns`, `ad_sets`, `ads` | Copia local de Meta y estado deseado | Rechaza ubicación `instagram` |
 | `ad_insights_daily` | Resultados por anuncio y día | Única por anuncio y día; se actualiza |
 | `attribution_touches`, `sale_attributions` | Origen y reparto de ventas | La suma por venta no supera el 100 % |
-| `page_posts`, `page_comments` | Página de Facebook | |
+| `page_posts`, `page_comments` | Copia local de la página de Facebook | Lo que se publica, cambia, borra o responde es siempre una propuesta |
+| `contact_merges` | Uniones de fichas de dos canales, con el antes y el después | Se pueden deshacer |
 | `message_campaigns`, `message_campaign_recipients` | Envíos por WhatsApp a varios | Estado por destinatario; se puede reanudar |
 | `action_proposals`, `approvals`, `outbound_executions` | §3 | §3 |
 | `ai_runs`, `prompt_versions`, `knowledge_items` | Actividad, instrucciones y conocimiento de la IA | |

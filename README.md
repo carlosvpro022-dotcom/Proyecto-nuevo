@@ -25,12 +25,12 @@ Comprobaciones: `npm run typecheck`, `npm run lint`, `npm test`, `npm run e2e`.
 
 Sin estos datos la plataforma funciona, pero no recibe ni envía nada. En
 [developers.facebook.com](https://developers.facebook.com/apps), una aplicación de tipo
-Business con el producto WhatsApp da los cinco:
+Business con el producto WhatsApp da los cinco. Los dos primeros valen también para Facebook:
 
 | Variable | Dónde está | Quién la necesita |
 |---|---|---|
-| `WHATSAPP_APP_SECRET` | Configuración de la app → Básica | Solo la API |
-| `WHATSAPP_VERIFY_TOKEN` | La inventas tú: un texto largo al azar | Solo la API |
+| `META_APP_SECRET` | Configuración de la app → Básica | Solo la API |
+| `META_VERIFY_TOKEN` | La inventas tú: un texto largo al azar | Solo la API |
 | `WHATSAPP_ACCESS_TOKEN` | Usuario del sistema, sin caducidad | **Solo el worker** |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp → API Setup (no es el teléfono) | Solo el worker |
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | WhatsApp → API Setup | Solo el worker |
@@ -42,15 +42,36 @@ Permisos de la credencial: `whatsapp_business_messaging`, `whatsapp_business_man
 para el catálogo, `catalog_management`.
 
 En Meta, WhatsApp → Configuration → Webhook: dirección
-`https://TU-DOMINIO/api/webhooks/whatsapp`, el texto de `WHATSAPP_VERIFY_TOKEN` y el campo
+`https://TU-DOMINIO/api/webhooks/whatsapp`, el texto de `META_VERIFY_TOKEN` y el campo
 `messages`.
 
 | Síntoma | Causa habitual |
 |---|---|
-| Meta no verifica la dirección | `WHATSAPP_VERIFY_TOKEN` distinto o sin HTTPS público |
-| Los avisos reciben un 401 | `WHATSAPP_APP_SECRET` no es el de esa aplicación |
+| Meta no verifica la dirección | `META_VERIFY_TOKEN` distinto o sin HTTPS público |
+| Los avisos reciben un 401 | `META_APP_SECRET` no es el de esa aplicación |
 | Fuera de 24 h no deja escribir | Regla de WhatsApp: hay que usar una plantilla aprobada |
 | No salen plantillas o catálogo | Falta un permiso de la credencial, o el catálogo no está unido a la cuenta |
 
-WhatsApp no ofrece grupos ni historial anterior a la conexión, y el número no puede estar a la
-vez en la aplicación normal.
+WhatsApp no ofrece grupos ni historial anterior a la conexión. Usar a la vez el mismo número en
+WhatsApp Business del móvil solo es posible por el alta especial de Meta («coexistencia»), que
+esta versión no cubre: antes de conectar un número en uso, compruébalo.
+
+## Conectar Messenger y la página de Facebook
+
+| Variable | Dónde está | Quién la necesita |
+|---|---|---|
+| `FACEBOOK_PAGE_ID` | Página → Información → Transparencia | Solo el worker |
+| `FACEBOOK_PAGE_ACCESS_TOKEN` | Credencial de la página, de un usuario del sistema | **Solo el worker** |
+
+Permisos: `pages_messaging`, `pages_manage_metadata`, `pages_read_engagement`,
+`pages_read_user_content`, `pages_manage_posts`, `pages_manage_engagement` y `pages_show_list`.
+Para atender a cualquier persona, y no solo a quien administra la aplicación, Meta tiene que
+revisarlos.
+
+Webhook de tipo Page: dirección `https://TU-DOMINIO/api/webhooks/facebook`, el mismo
+`META_VERIFY_TOKEN` y los campos `messages`, `message_echoes`, `message_deliveries`,
+`message_reads`, `message_reactions`, `messaging_postbacks` y `feed`. Después hay que suscribir la
+página a la aplicación (`POST /{página}/subscribed_apps` con esos campos).
+
+Responder en Messenger entre 24 h y 7 días exige que Meta conceda «Human Agent». Cuando lo haga,
+el propietario lo marca en Marketing y publicidad → Conexión.

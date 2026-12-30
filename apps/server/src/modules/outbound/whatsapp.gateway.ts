@@ -1,20 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { META_CONFIG, type MetaConfig } from '../../common/config.js';
-import type { StoredMessage, WhatsAppPayload } from '../conversations/outgoing.js';
+import type { MessagePayload, StoredMessage } from '../conversations/outgoing.js';
 import { StorageClient } from '../files/storage.client.js';
-import { GRAPH_VERSION } from '../meta/graph.reader.js';
+import { GraphWriter } from './graph.writer.js';
 import { DestinationRejected, type OutboundAction } from './outbound.gateway.js';
 
-const UPLOAD_MS = 120_000;
-const SEND_MS = 30_000;
-/** Fallos de red en los que la petición no llegó a salir. */
-const NOT_SENT = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'];
-
-/** El único código que escribe en WhatsApp. */
+/** Traduce lo aprobado a lo que entiende WhatsApp. */
 @Injectable()
 export class WhatsAppGateway {
   constructor(
-    @Inject(META_CONFIG) private readonly config: MetaConfig | null,
+    @Inject(GraphWriter) private readonly graph: GraphWriter,
     @Inject(StorageClient) private readonly storage: StorageClient,
   ) {}
 
@@ -23,7 +17,7 @@ export class WhatsAppGateway {
       await this.post({ status: 'read', message_id: payload['messageId'] });
       return { externalId: `lectura-${executionId}` };
     }
-    const { to, message } = payload as unknown as WhatsAppPayload;
+    const { to, message } = payload as unknown as MessagePayload;
     const content = await this.content(message);
     const data = await this.post({
       recipient_type: 'individual',
@@ -89,14 +83,12 @@ export class WhatsAppGateway {
   /** Subir un archivo no comunica nada a nadie: si falla, se sabe que el mensaje no salió. */
   private async upload(fileId: string, mime: string, filename: string | null): Promise<string> {
     try {
-      const bytes = await (await this.storage.get(fileId)).arrayBuffer();
       const form = new FormData();
       form.set('messaging_product', 'whatsapp');
       form.set('type', mime);
-      form.set('file', new Blob([bytes], { type: mime }), filename ?? 'archivo');
-      const res = await this.request('media', { body: form }, UPLOAD_MS);
-      const data = (await res.json()) as { id?: string; error?: { message?: string } };
-      if (!data.id) throw new Error(data.error?.message ?? `Meta respondió ${res.status}`);
+      form.set('file', await this.storage.blob(fileId, mime), filename ?? 'archivo');
+      const data = await this.graph.send<{ id?: string }>('whatsapp', `${this.account()}/media`, form);
+      if (!data.id) throw new Error('Meta no dio identificador');
       return data.id;
     } catch (e) {
       throw new DestinationRejected(`No se pudo subir el archivo: ${(e as Error).message}`);
@@ -104,35 +96,12 @@ export class WhatsAppGateway {
   }
 
   private async post(body: object): Promise<{ messages?: Array<{ id?: string }> }> {
-    let res: Response;
-    try {
-      res = await this.request(
-        'messages',
-        { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', ...body }) },
-        SEND_MS,
-      );
-    } catch (e) {
-      const code = ((e as Error).cause as { code?: string } | undefined)?.code;
-      if (code && NOT_SENT.includes(code)) throw new DestinationRejected('No se pudo conectar con WhatsApp');
-      throw e;
-    }
-    if (res.ok) return (await res.json()) as { messages?: Array<{ id?: string }> };
-    const { error } = ((await res.json().catch(() => null)) ?? {}) as {
-      error?: { code?: number; message?: string; error_data?: { details?: string } };
-    };
-    // Un 5xx no aclara si el mensaje llegó a salir.
-    if (!error || res.status >= 500) throw new Error(`WhatsApp respondió ${res.status}`);
-    throw new DestinationRejected(`${error.error_data?.details ?? error.message ?? 'Rechazado'} (${error.code ?? res.status})`);
+    return this.graph.send('whatsapp', `${this.account()}/messages`, { messaging_product: 'whatsapp', ...body });
   }
 
-  private request(path: string, init: RequestInit, ms: number): Promise<Response> {
-    if (!this.config) throw new DestinationRejected('WhatsApp no está conectado');
-    const { META_GRAPH_URL, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_ACCESS_TOKEN } = this.config;
-    return fetch(`${META_GRAPH_URL}/${GRAPH_VERSION}/${WHATSAPP_PHONE_NUMBER_ID}/${path}`, {
-      ...init,
-      method: 'POST',
-      headers: { ...init.headers, authorization: `Bearer ${WHATSAPP_ACCESS_TOKEN}` },
-      signal: AbortSignal.timeout(ms),
-    });
+  private account(): string {
+    const id = this.graph.config.whatsapp?.phoneNumberId;
+    if (!id) throw new DestinationRejected('WhatsApp no está conectado');
+    return id;
   }
 }

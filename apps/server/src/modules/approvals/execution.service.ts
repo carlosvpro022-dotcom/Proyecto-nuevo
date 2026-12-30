@@ -1,20 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ProposalState } from '@nexus/contracts';
+import type { Proposal, ProposalState } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService } from '../audit/audit.service.js';
-import { obstacleTo } from '../conversations/outgoing.js';
-import { DestinationRejected, OutboundGateway } from '../outbound/outbound.gateway.js';
+import { DestinationRejected, OutboundGateway, type OutboundAction } from '../outbound/outbound.gateway.js';
+import { obstacleOf } from './obstacles.js';
 
 /** Pasado este tiempo sin cerrar una ejecución, se da por interrumpida. */
 const STUCK_AFTER = '5 minutes';
 /** Da tiempo a subir un vídeo. La pasarela tiene límites propios más cortos. */
 const DELIVERY_TIMEOUT_MS = 240_000;
-
-interface Claim {
-  executionId: string;
-  kind: string;
-  payload: Record<string, unknown>;
-}
 
 @Injectable()
 export class ExecutionService {
@@ -45,13 +39,14 @@ export class ExecutionService {
     await this.close(proposalId, claim.executionId, state, externalId, error);
   }
 
-  private claim(proposalId: string): Promise<Claim | null> {
+  private claim(proposalId: string): Promise<OutboundAction | null> {
     return this.db.tx(async (q) => {
       // Mismo orden de bloqueo que la parada: primero el indicador, luego la propuesta.
       const flag = await q.query<{ stopped: boolean }>('select emergency_stop stopped from system_flags for share');
       if (flag.rows[0]?.stopped !== false) return null;
-      const { rows } = await q.query<{ kind: string; payload: Record<string, unknown>; approvalId: string }>(
-        `select p.kind, p.payload, a.id "approvalId"
+      const { rows } = await q.query<Pick<Proposal, 'kind' | 'origin' | 'payload'> & { approvalId: string; lateReply: boolean }>(
+        `select p.kind, p.origin, p.payload, a.id "approvalId",
+                coalesce((select c.last_inbound_at <= now() - interval '24 hours' from conversations c where c.id = p.conversation_id), false) "lateReply"
            from action_proposals p join approvals a on a.proposal_id = p.id
           where p.id = $1 and p.state = 'approved' and p.expires_at > now()
             for update of p`,
@@ -59,22 +54,20 @@ export class ExecutionService {
       );
       const p = rows[0];
       if (!p) return null;
-      if (p.kind === 'whatsapp.mensaje') {
-        // Pudo bloquearse el contacto o cerrarse la ventana después de aprobar.
-        const obstacle = await obstacleTo(q, p.payload['conversationId'] as string, p.payload['message']);
-        if (obstacle) {
-          await q.query(`update action_proposals set state = 'cancelled' where id = $1`, [proposalId]);
-          await q.query('update messages set error = $2 where proposal_id = $1', [proposalId, obstacle.message]);
-          await this.audit.record(q, 'system', 'propuesta.retirada', { entity: 'proposal', id: proposalId }, { reason: obstacle.code });
-          return null;
-        }
+      // Desde la aprobación pudo bloquearse el contacto, cerrarse la ventana o cambiar la publicación.
+      const obstacle = await obstacleOf(q, { id: proposalId, ...p });
+      if (obstacle?.code === 'early') throw new Error(obstacle.message);
+      if (obstacle) {
+        await q.query(`update action_proposals set state = 'cancelled', cancel_reason = $2 where id = $1`, [proposalId, obstacle.message]);
+        await this.audit.record(q, 'system', 'propuesta.retirada', { entity: 'proposal', id: proposalId }, { reason: obstacle.code });
+        return null;
       }
       const execution = await q.query<{ id: string }>(
         'insert into outbound_executions (approval_id) values ($1) returning id',
         [p.approvalId],
       );
       await q.query(`update action_proposals set state = 'executing' where id = $1`, [proposalId]);
-      return { executionId: execution.rows[0]!.id, kind: p.kind, payload: p.payload };
+      return { executionId: execution.rows[0]!.id, kind: p.kind, payload: p.payload, lateReply: p.lateReply };
     });
   }
 

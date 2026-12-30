@@ -82,11 +82,11 @@ cómo: [informe de la fase 2](05-informe-fase-2.md).
 
 ### Fase 4 · Messenger y página de Facebook
 
-- [ ] 4.1 Messenger y WhatsApp comparten bandeja, con el canal visible.
-- [ ] 4.2 La ventana de cada canal se aplica por separado; el margen de 7 días solo aparece si Meta lo concedió.
-- [ ] 4.3 Fusionar un contacto de dos canales conserva todo y se puede deshacer.
-- [ ] 4.4 Publicar, programar, editar y responder comentarios exige aprobación; lo programado se revalida al salir.
-- [ ] 4.5 No hay ningún permiso, tabla ni pantalla de Instagram.
+- [x] 4.1 Messenger y WhatsApp comparten bandeja, con el canal visible.
+- [x] 4.2 La ventana de cada canal se aplica por separado; el margen de 7 días solo aparece si Meta lo concedió.
+- [x] 4.3 Fusionar un contacto de dos canales conserva todo y se puede deshacer.
+- [x] 4.4 Publicar, programar, editar y responder comentarios exige aprobación; lo programado se revalida al salir.
+- [x] 4.5 No hay ningún permiso, tabla ni pantalla de Instagram.
 
 ### Fase 5 · CRM y ventas
 
