@@ -103,6 +103,7 @@ async fn intercambiar(
     fotogramas: &[Vec<u8>],
 ) -> Recibido {
     let mut recibido = Recibido::default();
+    let mut conectados = (false, false);
     let mut enviados = false;
     let inicio = std::time::Instant::now();
 
@@ -115,15 +116,7 @@ async fn intercambiar(
                             .await
                             .expect("el dispositivo anade el camino");
                     }
-                    PeerEvent::Phase(LinkPhase::Connected) if !enviados => {
-                        enviados = true;
-                        for (i, datos) in (0_u32..).zip(fotogramas) {
-                            pantalla
-                                .send_frame(datos, inicio + Duration::from_millis(33) * i)
-                                .await
-                                .expect("escribe el fotograma en la pista");
-                        }
-                    }
+                    PeerEvent::Phase(LinkPhase::Connected) => conectados.0 = true,
                     _ => {}
                 }
             }
@@ -134,6 +127,7 @@ async fn intercambiar(
                             .await
                             .expect("el host anade el camino");
                     }
+                    PeerEvent::Phase(LinkPhase::Connected) => conectados.1 = true,
                     PeerEvent::TrackOpen { .. } => recibido.pista_abierta = true,
                     PeerEvent::ScreenPacket { payload, timestamp, .. } => {
                         if !recibido.marcas.contains(&timestamp) {
@@ -149,6 +143,17 @@ async fn intercambiar(
                     }
                     _ => {}
                 }
+            }
+        }
+        // Con los dos conectados, no solo el host: el video perdido no se reenvia, y
+        // lo que llega a quien aun no tiene las claves se pierde.
+        if conectados == (true, true) && !enviados {
+            enviados = true;
+            for (i, datos) in (0_u32..).zip(fotogramas) {
+                pantalla
+                    .send_frame(datos, inicio + Duration::from_millis(33) * i)
+                    .await
+                    .expect("escribe el fotograma en la pista");
             }
         }
     }
@@ -377,6 +382,7 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
 
         // --- Caminos, envio y recogida ---
         let mut recomponedor = Recomponedor::default();
+        let mut conectados = (false, false);
         let mut enviados = false;
 
         loop {
@@ -388,16 +394,7 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
                                 .await
                                 .expect("anade el camino");
                         }
-                        PeerEvent::Phase(LinkPhase::Connected) if !enviados => {
-                            enviados = true;
-                            let inicio = std::time::Instant::now();
-                            for (i, datos) in (0_u32..).zip(&codificados) {
-                                pantalla
-                                    .send_frame(datos, inicio + Duration::from_millis(33) * i)
-                                    .await
-                                    .expect("envia el fotograma codificado");
-                            }
-                        }
+                        PeerEvent::Phase(LinkPhase::Connected) => conectados.0 = true,
                         _ => {}
                     }
                 }
@@ -408,6 +405,7 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
                                 .await
                                 .expect("anade el camino");
                         }
+                        PeerEvent::Phase(LinkPhase::Connected) => conectados.1 = true,
                         PeerEvent::ScreenPacket { payload, last, .. } => {
                             recomponedor.paquete(&payload, last);
                             if recomponedor.completos.len() == capturas.len() {
@@ -416,6 +414,17 @@ async fn una_pantalla_codificada_llega_y_se_puede_ver_al_otro_lado() {
                         }
                         _ => {}
                     }
+                }
+            }
+            // Igual que arriba: cuando los dos pueden, no antes.
+            if conectados == (true, true) && !enviados {
+                enviados = true;
+                let inicio = std::time::Instant::now();
+                for (i, datos) in (0_u32..).zip(&codificados) {
+                    pantalla
+                        .send_frame(datos, inicio + Duration::from_millis(33) * i)
+                        .await
+                        .expect("envia el fotograma codificado");
                 }
             }
         }
