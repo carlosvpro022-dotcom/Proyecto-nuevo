@@ -3,7 +3,7 @@ import type { Role, User } from '@nexus/contracts';
 import { CONFIG, type Config } from '../../common/config.js';
 import { Db, type Queryable } from '../../common/db.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
-import { AuthClient } from '../auth/auth.client.js';
+import { AuthApiError, AuthClient } from '../auth/auth.client.js';
 import { USER_COLUMNS } from './users.repository.js';
 
 @Injectable()
@@ -29,24 +29,30 @@ export class UsersService {
     if (!user) throw new ConflictException('Ya existe una persona con ese correo');
     await this.audit.record(this.db, actor, 'usuario.creado', { entity: 'user', id: user.id }, { role: user.role });
     // Si la identidad fallase aquí, la persona queda invitada y «accessLink» lo reintenta.
-    return { user, link: await this.issueLink(user, null) };
+    return { user, link: await this.issueLink(user) };
   }
 
   /**
    * Reenvía la invitación o recupera el acceso. Recuperarlo borra el doble
-   * factor: cubre también la pérdida del teléfono.
+   * factor, así que la persona queda fuera hasta usar el enlace: si no, quien
+   * supiera la contraseña antigua podría registrar su propio teléfono.
    */
   async accessLink(actor: Actor | 'system', id: string) {
-    const { rows } = await this.db.query<User & { authUserId: string | null }>(
-      `select ${USER_COLUMNS}, auth_user_id "authUserId" from users where id = $1`,
-      [id],
-    );
-    const user = rows[0];
-    if (!user) throw new NotFoundException('Persona no encontrada');
-    if (user.status === 'disabled') throw new BadRequestException('Reactiva primero a esta persona');
-    const link = await this.issueLink(user, user.authUserId);
-    await this.audit.record(this.db, actor, 'usuario.enlace_acceso', { entity: 'user', id });
-    return { user, link };
+    if (actor !== 'system' && actor.id === id) throw new BadRequestException('Tu propio acceso lo restablece otro propietario');
+    const { user, authUserId } = await this.db.tx(async (q) => {
+      const before = await this.lock(q, id);
+      if (before.status === 'disabled') throw new BadRequestException('Reactiva primero a esta persona');
+      const { rows } = await q.query<User & { authUserId: string | null }>(
+        `update users set status = 'invited', mfa_enrolled = false where id = $1
+         returning ${USER_COLUMNS}, auth_user_id "authUserId"`,
+        [id],
+      );
+      await this.audit.record(q, actor, 'usuario.enlace_acceso', { entity: 'user', id });
+      const { authUserId, ...user } = rows[0]!;
+      return { user, authUserId };
+    });
+    if (authUserId) await this.auth.removeAllFactors(authUserId);
+    return { user, link: await this.issueLink(user) };
   }
 
   async update(actor: Actor, id: string, change: { role?: Role | undefined; disabled?: boolean | undefined }): Promise<User> {
@@ -54,8 +60,9 @@ export class UsersService {
       // Bloquea a los propietarios para que dos cambios a la vez no dejen cero.
       await q.query(`select id from users where role = 'propietario' order by id for update`);
       const before = await this.lock(q, id);
+      // Quien vuelve necesita un enlace nuevo: su contraseña antigua no basta.
       const status = change.disabled === undefined ? before.status : change.disabled ? 'disabled'
-        : before.status !== 'disabled' ? before.status : 'active';
+        : before.status !== 'disabled' ? before.status : 'invited';
       const { rows } = await q.query<User>(
         `update users set role = $2, status = $3 where id = $1 returning ${USER_COLUMNS}`,
         [id, change.role ?? before.role, status],
@@ -78,13 +85,14 @@ export class UsersService {
     return rows[0];
   }
 
-  private async issueLink(user: User, authUserId: string | null): Promise<string> {
-    const type = user.status === 'invited' ? 'invite' : 'recovery';
-    if (type === 'recovery' && authUserId) {
-      await this.auth.removeAllFactors(authUserId);
-      await this.db.query('update users set mfa_enrolled = false where id = $1', [user.id]);
-    }
-    const link = await this.auth.createLink(type, user.email);
+  private async issueLink(user: User): Promise<string> {
+    let type: 'invite' | 'recovery' = 'invite';
+    const link = await this.auth.createLink('invite', user.email).catch((error: unknown) => {
+      // Ya usó una invitación alguna vez: le corresponde un enlace de recuperación.
+      if (!(error instanceof AuthApiError && error.code === 'email_exists')) throw error;
+      type = 'recovery';
+      return this.auth.createLink('recovery', user.email);
+    });
     await this.db.query('update users set auth_user_id = $2 where id = $1', [user.id, link.authUserId]);
     // Tras «#» no llega a ningún servidor ni a sus registros.
     return `${this.config.WEB_ORIGIN}/acceso#tipo=${type}&clave=${encodeURIComponent(link.tokenHash)}`;

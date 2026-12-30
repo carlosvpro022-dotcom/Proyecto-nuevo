@@ -88,6 +88,10 @@ describe('sesión real', () => {
 
     // Pérdida del teléfono: el propietario genera un enlace y se empieza de nuevo.
     const link = parse((await owner.call('POST', `/users/${id}/access-link`)).body.link);
+    expect(link.type).toBe('recovery');
+    // Hasta que se use el enlace nadie entra, ni con sesión abierta ni con la contraseña antigua.
+    expect((await thief.call('GET', '/proposals')).status).toBe(401);
+    expect((await new Client(url).call('POST', '/auth/login', { email, password: PASSWORD })).status).toBe(401);
     const back = new Client(url);
     expect((await back.call('POST', '/auth/invitation', { ...link, password: 'otra-contraseña-larga' })).status).toBe(204);
     expect((await back.call('GET', '/auth/me')).body.session).toBe('mfa_enroll');
@@ -101,6 +105,18 @@ describe('sesión real', () => {
     await owner.call('PATCH', `/users/${id}`, { disabled: true });
     expect((await c.call('POST', '/auth/login', { email, password: PASSWORD })).status).toBe(401);
     expect((await owner.call('POST', `/users/${id}/access-link`)).status).toBe(400);
+
+    // Reactivar no resucita la contraseña antigua: hace falta un enlace nuevo.
+    expect((await owner.call('PATCH', `/users/${id}`, { disabled: false })).body.status).toBe('invited');
+    expect((await c.call('POST', '/auth/login', { email, password: PASSWORD })).status).toBe(401);
+    const link = parse((await owner.call('POST', `/users/${id}/access-link`)).body.link);
+    expect((await c.call('POST', '/auth/invitation', { ...link, password: PASSWORD })).status).toBe(204);
+    expect((await c.call('GET', '/proposals')).status).toBe(200);
+  });
+
+  it('nadie restablece su propio acceso desde el panel', async () => {
+    const me = (await owner.call('GET', '/auth/me')).body.user.id as string;
+    expect((await owner.call('POST', `/users/${me}/access-link`)).status).toBe(400);
   });
 
   it('frena los intentos repetidos sobre una cuenta', async () => {

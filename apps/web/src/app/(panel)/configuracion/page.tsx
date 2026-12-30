@@ -7,7 +7,7 @@ import { api, field, messageOf, useAction, useResource } from '@/lib/api';
 import { useUser } from '@/lib/user';
 
 const ROLE_NAMES: Record<Role, string> = { propietario: 'Propietario', marketing: 'Marketing', asesor: 'Asesor' };
-const STATUS_NAMES: Record<User['status'], string> = { invited: 'Invitado', active: 'Activo', disabled: 'Desactivado' };
+const STATUS_NAMES: Record<User['status'], string> = { invited: 'Pendiente de usar su enlace', active: 'Activo', disabled: 'Desactivado' };
 
 export default function SettingsPage() {
   const owner = useUser().role === 'propietario';
@@ -184,11 +184,17 @@ function People() {
                   ))}
                 </Select>
                 {u.status !== 'disabled' && (
-                  <Button tone="plain" disabled={busy} onClick={() => void issue('POST', `/users/${u.id}/access-link`)}>
+                  <Button tone="plain" disabled={busy} onClick={() => {
+                      const leaves = `${u.name} quedará fuera hasta que use el enlace nuevo. ¿Continuar?`;
+                      if (u.status === 'invited' || confirm(leaves)) void issue('POST', `/users/${u.id}/access-link`);
+                    }}>
                     {u.status === 'invited' ? 'Nuevo enlace' : 'Restablecer acceso'}
                   </Button>
                 )}
-                <Button tone="plain" disabled={busy} onClick={() => void change(u.id, { disabled: u.status !== 'disabled' })}>
+                <Button tone="plain" disabled={busy} onClick={() => {
+                    const disabled = u.status !== 'disabled';
+                    if (!disabled || confirm(`${u.name} perderá el acceso al momento. ¿Continuar?`)) void change(u.id, { disabled });
+                  }}>
                   {u.status === 'disabled' ? 'Reactivar' : 'Desactivar'}
                 </Button>
               </div>

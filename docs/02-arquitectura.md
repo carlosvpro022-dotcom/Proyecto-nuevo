@@ -212,7 +212,7 @@ esos anuncios. Debe indicarse antes de la fase 7.
 | Acceso | Usuarios individuales por invitación. Doble factor obligatorio para propietario y marketing |
 | Roles | Propietario, marketing, asesor. El asesor ve sus conversaciones y las no asignadas |
 | Sesión | Cookie que el código de la página no puede leer; nada en `localStorage` ni en la dirección web. Caduca a los 15 minutos y se renueva sola |
-| Recuperar el acceso | El propietario genera un enlace de un solo uso. Borra el doble factor anterior y cierra las demás sesiones. El propietario lo hace desde el servidor con `npm run crear-propietario` |
+| Recuperar el acceso | El propietario genera un enlace de un solo uso. Al generarlo, la persona queda fuera hasta usarlo: se borra su doble factor y ni las sesiones abiertas ni la contraseña antigua sirven. Volver de una desactivación exige también un enlace nuevo. El propietario lo hace para sí mismo desde el servidor con `npm run crear-propietario` |
 | Secretos | En el gestor del alojamiento, nunca en la base de datos ni en el repositorio |
 | Archivos | Almacén privado, enlaces temporales y otro dominio; lo no visualizable se descarga (corrige A-04) |
 | Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |
