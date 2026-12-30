@@ -57,7 +57,7 @@ const fotografiar = (nombre) => {
 let aplicacion;
 let telefono;
 let registro = '';
-const bat = spawn('cmd', ['/c', 'iniciar.bat'], {
+const bat = spawn('cmd', ['/c', '.\\iniciar.bat'], {
   cwd: paquete,
   env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222' },
 });
@@ -161,12 +161,13 @@ try {
     }, 6_000);
     comprobar(cerca, `el cursor de Windows va al ${fx * 100} % x ${fy * 100} % (${JSON.stringify(cursor())} de ${pantalla.join('x')})`);
   }
-  // El teclado, contra una ventana propia que ensena lo que recibe.
+  // El teclado, contra una ventana propia que ensena lo que recibe. Va centrada en
+  // el punto del clic, sea cual sea el tamano de la pantalla: si no, cae en otra.
   const salida = join(capturas, 'tecleado.txt');
   const ventana = spawn('powershell', ['-NoProfile', '-Command', `
     Add-Type -AssemblyName System.Windows.Forms
     $f=New-Object Windows.Forms.Form; $f.TopMost=$true; $f.StartPosition='Manual'
-    $f.SetBounds(${Math.round(pantalla[0] * 0.55)},${Math.round(pantalla[1] * 0.5)},400,200)
+    $f.SetBounds(${Math.round(pantalla[0] * 0.7) - 200},${Math.round(pantalla[1] * 0.65) - 100},400,200)
     $t=New-Object Windows.Forms.TextBox; $t.Multiline=$true; $t.Dock='Fill'; $f.Controls.Add($t)
     $t.Add_TextChanged({ [IO.File]::WriteAllText('${salida}',$t.Text) })
     [IO.File]::WriteAllText('${salida}','lista'); [void]$f.ShowDialog()`]);

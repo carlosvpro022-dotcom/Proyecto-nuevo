@@ -5,7 +5,7 @@ cd /d "%~dp0"
 
 rem Primero la aplicacion, antes de que exista el testigo: no necesita verlo en su
 rem entorno, se le pega a mano.
-start "" nexus-host.exe
+start "" .\nexus-host.exe
 
 rem El testigo que pide la aplicacion la primera vez. Se genera uno nuevo en cada
 rem arranque y no sale de este PC.
@@ -29,7 +29,7 @@ echo  Copielos en la aplicacion como explica LEAME.txt.
 echo  Deje esta ventana abierta mientras la usa. Cerrarla detiene el servidor.
 echo.
 
-nexus-signaling.exe
+.\nexus-signaling.exe
 echo.
 echo  El servidor se ha detenido.
 pause
