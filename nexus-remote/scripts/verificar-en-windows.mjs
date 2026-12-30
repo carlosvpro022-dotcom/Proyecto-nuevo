@@ -137,9 +137,24 @@ try {
     return { ancho: v.videoWidth, alto: v.videoHeight, tonos: tonos.size };
   });
   comprobar(imagen.tonos > 3, `y no es una imagen vacia (${imagen.ancho}x${imagen.alto}, ${imagen.tonos} tonos)`);
-  const [f0, t0] = [await fotogramas(), Date.now()];
+  const ritmo = async () => {
+    const [f0, t0] = [await fotogramas(), Date.now()];
+    await dormir(4_000);
+    return (((await fotogramas()) - f0) / ((Date.now() - t0) / 1000)).toFixed(1);
+  };
+  // Con el escritorio quieto, lo unico que cambia es el propio video: cada imagen
+  // espera a que se vea la anterior, y sale lo que tarda en dar la vuelta. Para saber
+  // cuantas puede enviar hace falta algo que cambie por su cuenta.
+  console.log(`  ritmo con el escritorio quieto: ${await ritmo()} fotogramas por segundo`);
+  const animada = spawn('powershell', ['-NoProfile', '-Command', `
+    Add-Type -AssemblyName System.Windows.Forms
+    $f=New-Object Windows.Forms.Form; $f.TopMost=$true; $f.StartPosition='Manual'; $f.SetBounds(0,0,320,160)
+    $l=New-Object Windows.Forms.Label; $l.Dock='Fill'; $l.Font=New-Object Drawing.Font('Arial',40); $f.Controls.Add($l)
+    $script:n=0; $t=New-Object Windows.Forms.Timer; $t.Interval=10
+    $t.Add_Tick({ $script:n++; $l.Text="$($script:n)" }); $t.Start(); [void]$f.ShowDialog()`]);
   await dormir(3_000);
-  console.log(`  ritmo: ${(((await fotogramas()) - f0) / ((Date.now() - t0) / 1000)).toFixed(1)} fotogramas por segundo`);
+  console.log(`  ritmo con algo en movimiento: ${await ritmo()} fotogramas por segundo`);
+  animada.kill();
   fotografiar('2-sesion');
 
   console.log('El raton y el teclado reales');
