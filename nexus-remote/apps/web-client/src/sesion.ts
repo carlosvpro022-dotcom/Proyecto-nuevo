@@ -26,6 +26,25 @@ import {
 
 /** Canal por el que viajan las ordenes. */
 export const CANAL_CONTROL = "control";
+
+/** Lo que se pide al PC. Reducir la imagen no ahorra tiempo, solo datos. */
+export const CALIDADES = {
+  /** Cada pixel de la pantalla, hasta 60 veces por segundo. */
+  nitida: {
+    target_fps: 60,
+    target_bitrate_kbps: 20_000,
+    scale_percent: 100,
+    allow_adaptive_downscale: false,
+  },
+  /** Para una red lenta, o para gastar pocos datos. */
+  ligera: {
+    target_fps: 30,
+    target_bitrate_kbps: 2_500,
+    scale_percent: 60,
+    allow_adaptive_downscale: false,
+  },
+};
+export type Calidad = keyof typeof CALIDADES;
 /** Canal por el que viaja el raton y el teclado. */
 export const CANAL_ENTRADA = "input";
 
@@ -85,10 +104,18 @@ export class Sesion {
   /** Si la respuesta ya salio. */
   private respondido = false;
 
-  private constructor(pc: RTCPeerConnection, sig: Senalizacion, observador: Observador) {
+  private readonly calidad: Calidad;
+
+  private constructor(
+    pc: RTCPeerConnection,
+    sig: Senalizacion,
+    observador: Observador,
+    calidad: Calidad,
+  ) {
     this.pc = pc;
     this.sig = sig;
     this.observador = observador;
+    this.calidad = calidad;
   }
 
   /**
@@ -103,9 +130,10 @@ export class Sesion {
     host: Host,
     iceServers: RTCIceServer[],
     observador: Observador,
+    calidad: Calidad,
   ): Promise<Sesion> {
     const pc = new RTCPeerConnection({ iceServers });
-    const sesion = new Sesion(pc, sig, observador);
+    const sesion = new Sesion(pc, sig, observador, calidad);
 
     sig.enviar({
       type: "request_session",
@@ -321,6 +349,8 @@ export class Sesion {
   private empezarSiSePuede(): void {
     if (this.lista()) {
       this.observador.paso("se pide la pantalla");
+      // Antes que la pantalla: cambiarla despues obligaria a empezar de nuevo.
+      this.pedir({ op: "set_quality", profile: CALIDADES[this.calidad] });
       this.pedir({ op: "start_screen" });
     }
   }

@@ -343,6 +343,8 @@ try {
   comprobar(!conDosDedos.some((l) => /^Button/.test(l)), `y no hacen clic (${conDosDedos.length} ordenes)`);
 
   await page.setViewportSize({ width: 390, height: 664 });
+  comprobar(await esperarHasta(async () => /\d+ fps$/.test(await page.locator('#estado').innerText())),
+    `arriba se ve a que ritmo llega (${await page.locator('#estado').innerText()})`);
   const imagenEn = () => page.evaluate(() => {
     const v = document.querySelector('video');
     const { left, top, width, height } = v.getBoundingClientRect();

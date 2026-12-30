@@ -8,7 +8,7 @@
 import { conectarEntrada } from "./entrada.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
 import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
-import { type Host, Sesion } from "./sesion.js";
+import { type Calidad, type Host, Sesion } from "./sesion.js";
 
 /** Lo que la pagina expone para poder comprobarla desde fuera. */
 interface Expuesto {
@@ -63,6 +63,7 @@ function paso(texto: string, mal = false): void {
 /** Guarda lo ultimo que funciono, para no teclearlo en cada visita. */
 const recordar = (servidor: string, host: Host): void => {
   try {
+    localStorage.setItem("nexus-calidad", calidadElegida());
     localStorage.setItem("nexus-servidor", servidor);
     localStorage.setItem("nexus-host", host.id);
     localStorage.setItem("nexus-clave-pc", host.clavePublicaHex);
@@ -123,11 +124,21 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       limpiar?.();
       paso(motivo, true);
     },
-  });
+  }, calidadElegida());
 
   alIrse = () => sesion.terminar("se dejo la pagina");
   expuesto.fotogramas = () => sesion.fotogramasDecodificados();
   expuesto.diagnostico = () => sesion.diagnostico();
+  let ampliada = 1;
+  let ritmo = "";
+  let vistos = 0;
+  let desde = performance.now();
+  // Con la pantalla quieta el PC no envia nada, asi que aqui sale casi cero.
+  const contar = (): void => {
+    estado.textContent = [ampliada > 1 ? `${ampliada.toFixed(1)}×` : "", ritmo]
+      .filter(Boolean)
+      .join(" · ");
+  };
   const entrada = conectarEntrada(
     video,
     elemento("capa"),
@@ -135,13 +146,24 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     teclado,
     (evento) => sesion.enviarEntrada(evento),
     (veces) => {
-      if (veces > 1) {
-        estado.textContent = `${veces.toFixed(1)}×`;
-      } else if (estado.textContent?.endsWith("×")) {
-        estado.textContent = "tamaño normal";
+      ampliada = veces;
+      if (ritmo) {
+        contar();
       }
     },
   );
+  const reloj = setInterval(() => {
+    void sesion.fotogramasDecodificados().then((total) => {
+      const ahora = performance.now();
+      if (limpiar && video.videoWidth) {
+        const porSegundo = Math.round(((total - vistos) * 1000) / (ahora - desde));
+        ritmo = `${Math.max(0, porSegundo)} fps`;
+        contar();
+      }
+      vistos = total;
+      desde = ahora;
+    });
+  }, ENTRE_RITMOS_MS);
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
   for (const boton of [verTeclado, desconectar]) {
@@ -150,6 +172,8 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   limpiar = () => {
     limpiar = null;
     alIrse = null;
+    clearInterval(reloj);
+    ritmo = "";
     entrada.soltar();
     sesion.cerrar();
     video.srcObject = null;
@@ -164,6 +188,14 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   };
   recordar(servidor, host);
 }
+
+/** Lo elegido en la pagina, que se recuerda para la proxima vez. */
+function calidadElegida(): Calidad {
+  return elemento<HTMLSelectElement>("calidad").value === "ligera" ? "ligera" : "nitida";
+}
+
+/** Cada cuanto se cuenta a que ritmo llega la imagen. */
+const ENTRE_RITMOS_MS = 2_000;
 
 /** Cuanto amplia cada pulsacion del boton. */
 const PASO_DE_AMPLIAR = 1.5;
@@ -286,6 +318,10 @@ async function arrancar(): Promise<void> {
   const campoServidor = elemento<HTMLInputElement>("servidor");
   const campoHost = elemento<HTMLInputElement>("host");
   const campoClave = elemento<HTMLInputElement>("clave-pc");
+  const campoCalidad = elemento<HTMLSelectElement>("calidad");
+  if (recordado("nexus-calidad") === "ligera") {
+    campoCalidad.value = "ligera";
+  }
   // Detras de la almohadilla y no de la interrogacion: esa parte de la
   // direccion el navegador no se la manda a nadie, asi que no queda en los
   // registros del servidor que sirve la pagina.

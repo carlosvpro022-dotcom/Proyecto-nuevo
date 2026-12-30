@@ -22,11 +22,13 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{Request, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, IF_MODIFIED_SINCE, REFERRER_POLICY,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::map_request;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use serde::Serialize;
@@ -101,6 +103,13 @@ fn web_page(root: &std::path::Path) -> Router {
         .layer(header(REFERRER_POLICY, "no-referrer"))
         // Una pagina vieja guardada se quedaria sin las correcciones.
         .layer(header(CACHE_CONTROL, "no-cache"))
+        // Tampoco vale preguntar "¿ha cambiado desde tal fecha?": al volver a una
+        // version anterior, sus archivos son mas viejos que los guardados, y el
+        // navegador se quedaria con la que se acaba de quitar.
+        .layer(map_request(|mut peticion: Request| async move {
+            peticion.headers_mut().remove(IF_MODIFIED_SINCE);
+            peticion
+        }))
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -230,6 +239,27 @@ mod tests {
                 "{path} no debe existir: una interfaz de administracion no debe                  quedar expuesta a Internet"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn going_back_to_an_older_page_reaches_the_browser() {
+        let dir = tempfile::tempdir().expect("carpeta");
+        std::fs::write(dir.path().join("index.html"), "la de antes").expect("escribe");
+        let mut state = state();
+        Arc::get_mut(&mut state).expect("unico").config.web_root = Some(dir.path().into());
+
+        // El navegador guarda una mas nueva que la que hay ahora en la carpeta.
+        let response = router(state)
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(IF_MODIFIED_SINCE, "Fri, 01 Jan 2100 00:00:00 GMT")
+                    .body(Body::empty())
+                    .expect("peticion"),
+            )
+            .await
+            .expect("respuesta");
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[tokio::test]
