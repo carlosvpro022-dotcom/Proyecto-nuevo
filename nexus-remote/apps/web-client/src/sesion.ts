@@ -207,7 +207,11 @@ export class Sesion {
   private registrarCanal(canal: RTCDataChannel): void {
     if (canal.label === CANAL_CONTROL) {
       this.control = canal;
-      canal.onmessage = (evento) => this.recibirControl(String(evento.data));
+      // El PC manda su JSON en binario. Leido como texto seria "[object
+      // ArrayBuffer]", y sus avisos se perderian sin que nadie lo notase.
+      canal.binaryType = "arraybuffer";
+      canal.onmessage = ({ data }: MessageEvent<string | ArrayBuffer>) =>
+        this.recibirControl(typeof data === "string" ? data : new TextDecoder().decode(data));
       canal.onopen = () => {
         this.observador.paso("canal de control abierto");
         this.empezarSiSePuede();
