@@ -35,13 +35,17 @@ pantalla, en lugar de aplicarla.
   señalización ([despliegue](despliegue.md), o [en el mismo
   PC](en-el-mismo-pc.md)). Tiene que ser HTTPS: sin él el navegador no da ni
   claves ni WebRTC.
-- **Probarlo con datos móviles.** La tabla es de Chromium con toques simulados.
 
 ## En un iPhone de verdad
 
-Probado el 30 de diciembre de 2026 con el iPhone y el PC del propietario, por WiFi y
-Tailscale: se ve la pantalla, y funcionan tocar, el teclado, ampliar con dos dedos y
-los botones − y +. Ninguna orden rechazada.
+La tabla de arriba es de Chromium con toques simulados. El 30 de diciembre de 2026 se
+probó con el iPhone y el PC del propietario, por WiFi y Tailscale: se ve la pantalla, y
+funcionan tocar, el teclado, ampliar con dos dedos y los botones − y +. Ninguna orden
+rechazada.
+
+Con datos móviles y sin WiFi también conecta. Al mirarlo, Tailscale no había encontrado
+camino directo y retransmitía la conexión, cifrada, por uno de sus servidores. No se
+midió el retardo.
 
 Chromium no avisó de tres cosas que solo se vieron allí:
 

@@ -38,7 +38,7 @@ máquinas con Windows real, no el PC del propietario.
 | **Transferencia de archivos** | Listar, descargar y subir, por un canal binario propio. Un archivo subido se escribe aparte y solo aparece en su ruta cuando su contenido coincide con su `SHA-256`: si la sesión se corta, no queda nada a medias. Comprobado moviendo un archivo de varios trozos por un canal WebRTC real y verificando que llega idéntico ([ADR-0012](docs/architecture/ADR-0012-transferencia-de-archivos.md)). |
 | **Servidor de señalización** | `/v1/signaling` completo: autenticación Ed25519 del dispositivo, directorio de identidades con testigo de alta, límite de intentos por dispositivo y por origen, enrutado entre los dos extremos, registro de conexiones. |
 | **Transmitir la pantalla en una sesión** | La cadena entera en una sesión del producto: el host negocia WebRTC, comprueba quién hay al otro lado, atiende la petición de pantalla, escala, codifica en H.264 de perfil base —el que un iPhone decodifica por hardware—, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia de verdad lo que llega. Sin firmar la atadura de sesión **no sale un solo paquete** ([ADR-0014](docs/architecture/ADR-0014-bombeo-de-pantalla.md)). En Linux los píxeles son sintéticos; en Windows Server, los de la pantalla. |
-| **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). En el iPhone y el PC del propietario, por WiFi y Tailscale, funcionan la pantalla, tocar, el teclado y ampliar. Falta probarlo con datos móviles. |
+| **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). En el iPhone y el PC del propietario, con Tailscale, funcionan la pantalla, tocar, el teclado y ampliar por WiFi, y también conecta con datos móviles. |
 | **Escalado para el ancho de banda** | Una pantalla 4K no cabe en una conexión móvil. Al reducir se promedian los píxeles en lugar de descartarlos: lo que se transmite es texto, y descartar píxeles borra los trazos finos de las letras. |
 | **El vídeo no acapara el PC** | El codificador usa la mitad de los núcleos, nunca más de cuatro: sin decírselo, openh264 coge todos. Y un fotograma codificado nunca se tira, porque en H.264 perder uno estropea los siguientes: si la red se atrasa, la captura espera. |
 | **Conexión cifrada entre dispositivos** | WebRTC de verdad: ICE encuentra camino, DTLS cifra y los canales `control` e `input` transportan órdenes. Comprobado de extremo a extremo: un toque enviado por un par llega al otro y se aplica. |
@@ -253,7 +253,8 @@ Lo que **no** protege todavía está en la pantalla de Seguridad del panel y en
 ## Lo siguiente
 
 **Terminar de probarlo en su PC y en su iPhone.** Desde el 30 de diciembre de 2026 se
-ve y se controla el PC por WiFi. Faltan los datos móviles y un reinicio real del PC.
+ve y se controla el PC por WiFi, y conecta con datos móviles. Falta un reinicio real
+del PC.
 [Guía para el PC](docs/deployment/probar-en-windows.md).
 
 **Ponerlo en marcha desde fuera.** Con una IP pública en casa, el servidor cabe en el
