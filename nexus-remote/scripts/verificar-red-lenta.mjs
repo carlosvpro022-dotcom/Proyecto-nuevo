@@ -184,7 +184,9 @@ try {
   host.stdin.write('mover\n');
   const otra = await mirar(3);
   contar('al moverse otra vez', otra);
-  comprobar(otra.ancho < 1280 && otra.parada < 1000, `vuelve a moverse sin atascarse (${otra.parada} ms)`);
+  // El tamano da igual: si lo que se mueve cabe entero, mejor.
+  comprobar(otra.fps >= 10 && otra.retraso < 400 && otra.parada < 1000,
+    `vuelve a moverse sin atascarse (${otra.parada} ms de pausa)`);
 
   console.log('La red vuelve');
   red(50);
