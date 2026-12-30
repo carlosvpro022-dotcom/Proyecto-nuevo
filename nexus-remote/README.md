@@ -49,16 +49,15 @@ máquinas con Windows real, no el PC del propietario.
 | **Autenticación mutua atada al canal** | Cada extremo firma las dos huellas DTLS de la sesión. Si el servidor sustituye una para interceptar, la sesión se aborta ([ADR-0009](docs/architecture/ADR-0009-atadura-de-sesion.md)). |
 | **Credenciales TURN temporales** | Derivación HMAC-SHA1 compatible con Coturn, verificada contra un vector de prueba público. |
 | **Panel del host** | Aplicación Tauri con 8 pantallas. Muestra datos reales del equipo, y comprueba contra el servidor de verdad. |
+| **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. La imagen va a **12 por segundo** (P-08, fase 7) |
 
 ### Escrito, pero nadie lo ha visto en su entorno real
 
 | Pieza | Qué falta |
 | --- | --- |
-| **Este programa en el PC del propietario** | Su tarjeta gráfica, sus monitores y su escala. [Guía](docs/deployment/probar-en-windows.md) |
 | **El cliente web en un iPhone o iPad** | Solo se ha usado en Chromium y Edge |
 | **Conexión desde fuera de casa** | Se ha comprobado entre dos redes simuladas, por camino directo. Falta el router real, DuckDNS, Let's Encrypt y una red móvil |
 | **Relay TURN** | Nunca se ha ejecutado. No es obligatorio |
-| **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. La imagen va a **12 por segundo** (P-08, fase 7) |
 | **Varios monitores** | Sin probar |
 
 ### Todavía no existe
