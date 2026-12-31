@@ -129,8 +129,14 @@
       /* En un telefono de pie no caben todos los botones con su nombre entero. */
       @media (max-width: 480px) {
         .viendo header {
-          gap: 6px;
-          padding: 10px;
+          gap: 5px;
+          padding: 10px 8px;
+        }
+        .viendo header button.accion {
+          padding: 6px 9px;
+        }
+        .viendo .zoom {
+          min-width: 34px;
         }
         .viendo #estado {
           font-size: 12px;
@@ -239,6 +245,21 @@
       }
       button.accion svg {
         vertical-align: -3px;
+      }
+      /* Se tiene que ver de un vistazo si se esta oyendo el PC. */
+      #oir path + path {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+      }
+      #oir[aria-pressed="false"] .encendido,
+      #oir[aria-pressed="true"] .apagado {
+        display: none;
+      }
+      #oir[aria-pressed="true"] {
+        background: var(--acento);
+        color: #061018;
       }
       #menu {
         position: absolute;
@@ -382,7 +403,7 @@
         color: var(--mal);
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-BFLO3TPL.js"></script>
+    <script type="module" crossorigin src="./assets/index-ZzHccosR.js"></script>
   </head>
   <body>
     <div id="app">
@@ -410,6 +431,21 @@
               stroke-linecap="round"
             />
           </svg>
+        </button>
+        <button
+          id="oir"
+          class="accion"
+          type="button"
+          aria-label="Sonido del PC"
+          aria-pressed="false"
+          hidden
+        >
+          <svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true">
+            <path d="M1 5.5h3L8.5 2v12L4 10.5H1z" fill="currentColor" />
+            <path class="apagado" d="M12 5.5l5 5M17 5.5l-5 5" />
+            <path class="encendido" d="M11.5 5.5q2 2.5 0 5M14.5 3q4 5 0 10" />
+          </svg>
+          <span class="ancho">Sonido</span>
         </button>
         <button id="ver-teclado" class="accion" type="button" aria-label="Teclado" hidden>
           <span class="ancho">Teclado</span
@@ -441,9 +477,6 @@
             </button>
             <button id="copiar" type="button">
               Copiar del PC<small>Lo último que se copió en el PC</small>
-            </button>
-            <button id="oir" type="button" aria-pressed="false">
-              Sonido del PC<small>Oír aquí lo que suena en el PC</small>
             </button>
             <button id="ver-archivos" type="button">
               Archivos del PC<small>Descargar de las carpetas compartidas</small>
