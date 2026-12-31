@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, readdir } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 const RAIZ = resolve(import.meta.dirname, '..');
-const DIST = join(RAIZ, 'apps/web-client/dist');
+const DIST = join(RAIZ, 'sitio', process.argv[2]);
 const { UDID } = process.env;
 const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
 let ultimo = {};

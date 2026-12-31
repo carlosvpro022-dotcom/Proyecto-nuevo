@@ -1,7 +1,7 @@
 name: Sonda Safari
 on: { push: { branches: ["claude/sonda-safari"] } }
 permissions: { contents: read }
-concurrency: { group: safari, cancel-in-progress: true }
+concurrency: { group: "${{ github.sha }}", cancel-in-progress: true }
 jobs:
   iphone:
     runs-on: macos-15
@@ -26,7 +26,6 @@ jobs:
           xcrun simctl boot $UDID; (open -a Simulator || true)
       - name: Compilar
         run: |
-          (cd apps/web-client && npm ci --no-audit --no-fund && npm run build)
           cargo build -p nexus-windows-host --example host_de_pruebas
       - name: Probar
-        run: xcrun simctl bootstatus $UDID -b; sleep 20; mkdir -p cap; node scripts/sonda-safari.mjs || true
+        run: xcrun simctl bootstatus $UDID -b; sleep 20; mkdir -p cap; for v in vieja nueva; do echo "=== $v"; node scripts/sonda-safari.mjs $v || true; sleep 3; done
