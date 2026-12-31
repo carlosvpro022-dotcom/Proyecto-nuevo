@@ -160,6 +160,7 @@ try {
   comprobar(tarda !== null && capturando(), `se oye a los ${tarda} ms`);
   await esperar(300);
   const o = await oido();
+  await avisa('Está llegando el sonido');
   comprobar(o[0][0] > o[0][1] + 25 && o[1][1] > o[1][0] + 25,
     `cada tono por su lado (${o.flat().map(Math.round).join(' ')} dB)`);
   const [antes, fpsCon] = [await recibido(), await fps(3_000)];
@@ -213,6 +214,15 @@ try {
   await pulsar();
   await avisa('Sonido apagado');
   comprobar(await hasta(() => !capturando()) !== null && !await encendido(), 'el PC deja de capturar');
+
+  console.log('Encendido sin que suene nada en el PC');
+  decir('sonido calla');
+  await esperar(300);
+  await pulsar();
+  await avisa('no suena nada en el PC');
+  comprobar(await encendido(), 'y sigue encendido, para cuando suene');
+  await pulsar();
+  await hasta(() => !capturando());
 
   console.log('Lo que no puede ser');
   decir('sonido falta');
