@@ -46,7 +46,7 @@ fn main() -> Result<(), AudioError> {
         .filter(|par| par[0][0] < 0 && par[1][0] >= 0)
         .count();
     let mut bytes = 0;
-    for frame in muestras.chunks_exact(FRAME_VALUES) {
+    for frame in muestras.as_chunks::<FRAME_VALUES>().0 {
         bytes += encoder.encode(frame)?.len();
     }
     println!(
