@@ -233,6 +233,13 @@ export class Conexion {
     this.sesion?.siguientePantalla();
   }
 
+  /** Pide algo al PC y espera lo que conteste. */
+  consultar(peticion: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return (
+      this.sesion?.consultar(peticion) ?? Promise.reject(new Error("no hay conexion con el PC"))
+    );
+  }
+
   fotogramas(): Promise<number> {
     return this.sesion?.fotogramasDecodificados() ?? Promise.resolve(0);
   }

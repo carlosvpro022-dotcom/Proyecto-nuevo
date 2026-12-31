@@ -21,11 +21,14 @@
 //! aceptar / rechazar     contesta a la sesion que este llamando
 //! cortar                 corta la sesion en curso
 //! revocar                retira la autorizacion a todos los dispositivos
+//! copiar <json>          deja ese texto en el portapapeles; `null` lo vacia
+//! solo-ver-y-tocar       les quita los demas permisos
 //! quieta / mover         para el texto en movimiento, o lo deja seguir
 //! ```
 //!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
 //! publica del host. Despues, `ENTRADA ...` por cada orden de raton o teclado,
+//! `COPIADO <json>` por cada texto que llega al portapapeles,
 //! `PIDE <huella corta> <huella completa>` cuando un dispositivo pide permiso y
 //! `LLAMA <nombre>` cuando uno quiere conectarse. Se queda atendiendo hasta que
 //! se le mate.
@@ -37,9 +40,10 @@ use std::time::Duration;
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
 use nexus_capture::frame::{Frame, PixelFormat};
+use nexus_clipboard::{Clipboard, ClipboardError, ClipboardResult, check_text};
 use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
-use nexus_core::{DeviceId, PermissionSet, SessionId, Timestamp};
+use nexus_core::{DeviceId, Permission, PermissionSet, SessionId, Timestamp};
 use nexus_input::{InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
@@ -231,6 +235,34 @@ impl InputInjector for EntradaEscrita {
     }
 }
 
+/// Lo que hay copiado en el equipo de pruebas.
+static COPIADO: Mutex<Option<String>> = Mutex::new(None);
+
+/// Un portapapeles en memoria que escribe en la salida lo que recibe.
+struct PortapapelesEscrito;
+
+impl Clipboard for PortapapelesEscrito {
+    fn name(&self) -> &'static str {
+        "escrito"
+    }
+
+    fn read_text(&mut self) -> ClipboardResult<String> {
+        let copiado = COPIADO.lock().unwrap_or_else(PoisonError::into_inner);
+        copiado.clone().ok_or(ClipboardError::Empty)
+    }
+
+    fn write_text(&mut self, text: &str) -> ClipboardResult<()> {
+        check_text(text)?;
+        println!("COPIADO {}", serde_json::json!(text));
+        *COPIADO.lock().unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
+        Ok(())
+    }
+
+    fn probe(&mut self) -> ClipboardResult<bool> {
+        Ok(self.read_text().is_ok())
+    }
+}
+
 type Servicio = Arc<Mutex<HostService>>;
 
 /// Escribe en la salida lo que en el producto saldria en pantalla.
@@ -300,6 +332,23 @@ fn atender_ordenes(
             }
             ("pantallas", cuales) => {
                 *PANTALLAS.lock().unwrap_or_else(PoisonError::into_inner) = pantallas(cuales);
+            }
+            ("copiar", texto) => match serde_json::from_str(texto) {
+                Ok(texto) => *COPIADO.lock().unwrap_or_else(PoisonError::into_inner) = texto,
+                Err(error) => eprintln!("[ordenes] {error}"),
+            },
+            ("solo-ver-y-tocar", _) => {
+                let quedan = [
+                    Permission::ViewScreen,
+                    Permission::ControlPointer,
+                    Permission::ControlKeyboard,
+                ];
+                for dispositivo in host.list_devices().unwrap_or_default() {
+                    let quedan = PermissionSet::from_iter(quedan);
+                    if let Err(error) = host.set_device_permissions(dispositivo.info.id, quedan) {
+                        eprintln!("[ordenes] {error}");
+                    }
+                }
             }
             ("quieta", _) => QUIETA.store(true, Ordering::Relaxed),
             ("mover", _) => QUIETA.store(false, Ordering::Relaxed),
@@ -399,6 +448,7 @@ async fn main() {
         eventos,
     )
     .with_capturers(Arc::new(PantallaSintetica))
+    .with_clipboards(|| Box::new(PortapapelesEscrito))
     .with_pairing(registro)
     .with_door(puerta)
     .with_cut(corte);

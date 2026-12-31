@@ -7,6 +7,7 @@
 
 import { Conexion } from "./conexion.js";
 import { conectarEntrada } from "./entrada.js";
+import { copiarDelPc, Fallo, pegarEnElPc } from "./portapapeles.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
 import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
 import type { Calidad, Host } from "./sesion.js";
@@ -36,6 +37,10 @@ const tarjeta = elemento<HTMLDivElement>("tarjeta");
 const teclado = elemento<HTMLTextAreaElement>("teclado");
 const verTeclado = elemento<HTMLButtonElement>("ver-teclado");
 const otraPantalla = elemento<HTMLButtonElement>("otra-pantalla");
+const verMenu = elemento<HTMLButtonElement>("copiar-pegar");
+const menu = elemento<HTMLDivElement>("menu");
+const aviso = elemento<HTMLDivElement>("aviso");
+const copiarAhora = elemento<HTMLButtonElement>("copiar-ahora");
 const desconectar = elemento<HTMLButtonElement>("desconectar");
 const botonConectar = elemento<HTMLButtonElement>("conectar");
 
@@ -109,7 +114,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       document.body.classList.add("viendo");
       tarjeta.style.display = "none";
       expuesto.pantallaViva = true;
-      for (const boton of [verTeclado, desconectar]) {
+      for (const boton of [verMenu, verTeclado, desconectar]) {
         boton.hidden = false;
       }
       void video.play().catch(() => {
@@ -195,6 +200,31 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     });
   }, ENTRE_RITMOS_MS);
   otraPantalla.onclick = () => conexion.siguientePantalla();
+  elemento("pegar").onclick = () => {
+    abrirMenu(false);
+    void contarlo(pegarEnElPc(conexion).then(() => "Pegado en el PC."));
+  };
+  elemento("copiar").onclick = () => {
+    abrirMenu(false);
+    void contarlo(
+      copiarDelPc(conexion).then((pendiente) => {
+        if (pendiente === null) {
+          return "Copiado. Ya puede pegarlo en este dispositivo.";
+        }
+        // Lo guarda solo este boton, y se olvida al quitarse el aviso.
+        copiarAhora.onclick = () =>
+          void contarlo(
+            navigator.clipboard.writeText(pendiente).then(
+              () => "Copiado. Ya puede pegarlo en este dispositivo.",
+              () => {
+                throw new Fallo("El navegador no dejó copiar.");
+              },
+            ),
+          );
+        return "El texto del PC ya está aquí.";
+      }),
+    );
+  };
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
   const limpiarEsta = (): void => {
@@ -210,9 +240,11 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     tarjeta.style.display = "";
     botonConectar.disabled = false;
     expuesto.pantallaViva = false;
-    for (const boton of [otraPantalla, verTeclado, desconectar]) {
+    for (const boton of [otraPantalla, verMenu, verTeclado, desconectar]) {
       boton.hidden = true;
     }
+    abrirMenu(false);
+    avisar("");
   };
   limpiar = limpiarEsta;
   try {
@@ -226,6 +258,49 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     return;
   }
   recordar(servidor, host);
+}
+
+/** Lo que se queda a la vista un aviso. */
+const AVISO_MS = 4_000;
+/** Lo mismo, si hay que pulsar algo en el. */
+const AVISO_CON_BOTON_MS = 20_000;
+let quitarAviso = 0;
+
+/** Ensena un aviso corto sobre la imagen, o lo quita si no dice nada. */
+function avisar(texto: string): void {
+  clearTimeout(quitarAviso);
+  elemento("aviso-texto").textContent = texto;
+  aviso.hidden = !texto;
+  if (!texto) {
+    copiarAhora.onclick = null;
+  }
+  copiarAhora.hidden = copiarAhora.onclick === null;
+  if (texto) {
+    quitarAviso = setTimeout(
+      () => avisar(""),
+      copiarAhora.hidden ? AVISO_MS : AVISO_CON_BOTON_MS,
+    );
+  }
+}
+
+/** Cuenta como acabo algo que se pidio con un boton. */
+async function contarlo(tarea: Promise<string>): Promise<void> {
+  avisar("");
+  let texto: string;
+  try {
+    texto = await tarea;
+  } catch (error) {
+    texto = error instanceof Fallo ? error.message : "No se pudo.";
+  }
+  // Si entretanto se desconecto, ya no viene a cuento.
+  if (limpiar) {
+    avisar(texto);
+  }
+}
+
+function abrirMenu(abierto: boolean): void {
+  menu.hidden = !abierto;
+  verMenu.setAttribute("aria-expanded", String(abierto));
 }
 
 /** Lo elegido en la pagina, que se recuerda para la proxima vez. */
@@ -293,6 +368,17 @@ desconectar.addEventListener("click", () => {
   limpiar?.();
   paso("desconectado");
 });
+verMenu.addEventListener("click", () => abrirMenu(menu.hidden));
+// Tocar fuera lo cierra, y ese toque no llega al PC.
+menu.addEventListener("click", (evento) => {
+  if (evento.target === menu) {
+    abrirMenu(false);
+  }
+});
+// Sin quitarle el foco al teclado, que en el telefono se cerraria.
+for (const zona of [verMenu, menu, aviso]) {
+  zona.addEventListener("pointerdown", (evento) => evento.preventDefault());
+}
 // En `pointerdown` y sin perder el foco: un `click` llega cuando el campo ya lo
 // ha perdido, y el teclado del telefono se cerraria y volveria a abrir.
 verTeclado.addEventListener("pointerdown", (evento) => {

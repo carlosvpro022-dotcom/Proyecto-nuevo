@@ -34,7 +34,7 @@ máquinas con Windows real, no el PC del propietario.
 | **Límite de intentos** | Bloqueo progresivo por dispositivo. Esperar a que expire no reinicia la escalada. |
 | **Restricción de acceso al disco** | Solo las carpetas declaradas. Rechaza recorrido de directorios, enlaces que escapan y nombres reservados de Windows. |
 | **Clave del host cifrada en disco** | Una clave guardada antes de que existiera el cifrado se migra al arrancar sin cambiar la identidad del equipo, y si el cifrado falla el host sigue funcionando con la que ya tenía. En Windows cifra con DPAPI, comprobado en Windows Server. |
-| **Límites del portapapeles** | Un texto que no quepa en el canal se rechaza en lugar de recortarse: medio comando o media contraseña con aspecto de estar completos es peor que un error. Escribirlo se ha comprobado en Windows Server; todavía no hay cliente que lo use. |
+| **Límites del portapapeles** | Un texto que no quepa en el canal se rechaza en lugar de recortarse: medio comando o media contraseña con aspecto de estar completos es peor que un error. Se copia y se pega desde el teléfono solo al pulsar un botón, y el texto no queda escrito en ningún registro ([ADR-0023](docs/architecture/ADR-0023-copiar-y-pegar.md)). Probado con Chromium; falta Safari. |
 | **Transferencia de archivos** | Listar, descargar y subir, por un canal binario propio. Un archivo subido se escribe aparte y solo aparece en su ruta cuando su contenido coincide con su `SHA-256`: si la sesión se corta, no queda nada a medias. Comprobado moviendo un archivo de varios trozos por un canal WebRTC real y verificando que llega idéntico ([ADR-0012](docs/architecture/ADR-0012-transferencia-de-archivos.md)). |
 | **Servidor de señalización** | `/v1/signaling` completo: autenticación Ed25519 del dispositivo, directorio de identidades con testigo de alta, límite de intentos por dispositivo y por origen, enrutado entre los dos extremos, registro de conexiones. |
 | **Transmitir la pantalla en una sesión** | La cadena entera en una sesión del producto: el host negocia WebRTC, comprueba quién hay al otro lado, atiende la petición de pantalla, escala, codifica en H.264 de perfil base —el que un iPhone decodifica por hardware—, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia de verdad lo que llega. Sin firmar la atadura de sesión **no sale un solo paquete** ([ADR-0014](docs/architecture/ADR-0014-bombeo-de-pantalla.md)). En Linux los píxeles son sintéticos; en Windows Server, los de la pantalla. |
@@ -71,7 +71,7 @@ máquinas con Windows real, no el PC del propietario.
 | Entrar sin que nadie haya iniciado sesión en Windows: servicio, pantalla de bloqueo y de inicio, UAC | 2 a 4 |
 | Volver solo al cambiar de red a mitad de sesión; IPv6 | 5 |
 | Cliente nativo de iPhone y iPad, con Face ID. Hace falta un Mac con Xcode | 6 |
-| Archivos y portapapeles desde el teléfono. El lado del PC ya está | 6 |
+| Archivos desde el teléfono. El lado del PC ya está | 6 |
 | Audio | 7 |
 
 ### Excluido

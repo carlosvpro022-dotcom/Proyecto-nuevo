@@ -80,6 +80,25 @@ document.addEventListener("visibilitychange", () => {
   alaVistaDesde = performance.now();
 });
 
+/** Lo que se espera a que el PC conteste a algo que se le consulta. */
+const PLAZO_DE_CONSULTA_MS = 5_000;
+
+/** El PC no hizo lo que se le pidio, y con que codigo lo dijo. */
+export class Negado extends Error {
+  readonly codigo: string;
+
+  constructor(codigo: string) {
+    super(`el PC no lo hizo: ${codigo}`);
+    this.codigo = codigo;
+  }
+}
+
+/** Quien espera una respuesta del PC. */
+interface Consulta {
+  bien(respuesta: Record<string, unknown>): void;
+  mal(error: Error): void;
+}
+
 /** El PC al que conectarse. */
 export interface Host {
   /** Identificador del PC. */
@@ -142,6 +161,8 @@ export class Sesion {
   private sinAsegurar: Record<string, unknown> | null = null;
   private parado = 0;
   private siguienteId = 1;
+  /** Lo que se le ha consultado al PC y no ha contestado, por su numero. */
+  private readonly consultas = new Map<number, Consulta>();
   /** Candidatos propios que se han enviado, para poder diagnosticar. */
   readonly enviados: string[] = [];
   /** Candidatos del host que se han recibido. */
@@ -515,6 +536,14 @@ export class Sesion {
     }
     const carga = sobre.payload;
     const respuesta = carga?.["response"] as Record<string, unknown> | undefined;
+    const consulta = respuesta && this.consultas.get(Number(carga?.["id"]));
+    if (consulta) {
+      if (respuesta["result"] === "denied") {
+        consulta.mal(new Negado(String(respuesta["code"])));
+      } else {
+        consulta.bien(respuesta);
+      }
+    }
     if (respuesta?.["result"] === "monitors") {
       this.recibirPantallas(respuesta["layout"] as Pantalla[]);
     }
@@ -593,10 +622,39 @@ export class Sesion {
     setTimeout(() => this.pedir({ op: "start_screen" }), ESPERA_DE_REANUDACION_MS);
   }
 
-  /** Envia una peticion por el canal de control. */
-  pedir(peticion: Record<string, unknown>): void {
+  /** Pide algo al PC y espera lo que conteste. */
+  consultar(peticion: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return new Promise((bien, mal) => {
+      const id = this.pedir(peticion);
+      if (id === null) {
+        mal(new Error("no hay conexion con el PC"));
+        return;
+      }
+      const reloj = setTimeout(
+        () => this.consultas.get(id)?.mal(new Error("el PC no contesto")),
+        PLAZO_DE_CONSULTA_MS,
+      );
+      const acabar = (): void => {
+        clearTimeout(reloj);
+        this.consultas.delete(id);
+      };
+      this.consultas.set(id, {
+        bien: (respuesta) => {
+          acabar();
+          bien(respuesta);
+        },
+        mal: (error) => {
+          acabar();
+          mal(error);
+        },
+      });
+    });
+  }
+
+  /** Envia una peticion por el canal de control. Dice con que numero, si salio. */
+  pedir(peticion: Record<string, unknown>): number | null {
     if (!this.control || !this.lista()) {
-      return;
+      return null;
     }
     const id = this.siguienteId;
     this.siguienteId += 1;
@@ -607,6 +665,7 @@ export class Sesion {
         payload: { channel: "request", id, request: peticion },
       }),
     );
+    return id;
   }
 
   /**
@@ -715,6 +774,9 @@ export class Sesion {
   /** Cierra la sesion. */
   cerrar(): void {
     this.acabada = true;
+    for (const consulta of [...this.consultas.values()]) {
+      consulta.mal(new Error("se perdio la conexion con el PC"));
+    }
     clearTimeout(this.gracia);
     clearInterval(this.latido);
     clearTimeout(this.parado);
