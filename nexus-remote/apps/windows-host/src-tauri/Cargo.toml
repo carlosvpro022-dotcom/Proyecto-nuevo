@@ -17,6 +17,7 @@ name = "nexus-host"
 path = "src/main.rs"
 
 [dependencies]
+nexus-audio = { version = "0.1.0", path = "../../../crates/audio" }
 nexus-capture = { version = "0.1.0", path = "../../../crates/capture" }
 nexus-clipboard = { version = "0.1.0", path = "../../../crates/clipboard" }
 nexus-core = { version = "0.1.0", path = "../../../crates/core" }

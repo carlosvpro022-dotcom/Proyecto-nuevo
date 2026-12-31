@@ -42,6 +42,7 @@ export const PERMISOS_PEDIDOS = [
   "view_screen",
   "control_pointer",
   "control_keyboard",
+  "receive_audio",
   "clipboard_read",
   "clipboard_write",
   "file_read",

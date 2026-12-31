@@ -572,7 +572,7 @@ fn comunicacion() -> Vec<FeatureStatus> {
 /// El estado es el de la funcion entera, con alguien usandola desde un
 /// dispositivo: por eso el portapapeles sigue sin darse por probado.
 fn funciones_avanzadas() -> Vec<FeatureStatus> {
-    use FeatureState::{Pending, Unverified, Working};
+    use FeatureState::{Unverified, Working};
 
     vec![
         FeatureStatus {
@@ -587,9 +587,10 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
         FeatureStatus {
             key: "audio",
             label: "Audio del sistema",
-            state: Pending,
+            // El sonido de las pruebas es un tono, no el de un Windows.
+            state: Unverified,
             stage: 5,
-            detail: "Formato y control de volumen listos; falta la captura WASAPI en modo bucle.",
+            detail: "Un navegador oye lo que suena en el equipo, solo si se le pide. Falta oirlo en un iPhone y con los altavoces de este PC.",
         },
         FeatureStatus {
             key: "files",
@@ -1242,7 +1243,7 @@ mod tests {
 
     #[test]
     fn el_host_no_anuncia_capacidades_que_no_tiene() {
-        // Anunciar audio o archivos haria que el controlador los ofreciese en
+        // Anunciar archivos haria que el controlador los ofreciese en
         // su interfaz para despues no funcionar.
         use nexus_core::Capability;
         let host = HostService::open_ephemeral(nexus_security::DeviceIdentity::generate(
@@ -1254,7 +1255,6 @@ mod tests {
         assert!(capabilities.has(Capability::ScreenStream));
         assert!(capabilities.has(Capability::RemoteInput));
         for todavia_no in [
-            Capability::AudioStream,
             Capability::FileTransfer,
             Capability::ClipboardText,
             Capability::PowerControl,

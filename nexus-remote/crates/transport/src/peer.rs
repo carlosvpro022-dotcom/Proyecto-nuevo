@@ -116,6 +116,15 @@ const VIDEO_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile
 /// Tipo de carga que corresponde a esos parametros.
 const VIDEO_PAYLOAD_TYPE: u8 = 125;
 
+/// Pista por la que viaja el sonido del host.
+pub const SOUND_TRACK: &str = "sonido";
+
+/// Reloj de RTP para Opus, fijado por el estandar.
+const SOUND_CLOCK_RATE: u32 = 48_000;
+
+/// Tipo de carga con el que la biblioteca registra Opus.
+pub(crate) const SOUND_PAYLOAD_TYPE: u8 = 111;
+
 /// Bytes sin confirmar con los que una tanda se da por llegada: dos paquetes.
 const DRAINED_BYTES: u32 = 2_400;
 
@@ -357,6 +366,13 @@ pub enum PeerEvent {
         /// Si es el ultimo trozo de su fotograma.
         last: bool,
     },
+    /// Llego un paquete de sonido, que es siempre uno entero de Opus.
+    SoundPacket {
+        /// El paquete.
+        payload: Vec<u8>,
+        /// Marca de tiempo RTP, en muestras a 48 kHz.
+        timestamp: u32,
+    },
 }
 
 type ChannelMap = Arc<Mutex<HashMap<String, Registered>>>;
@@ -440,14 +456,38 @@ fn screen_track(ssrc: u32) -> TransportResult<TrackLocalStaticSample> {
         sdp_fmtp_line: VIDEO_FMTP.to_owned(),
         rtcp_feedback: Vec::new(),
     };
+    local_track("nexus", SCREEN_TRACK, RtpCodecKind::Video, codec, ssrc)
+}
 
+/// Construye la pista por la que saldra el sonido.
+///
+/// Va en su propio flujo: en el mismo que la pantalla, el navegador retrasaria la imagen
+/// para que cuadraran, y aqui importa mas que el raton responda.
+fn sound_track(ssrc: u32) -> TransportResult<TrackLocalStaticSample> {
+    let codec = RTCRtpCodec {
+        mime_type: "audio/opus".to_owned(),
+        clock_rate: SOUND_CLOCK_RATE,
+        channels: 2,
+        sdp_fmtp_line: "minptime=10;useinbandfec=1".to_owned(),
+        rtcp_feedback: Vec::new(),
+    };
+    local_track(SOUND_TRACK, SOUND_TRACK, RtpCodecKind::Audio, codec, ssrc)
+}
+
+fn local_track(
+    stream: &str,
+    id: &str,
+    kind: RtpCodecKind,
+    codec: RTCRtpCodec,
+    ssrc: u32,
+) -> TransportResult<TrackLocalStaticSample> {
     TrackLocalStaticSample::new(
         std::time::Instant::now(),
         MediaStreamTrack::new(
-            "nexus".to_owned(),
-            SCREEN_TRACK.to_owned(),
-            SCREEN_TRACK.to_owned(),
-            RtpCodecKind::Video,
+            stream.to_owned(),
+            id.to_owned(),
+            id.to_owned(),
+            kind,
             vec![RTCRtpEncodingParameters {
                 rtp_coding_parameters: RTCRtpCodingParameters {
                     ssrc: Some(ssrc),
@@ -461,12 +501,33 @@ fn screen_track(ssrc: u32) -> TransportResult<TrackLocalStaticSample> {
     .map_err(|e| TransportError::Peer(e.to_string()))
 }
 
+/// Anade una pista propia a la conexion.
+async fn publish(
+    connection: &dyn PeerConnection,
+    track: &Arc<TrackLocalStaticSample>,
+) -> TransportResult<()> {
+    connection
+        .add_track(Arc::clone(track) as Arc<dyn TrackLocal>)
+        .await
+        .map(drop)
+        .map_err(|e| TransportError::Peer(e.to_string()))
+}
+
 /// Reenvia los paquetes de una pista remota a la cola de eventos.
-async fn forward_track(track: Arc<dyn TrackRemote>, events: mpsc::Sender<PeerEvent>) {
+async fn forward_track(
+    track: Arc<dyn TrackRemote>,
+    kind: RtpCodecKind,
+    events: mpsc::Sender<PeerEvent>,
+) {
+    let sound = kind == RtpCodecKind::Audio;
     while let Some(event) = track.poll().await {
         let reenviado = match event {
             TrackRemoteEvent::OnOpen(_) => PeerEvent::TrackOpen {
-                id: SCREEN_TRACK.to_owned(),
+                id: if sound { SOUND_TRACK } else { SCREEN_TRACK }.to_owned(),
+            },
+            TrackRemoteEvent::OnRtpPacket(packet) if sound => PeerEvent::SoundPacket {
+                payload: packet.payload.to_vec(),
+                timestamp: packet.header.timestamp,
             },
             TrackRemoteEvent::OnRtpPacket(packet) => PeerEvent::ScreenPacket {
                 payload: packet.payload.to_vec(),
@@ -558,8 +619,11 @@ impl PeerConnectionEventHandler for Bridge {
     }
 
     async fn on_track(&self, track: Arc<dyn TrackRemote>) {
-        *self.remote_screen.lock().await = Some(Arc::clone(&track));
-        tokio::spawn(forward_track(track, self.events.clone()));
+        let kind = track.kind().await;
+        if kind == RtpCodecKind::Video {
+            *self.remote_screen.lock().await = Some(Arc::clone(&track));
+        }
+        tokio::spawn(forward_track(track, kind, self.events.clone()));
     }
 
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
@@ -636,6 +700,8 @@ pub struct PeerSession {
     channels: ChannelMap,
     /// Pista de la pantalla, cuando este extremo es el que la envia.
     screen: Option<Arc<ScreenSender>>,
+    /// Pista del sonido, igual.
+    sound: Option<Arc<SoundSender>>,
     /// Pista de la pantalla, cuando este extremo es el que la recibe.
     remote_screen: RemoteScreen,
     events: mpsc::Receiver<PeerEvent>,
@@ -750,6 +816,62 @@ impl ScreenSender {
                     data: bytes::Bytes::copy_from_slice(data),
                     timestamp: at,
                     duration,
+                    packet_timestamp: 0,
+                    prev_dropped_packets: 0,
+                    prev_padding_packets: 0,
+                },
+                &[],
+            )
+            .await
+            .map_err(|e| TransportError::Peer(e.to_string()))
+    }
+}
+
+/// La pista del sonido, lista para enviar paquetes de Opus.
+pub struct SoundSender {
+    track: Arc<TrackLocalStaticSample>,
+    ssrc: u32,
+}
+
+impl std::fmt::Debug for SoundSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SoundSender")
+            .field("ssrc", &self.ssrc)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SoundSender {
+    /// Envia un paquete de Opus de `samples` muestras, tras `skipped` de silencio.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Peer`] si la conexion ya no admite envios.
+    pub async fn send_packet(
+        &self,
+        data: &[u8],
+        samples: u32,
+        skipped: u32,
+    ) -> TransportResult<()> {
+        if skipped > 0 {
+            // Una muestra sin datos no produce paquetes: solo mueve el reloj.
+            self.write(&[], skipped).await?;
+        }
+        self.write(data, samples).await
+    }
+
+    async fn write(&self, data: &[u8], samples: u32) -> TransportResult<()> {
+        self.track
+            .write_sample(
+                self.ssrc,
+                SOUND_PAYLOAD_TYPE,
+                &Sample {
+                    data: bytes::Bytes::copy_from_slice(data),
+                    timestamp: Instant::now(),
+                    // Media muestra de mas, como en la pantalla: la biblioteca trunca.
+                    duration: Duration::from_secs_f64(
+                        (f64::from(samples) + 0.5) / f64::from(SOUND_CLOCK_RATE),
+                    ),
                     packet_timestamp: 0,
                     prev_dropped_packets: 0,
                     prev_padding_packets: 0,
@@ -977,6 +1099,7 @@ impl PeerSession {
         // despues ya no se puede anadir sin renegociar, y renegociar a mitad
         // de una sesion es una fuente de fallos que no hace falta tener.
         let mut screen = None;
+        let mut sound = None;
         if role == PeerRole::Offerer {
             for (label, init) in [
                 (CONTROL_CHANNEL, reliable_channel()),
@@ -993,25 +1116,34 @@ impl PeerSession {
 
             let ssrc = random_ssrc();
             let track = Arc::new(screen_track(ssrc)?);
-            connection
-                .add_track(Arc::clone(&track) as Arc<dyn TrackLocal>)
-                .await
-                .map_err(|e| TransportError::Peer(e.to_string()))?;
+            publish(connection.as_ref(), &track).await?;
             screen = Some(Arc::new(ScreenSender {
                 track,
                 ssrc,
                 reloj: Mutex::new(RelojRtp::default()),
                 traffic,
             }));
+
+            let ssrc = random_ssrc();
+            let track = Arc::new(sound_track(ssrc)?);
+            publish(connection.as_ref(), &track).await?;
+            sound = Some(Arc::new(SoundSender { track, ssrc }));
         }
 
         Ok(Self {
             connection,
             channels,
             screen,
+            sound,
             remote_screen,
             events,
         })
+    }
+
+    /// Extremo por el que se envia el sonido, si este lado es el que lo envia.
+    #[must_use]
+    pub fn sound(&self) -> Option<Arc<SoundSender>> {
+        self.sound.clone()
     }
 
     /// Extremo por el que se envia la pantalla, si este lado es el que la

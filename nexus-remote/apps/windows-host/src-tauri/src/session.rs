@@ -77,6 +77,9 @@ pub struct SessionHandler {
     /// descarga con [`SessionHandler::take_pending_download`] y la pone en su
     /// propia tarea.
     pending_downloads: Vec<Download>,
+    /// Si se quiere oir el equipo, y cuantas veces se ha pedido.
+    sound: bool,
+    sound_requests: u64,
     applied: u64,
     refused: u64,
 }
@@ -127,6 +130,8 @@ impl SessionHandler {
             // de tener permiso de archivos.
             files: FileService::new(AccessPolicy::empty()),
             pending_downloads: Vec::new(),
+            sound: false,
+            sound_requests: 0,
             applied: 0,
             refused: 0,
         }
@@ -246,6 +251,18 @@ impl SessionHandler {
     #[must_use]
     pub const fn screen_requests(&self) -> u64 {
         self.screen_requests
+    }
+
+    /// Si hay que enviar el sonido, y por que peticion.
+    ///
+    /// Pedirlo otra vez cuando la captura se rompio la vuelve a intentar.
+    #[must_use]
+    pub const fn sound_wanted(&self) -> Option<u64> {
+        if self.sound {
+            Some(self.sound_requests)
+        } else {
+            None
+        }
     }
 
     /// Monitor que se esta transmitiendo.
@@ -481,15 +498,14 @@ impl SessionHandler {
                     Err(error) => self.deny("invalid_quality", &error.to_string()).map(Some),
                 }
             }
-            // La ultima que queda del protocolo de control. Se contesta que
-            // falta, que es la verdad, en lugar de aceptar una preferencia
-            // sobre un audio que todavia no se transmite.
-            ControlRequest::SetAudioEnabled { .. } => self
-                .deny(
-                    "not_implemented",
-                    "el host todavia no captura audio, asi que activarlo no haria nada",
-                )
-                .map(Some),
+            // Aqui solo se apunta: quien captura es otro hilo, y si no puede lo dice
+            // con `HostEvent::SoundStopped`.
+            ControlRequest::SetAudioEnabled { enabled } => {
+                self.sound_requests += u64::from(enabled);
+                self.sound = enabled;
+                self.applied = self.applied.saturating_add(1);
+                self.respond(ControlResponse::Ack).map(Some)
+            }
         }
     }
 
@@ -566,6 +582,7 @@ impl SessionHandler {
         if entrada {
             self.release_inputs();
         }
+        self.sound &= self.permissions.has(Permission::ReceiveAudio);
         let mut avisos = Vec::new();
         if leer {
             self.pending_downloads.clear();
@@ -1842,21 +1859,35 @@ mod tests {
     }
 
     #[test]
-    fn una_operacion_que_falta_se_declara_pendiente_en_lugar_de_callar() {
-        // El audio sigue sin motor, asi que se dice. Cuando se implemente,
-        // esta prueba tendra que apuntar a otra cosa, o desaparecer porque ya
-        // no quede ninguna.
-        let mut probe = Probe::with(PermissionSet::full());
-        match probe.send(ControlRequest::SetAudioEnabled { enabled: true }) {
-            Some(ControlResponse::Denied { code, message }) => {
-                assert_eq!(code, "not_implemented");
-                assert!(
-                    message.contains("audio"),
-                    "el cliente tiene que saber que falta y por que: {message}"
-                );
-            }
-            other => panic!("deberia contestar que falta, llego {other:?}"),
-        }
+    fn el_sonido_se_enciende_a_peticion_y_se_corta_al_perder_el_permiso() {
+        let mut probe = Probe::with(PermissionSet::standard());
+        assert_eq!(probe.handler.sound_wanted(), None, "no suena sin pedirlo");
+        probe.send(ControlRequest::SetAudioEnabled { enabled: true });
+        assert_eq!(probe.handler.sound_wanted(), Some(1));
+        probe.send(ControlRequest::SetAudioEnabled { enabled: false });
+        assert_eq!(probe.handler.sound_wanted(), None);
+
+        probe.send(ControlRequest::SetAudioEnabled { enabled: true });
+        let menos = PermissionSet::view_only();
+        probe.handler.set_permissions(menos).expect("avisa");
+        assert_eq!(probe.handler.sound_wanted(), None);
+        let todos = PermissionSet::standard();
+        probe.handler.set_permissions(todos).expect("avisa");
+        assert_eq!(
+            probe.handler.sound_wanted(),
+            None,
+            "hay que volver a pedirlo"
+        );
+    }
+
+    #[test]
+    fn sin_permiso_no_se_enciende_el_sonido() {
+        let mut probe = Probe::with(PermissionSet::view_only());
+        assert!(matches!(
+            probe.send(ControlRequest::SetAudioEnabled { enabled: true }),
+            Some(ControlResponse::Denied { .. })
+        ));
+        assert_eq!(probe.handler.sound_wanted(), None);
     }
 
     #[test]

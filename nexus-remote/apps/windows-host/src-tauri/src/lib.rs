@@ -44,6 +44,7 @@ pub mod runtime;
 pub mod screen;
 pub mod session;
 pub mod signaling;
+pub mod sound;
 pub mod store;
 pub mod supervisor;
 pub mod system;

@@ -24,7 +24,7 @@ const INSISTIR_MS = 120_000;
 const ESPERAS_MS = [0, 1_000, 2_000, 3_000];
 
 /** Lo que cuenta una conexion. */
-export interface Avisos extends Pick<Observador, "paso" | "pantalla" | "pantallas"> {
+export interface Avisos extends Pick<Observador, "paso" | "pantalla" | "pantallas" | "sonido" | "sinSonido"> {
   /** Se perdio el camino y se esta intentando volver. */
   volviendo(): void;
   /** Se habla con el PC, por primera vez o de nuevo. */
@@ -105,6 +105,8 @@ export class Conexion {
       const sesion = await Sesion.abrir(sig, this.identidad, this.host, iceServers, {
         paso: (texto) => this.avisos.paso(texto),
         pantalla: (flujo) => this.avisos.pantalla(flujo),
+        sonido: (flujo) => this.avisos.sonido(flujo),
+        sinSonido: (aviso) => this.avisos.sinSonido(aviso),
         pantallas: (vista) => {
           this.vista = vista;
           this.avisos.pantallas(vista);

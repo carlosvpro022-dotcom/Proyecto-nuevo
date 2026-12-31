@@ -22,6 +22,7 @@ use rtc::shared::marshal::MarshalSize;
 use tokio::sync::Notify;
 
 use crate::bandwidth::TOPE;
+use crate::peer::SOUND_PAYLOAD_TYPE;
 
 /// Cola con la que ya no conviene capturar mas.
 const COLA_DE_SOBRA: Duration = Duration::from_millis(50);
@@ -237,8 +238,10 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for Outlet {
     }
 
     fn handle_write(&mut self, msg: TaggedPacket) -> Result<(), Self::Error> {
-        if !matches!(msg.message.packet, Packet::Rtp(_)) {
-            // Los avisos no esperan: solo sirven recientes.
+        // Ni los avisos ni el sonido esperan: solo sirven recientes, y ocupan muy poco.
+        let espera = matches!(&msg.message.packet, Packet::Rtp(rtp)
+            if rtp.header.payload_type != SOUND_PAYLOAD_TYPE);
+        if !espera {
             self.salientes.push_back(msg);
             return Ok(());
         }
@@ -382,6 +385,19 @@ mod tests {
         (0..200).for_each(|n| p.nuevo(0, n, NORMAL));
         let salidos: usize = (0..=1_000).step_by(10).map(|ms| p.salen(ms)).sum();
         assert!((100..=115).contains(&salidos), "{salidos}");
+    }
+
+    #[test]
+    fn el_sonido_no_espera_detras_de_la_imagen() {
+        let mut p = Prueba::a(1_000.0);
+        (0..20).for_each(|n| p.nuevo(0, n, NORMAL));
+        while p.salida.poll_write().is_some() {}
+        let mut msg = p.paquete(0, VIDEO + 9, 0, vec![0; 300]);
+        if let Packet::Rtp(rtp) = &mut msg.message.packet {
+            rtp.header.payload_type = SOUND_PAYLOAD_TYPE;
+        }
+        p.salida.handle_write(msg).expect("lo admite");
+        assert!(p.salida.poll_write().is_some());
     }
 
     #[test]

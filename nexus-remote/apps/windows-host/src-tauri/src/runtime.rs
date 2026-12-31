@@ -46,7 +46,7 @@ use nexus_security::registry::DeviceRecord;
 use nexus_security::{AuthRole, BindingProof, DeviceIdentity, DevicePublicKey, SessionBinding};
 use nexus_transport::peer::{
     CONTROL_CHANNEL, FILES_CHANNEL, INPUT_CHANNEL, LinkPhase, NetworkOptions, POINTER_CHANNEL,
-    PeerEvent, PeerRole, PeerSender, PeerSession, ScreenSender, resolve_public_ip,
+    PeerEvent, PeerRole, PeerSender, PeerSession, ScreenSender, SoundSender, resolve_public_ip,
 };
 use nexus_transport::{IceConfiguration, TransportError};
 use tokio::sync::{mpsc, watch};
@@ -62,6 +62,7 @@ use crate::files::{Download, TransferOutcome, TransferReport};
 use crate::host::PairingAnswer;
 use crate::screen::{CapturerSource, PlatformCapturers, ScreenCommand, ScreenOutput};
 use crate::session::SessionHandler;
+use crate::sound::{self, SoundControl, SoundOutput, SoundSource};
 use crate::uplink::{News, Presentation, Uplink};
 
 /// Datos con los que arranca el bucle.
@@ -310,6 +311,8 @@ pub struct HostRuntime {
     capturers: Arc<dyn CapturerSource>,
     /// De donde sale el portapapeles de cada sesion.
     clipboards: ClipboardSource,
+    /// De donde sale el sonido de cada sesion.
+    sounds: SoundSource,
     /// Quien contesta a los dispositivos nuevos.
     desk: Arc<dyn PairingDesk>,
     /// El timbre: por donde una persona acepta una sesion en este PC.
@@ -365,6 +368,7 @@ impl HostRuntime {
             confirmations: SharedConfirmations::new(),
             capturers: Arc::new(PlatformCapturers),
             clipboards: default_clipboard,
+            sounds: nexus_audio::default_capturer,
             desk: Arc::new(NoPairing),
             door: SessionDoor::new(),
             cut: SessionCut::new(),
@@ -425,6 +429,13 @@ impl HostRuntime {
     #[must_use]
     pub fn with_clipboards(mut self, clipboards: ClipboardSource) -> Self {
         self.clipboards = clipboards;
+        self
+    }
+
+    /// Cambia de donde sale el sonido. Por omision es el del equipo.
+    #[must_use]
+    pub fn with_sounds(mut self, sounds: SoundSource) -> Self {
+        self.sounds = sounds;
         self
     }
 
@@ -825,6 +836,7 @@ impl HostRuntime {
             handler: None,
             envios: JoinSet::new(),
             bombeo: None,
+            sonido: None,
         };
         let mut parar = self.stopping.subscribe();
         // Se vigila desde fuera del bucle de la sesion: aunque ese bucle
@@ -870,9 +882,11 @@ impl HostRuntime {
             mut handler,
             mut envios,
             bombeo,
+            sonido,
             ..
         } = viva;
 
+        drop(sonido);
         cerrar_trabajos(handler.as_mut(), &mut envios, bombeo).await;
         let counts = recuento(handler.as_ref());
         // Solo se le explica a quien ya demostro quien es.
@@ -929,6 +943,7 @@ impl HostRuntime {
             handler,
             envios,
             bombeo,
+            sonido,
         } = viva;
 
         let ice = self.ice.clone().ok_or_else(|| {
@@ -1020,17 +1035,9 @@ impl HostRuntime {
             // congelado hasta terminar.
             arrancar_descargas(peer, handler.as_mut(), &reportes, envios);
 
-            // La pantalla arranca cuando la sesion la pide, no antes (ver
-            // `ControlRequest::StartScreen`). Y solo se puede pedir por el
-            // canal de control, que solo se atiende con la atadura comprobada:
-            // por eso esto no es una segunda puerta, es la misma.
-            if bombeo.as_ref().is_none_or(Bombeo::terminado)
-                && let Some(handler) = handler.as_ref()
-                && handler.screen_requests() > bombeo.as_ref().map_or(0, |b| b.peticiones)
-            {
-                *bombeo = self.start_screen(handler, permissions, peer);
+            if let Some(handler) = handler.as_ref() {
+                self.emitir(handler, permissions, peer, estado, (bombeo, sonido));
             }
-            sincronizar_pantalla(bombeo.as_mut(), handler.as_ref(), estado);
 
             // La atadura se comprueba en cuanto se tienen las dos piezas, y es
             // lo unico que da paso al manejador.
@@ -1135,6 +1142,31 @@ impl HostRuntime {
             permissions: permissions.clone(),
         })
         .await;
+    }
+
+    /// Pone al dia lo que sale hacia el otro extremo: la pantalla y el sonido.
+    ///
+    /// Arrancan cuando la sesion los pide, no antes. Y solo se pueden pedir por el
+    /// canal de control, que solo se atiende con la atadura comprobada: por eso esto
+    /// no es una segunda puerta, es la misma.
+    fn emitir(
+        &self,
+        handler: &SessionHandler,
+        permissions: &PermissionSet,
+        peer: &PeerSession,
+        estado: &mut SessionState,
+        (bombeo, sonido): (&mut Option<Bombeo>, &mut Option<Altavoz>),
+    ) {
+        if bombeo.as_ref().is_none_or(Bombeo::terminado)
+            && handler.screen_requests() > bombeo.as_ref().map_or(0, |b| b.peticiones)
+        {
+            *bombeo = self.start_screen(handler, permissions, peer);
+        }
+        let perdio_el_hilo = std::mem::take(&mut estado.keyframe_wanted);
+        if let Some(bombeo) = bombeo {
+            bombeo.sincronizar(handler, perdio_el_hilo, estado.red);
+        }
+        sincronizar_sonido(sonido, handler, peer, estado.red, self.sounds);
     }
 
     /// Pone en marcha el envio de la pantalla de una sesion ya autenticada.
@@ -1625,6 +1657,8 @@ struct Viva {
     /// nada por ella hasta que el bombeo arranca, y el bombeo no arranca hasta
     /// que se sabe quien hay al otro lado.
     bombeo: Option<Bombeo>,
+    /// El envio del sonido, solo mientras se quiere oir.
+    sonido: Option<Altavoz>,
 }
 
 /// Por que termino una sesion: motivo para el historial y texto para la persona.
@@ -1694,20 +1728,77 @@ const fn monitor_de(handler: &SessionHandler) -> (u8, u64) {
     (handler.active_monitor(), handler.monitor_changes())
 }
 
-/// Pide al hilo de captura lo que la sesion haya cambiado por el control.
+/// El envio del sonido de una sesion. Al soltarlo, para.
+struct Altavoz {
+    control: Arc<SoundControl>,
+    reenvio: tokio::task::JoinHandle<()>,
+    /// La peticion que lo puso en marcha.
+    peticion: u64,
+}
+
+impl Drop for Altavoz {
+    fn drop(&mut self) {
+        self.control.stop();
+        self.reenvio.abort();
+    }
+}
+
+/// Enciende o apaga el sonido segun lo que quiera la sesion.
 ///
-/// Cambiar de calidad o de monitor lo tiene que aplicar el hilo que captura,
-/// porque es el unico que puede tocar el capturador y el codificador.
-fn sincronizar_pantalla(
-    bombeo: Option<&mut Bombeo>,
-    handler: Option<&SessionHandler>,
-    estado: &mut SessionState,
+/// El permiso ya lo comprobo el manejador, que solo existe con la atadura comprobada.
+fn sincronizar_sonido(
+    sonido: &mut Option<Altavoz>,
+    handler: &SessionHandler,
+    peer: &PeerSession,
+    red: Option<u32>,
+    fuente: SoundSource,
 ) {
-    let perdio_el_hilo = std::mem::take(&mut estado.keyframe_wanted);
-    if let Some(bombeo) = bombeo
-        && let Some(handler) = handler
+    let Some(peticion) = handler.sound_wanted() else {
+        *sonido = None;
+        return;
+    };
+    if let Some(altavoz) = sonido
+        && (!altavoz.reenvio.is_finished() || altavoz.peticion == peticion)
     {
-        bombeo.sincronizar(handler, perdio_el_hilo, estado.red);
+        altavoz.control.adapt(red);
+        return;
+    }
+    let Some(pista) = peer.sound() else { return };
+    let control = SoundControl::new(red);
+    let (envia, recibe) = mpsc::channel(sound::QUEUE_DEPTH);
+    let suyo = Arc::clone(&control);
+    let hilo = std::thread::Builder::new()
+        .name("nexus-sonido".to_owned())
+        .spawn(move || sound::serve(fuente, &suyo, &envia));
+    if let Err(error) = hilo {
+        // Sin hilo no hay quien envie: el reenvio acaba enseguida.
+        tracing::error!(%error, "no se pudo crear el hilo del sonido");
+    }
+    *sonido = Some(Altavoz {
+        control,
+        reenvio: tokio::spawn(reenviar_sonido(peer.sender(), pista, recibe)),
+        peticion,
+    });
+}
+
+/// Saca por su pista el sonido que va llegando.
+async fn reenviar_sonido(
+    salida: PeerSender,
+    pista: Arc<SoundSender>,
+    mut paquetes: mpsc::Receiver<SoundOutput>,
+) {
+    while let Some(paquete) = paquetes.recv().await {
+        match paquete {
+            SoundOutput::Packet { data, skipped } => {
+                let muestras = nexus_audio::FRAME_SAMPLES as u32;
+                if let Err(error) = pista.send_packet(&data, muestras, skipped).await {
+                    tracing::debug!(%error, "no se pudo enviar un paquete de sonido");
+                }
+            }
+            SoundOutput::Broken { detail } => {
+                avisar(&salida, HostEvent::SoundStopped { reason: detail }).await;
+            }
+        }
     }
 }
 
@@ -1845,23 +1936,23 @@ async fn reenviar_pantalla(
             }
             ScreenOutput::Broken { detail } => {
                 tracing::error!(detail, "se dejo de enviar la pantalla");
-                avisar_pantalla_parada(&salida, detail).await;
+                avisar(&salida, HostEvent::ScreenStopped { reason: detail }).await;
             }
         }
     }
 }
 
-/// Dice al otro extremo que la pantalla dejo de llegar, y por que.
+/// Dice al otro extremo que la pantalla o el sonido dejaron de llegar, y por que.
 ///
 /// Sin esto, la imagen se quedaria congelada y pareceria un problema de red.
-async fn avisar_pantalla_parada(salida: &PeerSender, reason: String) {
-    match SessionHandler::event(HostEvent::ScreenStopped { reason }) {
+async fn avisar(salida: &PeerSender, aviso: HostEvent) {
+    match SessionHandler::event(aviso) {
         Ok(aviso) => {
             if let Err(error) = salida.send(CONTROL_CHANNEL, aviso.as_bytes()).await {
-                tracing::warn!(%error, "no se pudo avisar de que la pantalla paro");
+                tracing::warn!(%error, "no se pudo avisar de que algo paro");
             }
         }
-        Err(error) => tracing::error!(%error, "no se pudo codificar el aviso de pantalla"),
+        Err(error) => tracing::error!(%error, "no se pudo codificar un aviso"),
     }
 }
 

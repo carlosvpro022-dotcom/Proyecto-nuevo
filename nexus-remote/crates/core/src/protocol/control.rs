@@ -395,6 +395,11 @@ pub enum HostEvent {
         /// Motivo legible.
         reason: String,
     },
+    /// El sonido no se puede enviar, o dejo de poderse. Se puede volver a pedir.
+    SoundStopped {
+        /// Motivo legible.
+        reason: String,
+    },
     /// En el host cambiaron los permisos de este dispositivo.
     ///
     /// Ya estan en vigor cuando llega. Es informativo: quien decide cada orden

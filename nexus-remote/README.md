@@ -37,6 +37,7 @@ máquinas con Windows real, no el PC del propietario.
 | **Límites del portapapeles** | Un texto que no quepa en el canal se rechaza en lugar de recortarse: medio comando o media contraseña con aspecto de estar completos es peor que un error. Se copia y se pega desde el teléfono solo al pulsar un botón, y el texto no queda escrito en ningún registro ([ADR-0023](docs/architecture/ADR-0023-copiar-y-pegar.md)). Probado con Chromium. **En Safari no va bien**, según el propietario: pendiente. |
 | **Transferencia de archivos** | Listar, descargar y subir, por un canal binario propio. Un archivo subido se escribe aparte y solo aparece en su ruta cuando su contenido coincide con su `SHA-256`: si la sesión se corta, no queda nada a medias. Comprobado moviendo un archivo de varios trozos por un canal WebRTC real y verificando que llega idéntico ([ADR-0012](docs/architecture/ADR-0012-transferencia-de-archivos.md)). |
 | **Descargar archivos en el teléfono** | Se ven las carpetas que el PC comparte, por el nombre que les puso su dueño, y nada más. Cada archivo se comprueba con su `SHA-256` antes de ofrecer guardarlo; hasta 200 MB ([ADR-0024](docs/architecture/ADR-0024-archivos-en-el-telefono.md)). Probado con Chromium; falta Safari |
+| **Oír el PC en el teléfono** | Solo si se pide, con un botón, y nunca el micrófono. Se mide en un navegador con un tono por cada lado: llega cada uno por el suyo, sin cortes y sin frenar la imagen ([ADR-0025](docs/architecture/ADR-0025-sonido-del-pc.md)) |
 | **Servidor de señalización** | `/v1/signaling` completo: autenticación Ed25519 del dispositivo, directorio de identidades con testigo de alta, límite de intentos por dispositivo y por origen, enrutado entre los dos extremos, registro de conexiones. |
 | **Transmitir la pantalla en una sesión** | La cadena entera en una sesión del producto: el host negocia WebRTC, comprueba quién hay al otro lado, atiende la petición de pantalla, escala, codifica en H.264 de perfil base —el que un iPhone decodifica por hardware—, trocea en RTP y lo cifra; al otro lado se recompone y se decodifica una imagen. Cambiar la calidad en caliente cambia de verdad lo que llega. Sin firmar la atadura de sesión **no sale un solo paquete** ([ADR-0014](docs/architecture/ADR-0014-bombeo-de-pantalla.md)). En Linux los píxeles son sintéticos; en Windows Server, los de la pantalla. |
 | **Cliente web** | Un navegador se genera su clave, comprueba al PC y el PC a él, ve la pantalla y la controla con ratón, dedo y teclado. Comprobado en Chromium contra el host y el servidor reales, también lo que no debe pasar: sin emparejar no se entra, y si la identidad del PC no cuadra no sale ni una tecla ([detalle](docs/deployment/cliente-web.md)). En el iPhone y el PC del propietario, con Tailscale, funcionan la pantalla, tocar, el teclado y ampliar por WiFi, y también conecta con datos móviles. |
@@ -60,7 +61,7 @@ máquinas con Windows real, no el PC del propietario.
 
 | Pieza | Qué falta |
 | --- | --- |
-| **El cliente web en un iPhone o iPad** | El propietario lo usa a diario: ver, controlar, ampliar, cambiar de pantalla y volver tras un corte. Copiar y pegar no va bien, y descargar archivos falta probarlo |
+| **El cliente web en un iPhone o iPad** | El propietario lo usa a diario: ver, controlar, ampliar, cambiar de pantalla y volver tras un corte. También ha descargado archivos. Copiar y pegar no va bien, y falta oír el sonido |
 | **Conexión desde fuera de casa** | Se ha comprobado entre dos redes simuladas, por camino directo. Falta el router real, DuckDNS, Let's Encrypt y una red móvil |
 | **Relay TURN** | Nunca se ha ejecutado. No es obligatorio |
 
@@ -72,7 +73,6 @@ máquinas con Windows real, no el PC del propietario.
 | IPv6 | 5 |
 | Cliente nativo de iPhone y iPad, con Face ID. Hace falta un Mac con Xcode | 6 |
 | Subir archivos desde el teléfono. El lado del PC ya está | 6 |
-| Audio | 7 |
 
 ### Excluido
 
@@ -132,7 +132,7 @@ nexus-remote/
 │   ├── file-transfer/      restricción de acceso y transferencias
 │   ├── keyvault/           cifrado de la clave del host (DPAPI)
 │   ├── power/              bloquear. Reiniciar y apagar, excluidos
-│   └── audio/              solo el contrato: no captura nada
+│   └── audio/              lo que suena en el PC, comprimido con Opus
 ├── apps/
 │   ├── windows-host/       aplicación Tauri (Rust + React)
 │   ├── web-client/         el cliente que se usa hoy, en TypeScript

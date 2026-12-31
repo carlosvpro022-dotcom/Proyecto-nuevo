@@ -8,6 +8,7 @@
 import { Conexion } from "./conexion.js";
 import { conectarEntrada } from "./entrada.js";
 import { Explorador } from "./explorador.js";
+import { Sonido } from "./sonido.js";
 import { copiarDelPc, Fallo, pegarEnElPc } from "./portapapeles.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
 import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
@@ -138,6 +139,8 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       }
       vista = nombre;
     },
+    sonido: (flujo) => sonido.poner(flujo),
+    sinSonido: (aviso) => sonido.apagar(aviso),
     volviendo: () => {
       // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
       document.body.classList.add("volviendo");
@@ -146,6 +149,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     conectado: () => {
       const volvia = document.body.classList.contains("volviendo");
       document.body.classList.remove("volviendo");
+      sonido.volver();
       // Al actualizar el PC se corta la sesion, y al volver sola seguiria con la
       // pagina de antes. Se mira despues de volver, para no hacer esperar a nadie.
       if (volvia) {
@@ -162,6 +166,22 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     },
   });
 
+  const altavoz = elemento<HTMLAudioElement>("altavoz");
+  const oir = elemento("oir");
+  const sonido = new Sonido(conexion, altavoz, (aviso) => {
+    oir.setAttribute("aria-pressed", String(sonido.encendido));
+    if (limpiar && aviso) {
+      avisar(aviso);
+    }
+  });
+  oir.onclick = () => {
+    abrirMenu(false);
+    if (sonido.encendido) {
+      sonido.apagar("Sonido apagado.");
+    } else {
+      sonido.encender();
+    }
+  };
   alIrse = () => conexion.terminar("se dejo la pagina");
   expuesto.fotogramas = () => conexion.fotogramas();
   expuesto.diagnostico = () => conexion.diagnostico();
@@ -240,8 +260,10 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     clearInterval(reloj);
     ritmo = "";
     entrada.soltar();
+    sonido.apagar();
     conexion.cerrar();
     video.srcObject = null;
+    altavoz.srcObject = null;
     video.classList.remove("viva");
     document.body.classList.remove("viendo", "volviendo");
     tarjeta.style.display = "";

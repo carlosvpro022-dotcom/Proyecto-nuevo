@@ -281,7 +281,7 @@ fn sistema_y_energia() -> Vec<(&'static str, ControlRequest, Forma)> {
         (
             "activar el audio",
             ControlRequest::SetAudioEnabled { enabled: true },
-            Forma::Rechazo("not_implemented"),
+            Forma::Ack,
         ),
     ]
 }

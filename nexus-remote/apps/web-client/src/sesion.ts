@@ -132,12 +132,19 @@ export interface PantallaVista {
   readonly cuantas: number;
 }
 
+/** Lo que se dice si este dispositivo no puede oir el PC. */
+export const SONIDO_NEGADO = "El PC no deja a este dispositivo oír el sonido.";
+
 /** Lo que una sesion va contando de si misma. */
 export interface Observador {
   /** Un paso que se completo, en lenguaje llano. */
   paso(texto: string): void;
   /** Llego la pista de video. */
   pantalla(flujo: MediaStream): void;
+  /** Llego la pista de sonido, que no trae nada hasta que se pide. */
+  sonido(flujo: MediaStream): void;
+  /** El PC ya no envia el sonido, y por que. */
+  sinSonido(aviso: string): void;
   /** Se ve otra pantalla del PC, o hay mas o menos que antes. */
   pantallas(vista: PantallaVista): void;
   /** El PC demostro quien es y se le puede hablar. */
@@ -150,6 +157,12 @@ export interface Observador {
   fin(motivo: string, perdida: boolean): void;
   /** El host conto algo por el canal de control. */
   evento?(evento: Record<string, unknown>): void;
+}
+
+/** Pide el sonido en estereo: si no se dice, el navegador lo mezcla en un canal. */
+function enEstereo(sdp: string): string {
+  const opus = /a=rtpmap:(\d+) opus\//i.exec(sdp)?.[1];
+  return opus ? sdp.replace(new RegExp(`(a=fmtp:${opus} [^\\r\\n]*)`), "$1;stereo=1") : sdp;
 }
 
 /** Una sesion establecida con el PC. */
@@ -246,6 +259,10 @@ export class Sesion {
 
     pc.ontrack = (evento) => {
       const flujo = evento.streams[0] ?? new MediaStream([evento.track]);
+      if (evento.track.kind === "audio") {
+        observador.sonido(flujo);
+        return;
+      }
       observador.paso("llego la pista de video");
       observador.pantalla(flujo);
     };
@@ -360,6 +377,7 @@ export class Sesion {
         case "offer": {
           await this.pc.setRemoteDescription({ type: "offer", sdp: String(mensaje["sdp"]) });
           const respuesta = await this.pc.createAnswer();
+          respuesta.sdp = enEstereo(respuesta.sdp ?? "");
           await this.pc.setLocalDescription(respuesta);
           this.sig.enviar({
             type: "answer",
@@ -573,6 +591,16 @@ export class Sesion {
     }
     if (carga["event"] === "screen_stopped") {
       this.reanudar(String(carga["reason"]));
+    }
+    if (carga["event"] === "sound_stopped") {
+      this.observador.sinSonido("El PC no tiene ninguna salida de sonido que oír.");
+    }
+    if (
+      carga["event"] === "permissions_changed" &&
+      Array.isArray(carga["permissions"]) &&
+      !carga["permissions"].includes("receive_audio")
+    ) {
+      this.observador.sinSonido(SONIDO_NEGADO);
     }
     if (carga["event"] === "closing") {
       this.terminar(`el PC cerro la sesion: ${String(carga["reason"])}`);

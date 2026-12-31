@@ -195,9 +195,8 @@ pub fn expected_key(
 
 /// Capacidades que este host puede ofrecer de verdad hoy.
 ///
-/// No se anuncia lo que no esta implementado: si el host dijese que sabe
-/// transmitir audio, el controlador lo ofreceria en su interfaz y luego no
-/// funcionaria.
+/// No se anuncia lo que no esta implementado: el controlador lo ofreceria en su
+/// interfaz y luego no funcionaria.
 #[must_use]
 pub fn host_capabilities() -> CapabilitySet {
     let mut set = CapabilitySet::empty();
@@ -205,6 +204,7 @@ pub fn host_capabilities() -> CapabilitySet {
     set.insert(Capability::MultiMonitor);
     set.insert(Capability::RemoteInput);
     set.insert(Capability::TouchGestures);
+    set.insert(Capability::AudioStream);
     set
 }
 
@@ -243,6 +243,7 @@ mod tests {
         set.insert(Capability::ScreenStream);
         set.insert(Capability::RemoteInput);
         set.insert(Capability::AudioStream);
+        set.insert(Capability::ClipboardText);
         set
     }
 
@@ -409,8 +410,9 @@ mod tests {
         };
         assert!(capabilities.has(Capability::ScreenStream));
         assert!(capabilities.has(Capability::RemoteInput));
+        assert!(capabilities.has(Capability::AudioStream));
         assert!(
-            !capabilities.has(Capability::AudioStream),
+            !capabilities.has(Capability::ClipboardText),
             "el controlador la pide pero el host no la tiene"
         );
         assert!(
@@ -457,7 +459,6 @@ mod tests {
     fn el_host_no_anuncia_lo_que_no_tiene() {
         let capacidades = host_capabilities();
         for todavia_no in [
-            Capability::AudioStream,
             Capability::FileTransfer,
             Capability::ClipboardText,
             Capability::PowerControl,

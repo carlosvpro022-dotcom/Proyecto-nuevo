@@ -33,3 +33,4 @@ de otra manera**, que es lo que se pierde con el tiempo.
 | [0022](ADR-0022-varias-pantallas.md) | Varias pantallas, y que cambien durante la sesión | Aceptada |
 | [0023](ADR-0023-copiar-y-pegar.md) | Copiar y pegar texto entre el teléfono y el PC | Aceptada |
 | [0024](ADR-0024-archivos-en-el-telefono.md) | Ver y descargar archivos del PC en el teléfono | Aceptada |
+| [0025](ADR-0025-sonido-del-pc.md) | Oír en el teléfono lo que suena en el PC | Aceptada |

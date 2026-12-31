@@ -25,19 +25,23 @@
 //! copiar <json>          deja ese texto en el portapapeles; `null` lo vacia
 //! solo-ver-y-tocar       les quita los demas permisos
 //! quieta / mover         para el texto en movimiento, o lo deja seguir
+//! sonido <como>          `suena` (440 Hz a la izquierda, 1000 a la derecha), `calla`,
+//!                        `cambia` de altavoces, o `falta` porque no hay
 //! ```
 //!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
 //! publica del host. Despues, `ENTRADA ...` por cada orden de raton o teclado,
-//! `COPIADO <json>` por cada texto que llega al portapapeles,
+//! `COPIADO <json>` por cada texto que llega al portapapeles, `SONIDO empieza` y
+//! `SONIDO para` segun se captura o no,
 //! `PIDE <huella corta> <huella completa>` cuando un dispositivo pide permiso y
 //! `LLAMA <nombre>` cuando uno quiere conectarse. Se queda atendiendo hasta que
 //! se le mate.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use nexus_audio::{AudioBuffer, AudioCapturer, AudioError, AudioFormat, AudioResult};
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
 use nexus_capture::frame::{Frame, PixelFormat};
@@ -265,6 +269,81 @@ impl Clipboard for PortapapelesEscrito {
     }
 }
 
+/// Lo que hace la salida de sonido, segun la ultima orden `sonido`.
+static SONIDO: Mutex<String> = Mutex::new(String::new());
+
+/// Un tono distinto en cada canal, al ritmo del reloj.
+#[derive(Default)]
+struct Tonos {
+    desde: Option<Instant>,
+    entregadas: u64,
+}
+
+impl AudioCapturer for Tonos {
+    fn name(&self) -> &'static str {
+        "tonos"
+    }
+
+    fn format(&self) -> AudioResult<AudioFormat> {
+        Ok(AudioFormat::STEREO_48K)
+    }
+
+    fn start(&mut self) -> AudioResult<()> {
+        self.stop()?;
+        let mut orden = SONIDO.lock().unwrap_or_else(PoisonError::into_inner);
+        if *orden == "falta" {
+            return Err(AudioError::NoOutputDevice);
+        }
+        if *orden == "cambia" {
+            "suena".clone_into(&mut orden);
+        }
+        println!("SONIDO empieza");
+        self.desde = Some(Instant::now());
+        self.entregadas = 0;
+        Ok(())
+    }
+
+    fn stop(&mut self) -> AudioResult<()> {
+        if self.desde.take().is_some() {
+            println!("SONIDO para");
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, now: Timestamp) -> AudioResult<AudioBuffer> {
+        let desde = self.desde.ok_or(AudioError::NoOutputDevice)?;
+        let hasta = u64::try_from(desde.elapsed().as_millis() / 10 * 480).unwrap_or(0);
+        let nuevas = self.entregadas..hasta;
+        if nuevas.is_empty() {
+            return Err(AudioError::WouldBlock);
+        }
+        self.entregadas = hasta;
+        match SONIDO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_str()
+        {
+            "suena" => {}
+            "cambia" | "falta" => return Err(AudioError::DeviceChanged),
+            _ => return Err(AudioError::WouldBlock),
+        }
+        let data = nuevas
+            .flat_map(|n| {
+                [440.0, 1_000.0].map(|hz| {
+                    let fase = std::f64::consts::TAU * hz * (n % 48_000) as f64 / 48_000.0;
+                    (fase.sin() * 8_000.0) as i16
+                })
+            })
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        Ok(AudioBuffer {
+            format: AudioFormat::STEREO_48K,
+            data,
+            captured_at: now,
+        })
+    }
+}
+
 type Servicio = Arc<Mutex<HostService>>;
 
 /// Escribe en la salida lo que en el producto saldria en pantalla.
@@ -362,6 +441,9 @@ fn atender_ordenes(
                         eprintln!("[ordenes] {error}");
                     }
                 }
+            }
+            ("sonido", como) => {
+                como.clone_into(&mut SONIDO.lock().unwrap_or_else(PoisonError::into_inner));
             }
             ("quieta", _) => QUIETA.store(true, Ordering::Relaxed),
             ("mover", _) => QUIETA.store(false, Ordering::Relaxed),
@@ -462,6 +544,7 @@ async fn main() {
     )
     .with_capturers(Arc::new(PantallaSintetica))
     .with_clipboards(|| Box::new(PortapapelesEscrito))
+    .with_sounds(|| Box::new(Tonos::default()))
     .with_pairing(registro)
     .with_door(puerta)
     .with_cut(corte);

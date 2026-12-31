@@ -107,7 +107,7 @@ try {
       const retrasos = [];
       const bytes = async () => {
         for (const s of (await globalThis.nexus.diagnostico()).pistas) {
-          if (s.type === 'inbound-rtp') return s.bytesReceived;
+          if (s.type === 'inbound-rtp' && s.kind === 'video') return s.bytesReceived;
         }
         return 0;
       };
@@ -197,15 +197,31 @@ try {
   comprobar(parte * GRANDE > 1e6, `y el archivo avanza (${(parte * GRANDE / 6e6).toFixed(1)} MB/s)`);
   await page.locator('#archivos-cerrar').click();
 
+  // El sonido, desde aqui hasta el final: lo que se rellena es lo que se oye cortado.
+  const sonido = () => page.evaluate(async () => (await globalThis.nexus.diagnostico()).pistas
+    .find((p) => p.type === 'inbound-rtp' && p.kind === 'audio'));
+  host.stdin.write('sonido suena\n');
+  await page.evaluate(() => document.querySelector('#oir').click());
+  await esperar(1_000);
+
   for (const mbps of [5, 1]) {
     console.log(`La red baja a ${mbps} Mbps`);
     red(mbps);
     contar('al bajar', await mirar(4));
+    const s0 = await sonido();
     const v = await mirar(6);
+    const s1 = await sonido();
     contar('despues', v);
     comprobar(v.retraso < 400, `lo que se ve es de hace ${v.retraso} ms`);
     comprobar(v.fps >= 10, `y sigue moviendose (${v.fps} fps)`);
+    const de = (que) => s1[que] - s0[que];
+    const cortado = 100 * de('concealedSamples') / de('totalSamplesReceived');
+    const espera = 1000 * de('jitterBufferDelay') / de('jitterBufferEmittedCount');
+    // Al tantear cuanto cabe se forma cola un momento, y ahi pierde un trozo.
+    comprobar(cortado < 10, `el sonido sigue (${cortado.toFixed(1)} % rellenado, `
+      + `${Math.round(de('bytesReceived') * 8 / 6_000)} kbps, ${Math.round(espera)} ms de colchon)`);
   }
+  await page.evaluate(() => document.querySelector('#oir').click());
   const { pasos, gastos } = await parar();
   // Reducida se queda en unos 950, y entera y sin comprimir pasa de 5600. En un equipo
   // lento salen menos imagenes, y a veces ya cabia entera mientras se movia.

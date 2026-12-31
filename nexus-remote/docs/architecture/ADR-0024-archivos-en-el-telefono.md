@@ -50,4 +50,4 @@ y quitar el permiso cortan al momento.
   atiende el ratón. No se ha medido en el PC del propietario.
 - A cambio de no estorbar, usa más o menos la mitad de la red.
 - No se reanuda una descarga cortada.
-- Falta probarlo en Safari.
+- El propietario descargó un archivo en su dispositivo el 31/12/2026.

@@ -1,17 +1,19 @@
 //! # nexus-audio
 //!
-//! Contrato de captura del audio del sistema y control de volumen.
+//! El sonido del equipo: capturarlo y comprimirlo.
 //!
-//! # Estado de implementacion
-//!
-//! **No hay backend de Windows todavia.** La captura del audio de salida con
-//! WASAPI en modo bucle (`loopback`) corresponde a la etapa 5.
-//!
-//! Lo que esta implementado y probado es el formato de audio con su validacion,
-//! el estado de volumen y silencio (que debe comportarse exactamente igual en
-//! el iPad y en el host), y el contrato [`AudioCapturer`].
+//! - [`platform`]: en Windows, lo que va a los altavoces. No toca el microfono.
+//! - [`encode`]: compresion con Opus.
+//! - El formato de audio con su validacion, el estado de volumen y silencio, y el
+//!   contrato [`AudioCapturer`].
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+pub mod encode;
+pub mod platform;
+
+pub use encode::{FRAME_SAMPLES, FRAME_VALUES, SoundEncoder};
+pub use platform::default_capturer;
 
 use std::fmt;
 
@@ -36,6 +38,10 @@ pub enum AudioError {
     /// El formato pedido no es valido.
     #[error("formato de audio invalido: {0}")]
     InvalidFormat(String),
+
+    /// La salida de sonido ya no es la misma. Hay que volver a arrancar.
+    #[error("cambio la salida de sonido")]
+    DeviceChanged,
 
     /// Todavia no hay muestras nuevas.
     #[error("sin muestras nuevas disponibles")]
