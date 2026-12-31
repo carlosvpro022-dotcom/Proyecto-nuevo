@@ -20,8 +20,11 @@ altavoz:a&&{pausado:a.paused,listo:a.readyState,t:a.currentTime,mudo:a.muted,vol
 modo:navigator.audioSession?.type,estadoAudio:navigator.audioSession?.state,aviso:document.querySelector('#aviso-texto')?.textContent,pasos:window.nexus?.pasos.slice(-2),pistas,apuntes,
 sitios:Object.fromEntries(['#ver-teclado','#copiar-pegar','#oir','#capa','h1'].map(s=>[s,c(s)]))})})},400);
 </script>`;
+let orden = ''; let hecho = null;
 const servidor = createServer(async (q, r) => {
   const ruta = q.url.split('?')[0];
+  if (ruta === '/orden') { const o = orden; orden = ''; return r.writeHead(200).end(o); }
+  if (ruta === '/hecho') { let t = ''; for await (const d of q) t += d; hecho?.(t); return r.writeHead(204).end(); }
   if (ruta === '/dicho') { let t = ''; for await (const d of q) t += d; ultimo = { ...JSON.parse(t), hora: Date.now() }; return r.writeHead(204).end(); }
   try {
     let c = await readFile(join(DIST, ruta === '/' ? 'index.html' : ruta));
@@ -34,12 +37,13 @@ const host = spawn(join(RAIZ, 'target/debug/examples/host_de_pruebas'), [], { st
 const dicho = []; let resto = '';
 host.stdout.on('data', (d) => { const l = (resto + d).split('\n'); resto = l.pop(); dicho.push(...l); l.filter((x) => !x.startsWith('ENTRADA')).forEach((x) => console.log('HOST', x)); });
 const aviso = async (t, s = 60) => { for (let i = 0; i < s * 10; i += 1) { const l = dicho.find((x) => x.startsWith(t)); if (l) return l.slice(t.length).trim(); await esperar(100); } throw new Error(`sin ${t}`); };
-let foto = 0;
-const captura = (n) => { try { execFileSync('xcrun', ['simctl', 'io', UDID, 'screenshot', join(RAIZ, 'cap', `${String(foto++).padStart(2, '0')}-${n}.png`)], { stdio: 'ignore' }); } catch (e) { console.log(String(e)); } };
+const mandar = (o) => new Promise((bien, mal) => { const t = setTimeout(() => mal(new Error('el dedo no contesta a ' + o)), 90_000); hecho = (d) => { clearTimeout(t); bien(d); }; orden = o; });
+const dedo = spawn('xcodebuild', ['test-without-building', '-project', 'Dedo.xcodeproj', '-scheme', 'Dedo', '-destination', `id=${UDID}`, '-derivedDataPath', 'dd'], { cwd: join(RAIZ, 'ui'), stdio: ['ignore', 'pipe', 'pipe'] });
+for (const f of [dedo.stdout, dedo.stderr]) f.on('data', (d) => { for (const l of String(d).split('\n')) if (/error|failed|Failing/i.test(l)) console.log('DEDO', l.slice(0, 300)); });
 let dx = 0; let dy = 0;
-const tocarEn = (x, y) => execFileSync('axe', ['tap', '-x', String(Math.round(x)), '-y', String(Math.round(y)), '--udid', UDID], { stdio: 'pipe' });
-const ver = async (n, ms = 1500) => { await esperar(ms); captura(n); const { sitios, pistas, apuntes, ...e } = ultimo; console.log(`--- ${n}\n`, JSON.stringify(e), '\n', JSON.stringify(pistas), '\n', JSON.stringify(apuntes)); };
-const tocar = async (s) => { const p = ultimo.sitios?.[s]; if (!p) { console.log('no se ve', s); return; } tocarEn(p[0] + dx, p[1] + dy); console.log('toque', s, p); };
+const tocarEn = (x, y) => mandar(`tocar ${Math.round(x)} ${Math.round(y)}`);
+const ver = async (n, ms = 1500) => { await esperar(ms); const t = await mandar('teclado'); const { sitios, pistas, apuntes, ...e } = ultimo; console.log(`--- ${n}: ${t}\n`, JSON.stringify(e), '\n', JSON.stringify(pistas), '\n', JSON.stringify(apuntes)); };
+const tocar = async (s) => { const p = ultimo.sitios?.[s]; if (!p) { console.log('no se ve', s); return; } await tocarEn(p[0] + dx, p[1] + dy); console.log('toque', s, p); };
 try {
   await aviso('{');
   host.stdin.write('emparejar desatendido\n');
@@ -48,7 +52,7 @@ try {
   for (let i = 0; i < 60 && !ultimo.hora; i += 1) await esperar(1000);
   await ver('abierta');
   // Un toque para saber donde empieza la pagina en la pantalla.
-  tocarEn(200, 500); await esperar(1000);
+  await tocarEn(200, 500); await esperar(1000);
   if (ultimo.toque) { dx = 200 - ultimo.toque.x; dy = 500 - ultimo.toque.y; }
   console.log('desplazamiento', dx, dy);
   execFileSync('xcrun', ['simctl', 'openurl', UDID, enlace]);
@@ -56,7 +60,12 @@ try {
   for (let i = 0; i < 40 && !ultimo.viva; i += 1) await esperar(500);
   await ver('viendo', 3000);
   await tocar('#ver-teclado'); await ver('teclado-1');
-  await tocar('#ver-teclado'); await ver('teclado-cerrado');
+  console.log('ocultar:', await mandar('ocultar')); await ver('ocultado');
+  await tocar('#ver-teclado'); await ver('tras-ocultar-1');
+  await tocar('#ver-teclado'); await ver('tras-ocultar-2');
+  await mandar('fuera'); await esperar(3000); await mandar('dentro'); await ver('vuelta', 3000);
+  await tocar('#ver-teclado'); await ver('tras-volver-1');
+  await tocar('#ver-teclado'); await ver('tras-volver-2');
   host.stdin.write('sonido suena\n');
   await tocar('#copiar-pegar'); await ver('menu', 1000);
   await tocar('#oir'); await ver('sonido-1', 1500); await ver('sonido-2', 3000);
@@ -68,5 +77,5 @@ try {
   await tocar('#oir'); await ver('sonido-apagado');
   await tocar('#ver-teclado'); await ver('teclado-final-a');
   await tocar('#ver-teclado'); await ver('teclado-final-b');
-} finally { host.kill(); servidor.close(); }
+} finally { orden = 'fin'; await esperar(1500); dedo.kill(); host.kill(); servidor.close(); }
 process.exit(0);

@@ -1,0 +1,22 @@
+name: Dedo
+options: { deploymentTarget: { iOS: "18.0" } }
+settings: { CODE_SIGNING_ALLOWED: "NO", SWIFT_VERSION: "5.0", GENERATE_INFOPLIST_FILE: "YES" }
+targets:
+  Dedo:
+    type: application
+    platform: iOS
+    sources: [app]
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: pruebas.dedo }
+  DedoUI:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [pruebas]
+    info:
+      path: pruebas/Info.plist
+      properties: { NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoads: true } }
+    settings: { PRODUCT_BUNDLE_IDENTIFIER: pruebas.dedo.ui, TEST_TARGET_NAME: Dedo }
+    dependencies: [{ target: Dedo }]
+schemes:
+  Dedo:
+    build: { targets: { Dedo: all, DedoUI: [test] } }
+    test: { targets: [DedoUI] }

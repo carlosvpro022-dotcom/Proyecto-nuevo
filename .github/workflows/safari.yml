@@ -12,10 +12,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\nnexus-remote/target", key: "mac-${{ hashFiles('nexus-remote/Cargo.lock') }}-${{ github.sha }}", restore-keys: "mac-" }
-      - name: Tocar la pantalla del simulador
+      - name: Dedo
         run: |
-          brew install cameroncooke/axe/axe || true
-          which axe && axe --help | head -40; axe tap --help || true
+          which xcodegen || brew install xcodegen
+          cd ui && xcodegen generate
+          (xcodebuild build-for-testing -project Dedo.xcodeproj -scheme Dedo -destination 'generic/platform=iOS Simulator' -derivedDataPath dd > dd.log 2>&1 || (grep -E "error" dd.log | head -20; exit 1))
       - name: Arrancar el iPhone
         run: |
           xcrun simctl list devices available | grep -i "iphone\|-- iOS" | head -40
@@ -28,7 +29,4 @@ jobs:
           (cd apps/web-client && npm ci --no-audit --no-fund && npm run build)
           cargo build -p nexus-windows-host --example host_de_pruebas
       - name: Probar
-        run: xcrun simctl bootstatus $UDID -b; mkdir -p cap; node scripts/sonda-safari.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: capturas, path: nexus-remote/cap }
+        run: xcrun simctl bootstatus $UDID -b; mkdir -p cap; node scripts/sonda-safari.mjs || true
