@@ -9,6 +9,7 @@
 // Solo se insiste cuando se perdio el camino. Si alguien dijo que no —la persona que
 // esta en el PC, el PC o quien usa esta pagina—, se acabo.
 
+import { Descarga } from "./descarga.js";
 import type { Identidad } from "./identidad.js";
 import { Rechazo, Senalizacion } from "./senalizacion.js";
 import { type Calidad, type Host, type Observador, type PantallaVista, Sesion } from "./sesion.js";
@@ -238,6 +239,26 @@ export class Conexion {
     return (
       this.sesion?.consultar(peticion) ?? Promise.reject(new Error("no hay conexion con el PC"))
     );
+  }
+
+  /** Empieza a traer un archivo del PC. */
+  descargar(ruta: string, progreso: (parte: number) => void): Descarga {
+    const descarga = new Descarga(progreso);
+    if (this.sesion) {
+      this.sesion.descargar(ruta, descarga);
+    } else {
+      descarga.fallar(new Error("no hay conexion con el PC"));
+    }
+    return descarga;
+  }
+
+  /** Ya no se quiere ese archivo. */
+  dejarDescarga(descarga: Descarga): void {
+    if (this.sesion) {
+      this.sesion.dejarDescarga(descarga);
+    } else {
+      descarga.fallar(new Error("se cancelo"));
+    }
   }
 
   fotogramas(): Promise<number> {

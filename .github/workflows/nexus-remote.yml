@@ -309,6 +309,8 @@ jobs:
         run: node scripts/verificar-pantallas.mjs
       - name: Copiar y pegar
         run: node scripts/verificar-portapapeles.mjs
+      - name: Descargar archivos
+        run: node scripts/verificar-archivos.mjs
       - name: Los guiones con una red privada
         run: node scripts/verificar-red-privada.mjs "$(command -v pwsh)"
       - name: Dos redes con sus routers

@@ -275,6 +275,68 @@
         font-weight: 400;
         color: var(--apagado);
       }
+      #archivos {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        background: var(--fondo);
+      }
+      #archivos > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px;
+        background: var(--panel);
+      }
+      #archivos h1,
+      #archivos-aviso {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #archivos progress {
+        width: 100%;
+        accent-color: var(--acento);
+      }
+      #archivos-accion {
+        margin: 0;
+      }
+      #archivos ul {
+        flex: 1;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+        list-style: none;
+      }
+      #archivos li {
+        border-bottom: 1px solid var(--borde);
+      }
+      #archivos li.nota {
+        padding: 20px 16px;
+        color: var(--apagado);
+        border: 0;
+      }
+      #archivos li button {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 11px 16px;
+        text-align: left;
+        font-weight: 400;
+        overflow-wrap: anywhere;
+        color: var(--texto);
+        background: none;
+        border-radius: 0;
+        touch-action: manipulation;
+      }
+      #archivos li small {
+        display: block;
+        color: var(--apagado);
+      }
       #aviso {
         position: absolute;
         top: 12px;
@@ -333,18 +395,18 @@
           id="copiar-pegar"
           class="accion"
           type="button"
-          aria-label="Copiar y pegar"
+          aria-label="Copiar, pegar y archivos"
           aria-expanded="false"
           aria-controls="menu"
           hidden
         >
           <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
             <path
-              d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"
+              d="M3 8h.01M8 8h.01M13 8h.01"
               fill="none"
               stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linejoin="round"
+              stroke-width="3"
+              stroke-linecap="round"
             />
           </svg>
         </button>
@@ -378,6 +440,22 @@
             <button id="copiar" type="button">
               Copiar del PC<small>Lo último que se copió en el PC</small>
             </button>
+            <button id="ver-archivos" type="button">
+              Archivos del PC<small>Descargar de las carpetas compartidas</small>
+            </button>
+          </div>
+        </div>
+        <div id="archivos" role="dialog" aria-labelledby="archivos-titulo" hidden>
+          <div>
+            <button id="archivos-atras" class="accion" type="button" aria-label="Atrás">‹</button>
+            <h1 id="archivos-titulo">Archivos del PC</h1>
+            <button id="archivos-cerrar" class="accion" type="button">Cerrar</button>
+          </div>
+          <ul></ul>
+          <div role="status" hidden>
+            <span id="archivos-aviso"></span>
+            <button id="archivos-accion" type="button" hidden></button>
+            <progress max="1" value="0" hidden></progress>
           </div>
         </div>
         <div id="aviso" role="status" hidden>

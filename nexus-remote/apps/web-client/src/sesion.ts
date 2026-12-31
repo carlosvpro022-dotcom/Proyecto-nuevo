@@ -13,6 +13,7 @@
 //    pantalla. Antes de eso no sale de aqui ni una tecla: si alguien se
 //    hubiera puesto en medio, lo primero que veria seria una contrasena.
 
+import type { Descarga } from "./descarga.js";
 import { bytesAHex } from "./bytes.js";
 import { type Identidad, verificarFirma } from "./identidad.js";
 import {
@@ -57,6 +58,8 @@ export type Calidad = keyof typeof CALIDADES;
 export const CANAL_ENTRADA = "input";
 /** Canal de los movimientos del raton: lo que se pierde no se repite. */
 export const CANAL_PUNTERO = "pointer";
+/** Canal de los archivos que vienen del PC. */
+const CANAL_ARCHIVOS = "files";
 /** Lo que tiene que parar el raton para asegurar donde se quedo. */
 const PARADO_MS = 100;
 
@@ -163,6 +166,8 @@ export class Sesion {
   private siguienteId = 1;
   /** Lo que se le ha consultado al PC y no ha contestado, por su numero. */
   private readonly consultas = new Map<number, Consulta>();
+  /** Los archivos que estan llegando. */
+  private readonly descargas = new Set<Descarga>();
   /** Candidatos propios que se han enviado, para poder diagnosticar. */
   readonly enviados: string[] = [];
   /** Candidatos del host que se han recibido. */
@@ -320,6 +325,13 @@ export class Sesion {
       this.entrada = canal;
     } else if (canal.label === CANAL_PUNTERO) {
       this.puntero = canal;
+    } else if (canal.label === CANAL_ARCHIVOS) {
+      canal.binaryType = "arraybuffer";
+      canal.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
+        for (const descarga of this.descargas) {
+          descarga.recibir(data);
+        }
+      };
     }
   }
 
@@ -553,6 +565,12 @@ export class Sesion {
     if (carga["event"] === "monitors_changed") {
       this.recibirPantallas(carga["layout"] as Pantalla[]);
     }
+    if (["cancelled", "failed"].includes(String(carga["state"]))
+      || carga["event"] === "transfer_failed") {
+      for (const descarga of [...this.descargas].filter((d) => d.id === carga["transfer_id"])) {
+        descarga.fallar(new Error("el PC la corto"));
+      }
+    }
     if (carga["event"] === "screen_stopped") {
       this.reanudar(String(carga["reason"]));
     }
@@ -620,6 +638,34 @@ export class Sesion {
     }
     this.observador.paso(`el PC dejo de enviar la pantalla (${motivo}); se vuelve a pedir`);
     setTimeout(() => this.pedir({ op: "start_screen" }), ESPERA_DE_REANUDACION_MS);
+  }
+
+  /** Pide al PC un archivo, que llega por su propio canal. */
+  descargar(ruta: string, descarga: Descarga): void {
+    this.descargas.add(descarga);
+    const quitar = (): boolean => this.descargas.delete(descarga);
+    descarga.hecha.then(quitar, quitar);
+    this.consultar({ op: "download_start", path: ruta }).then(
+      (respuesta) => {
+        const id = String(respuesta["transfer_id"]);
+        if (this.descargas.has(descarga)) {
+          descarga.empezar(id, Number(respuesta["size_bytes"]));
+        }
+        // Se cancelo antes de que contestara, o no cabe.
+        if (descarga.id === null) {
+          this.pedir({ op: "transfer_cancel", transfer_id: id });
+        }
+      },
+      (error: Error) => descarga.fallar(error),
+    );
+  }
+
+  /** Ya no se quiere ese archivo: que el PC deje de enviarlo. */
+  dejarDescarga(descarga: Descarga): void {
+    if (this.descargas.delete(descarga) && descarga.id !== null) {
+      this.pedir({ op: "transfer_cancel", transfer_id: descarga.id });
+    }
+    descarga.fallar(new Error("se cancelo"));
   }
 
   /** Pide algo al PC y espera lo que conteste. */
@@ -776,6 +822,9 @@ export class Sesion {
     this.acabada = true;
     for (const consulta of [...this.consultas.values()]) {
       consulta.mal(new Error("se perdio la conexion con el PC"));
+    }
+    for (const descarga of [...this.descargas]) {
+      descarga.fallar(new Error("se perdio la conexion con el PC"));
     }
     clearTimeout(this.gracia);
     clearInterval(this.latido);

@@ -41,4 +41,5 @@ Windows.
 - Solo texto, hasta 32 KiB. Lo que no cabe se rechaza, no se recorta.
 - El historial del portapapeles de Windows, si está activado, guarda lo pegado como cualquier
   otra copia. Quitarlo de ahí exigiría cambiar el programa del PC.
-- Falta probarlo en Safari, en el iPhone y el iPad del propietario.
+- **El propietario lo ha probado en Safari y no va bien.** Prefiere usar el ratón de momento,
+  así que queda pendiente y sin causa conocida.

@@ -7,6 +7,7 @@
 
 import { Conexion } from "./conexion.js";
 import { conectarEntrada } from "./entrada.js";
+import { Explorador } from "./explorador.js";
 import { copiarDelPc, Fallo, pegarEnElPc } from "./portapapeles.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
 import { esIpad, Rechazo, Senalizacion } from "./senalizacion.js";
@@ -225,6 +226,12 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       }),
     );
   };
+  const explorador = new Explorador(conexion, elemento("archivos"));
+  elemento("ver-archivos").onclick = () => {
+    abrirMenu(false);
+    teclado.blur();
+    explorador.abrir();
+  };
   elemento("reducir").onclick = () => entrada.ampliar(1 / PASO_DE_AMPLIAR);
   elemento("ampliar").onclick = () => entrada.ampliar(PASO_DE_AMPLIAR);
   const limpiarEsta = (): void => {
@@ -244,6 +251,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       boton.hidden = true;
     }
     abrirMenu(false);
+    explorador.cerrar();
     avisar("");
   };
   limpiar = limpiarEsta;

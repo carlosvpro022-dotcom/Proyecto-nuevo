@@ -44,6 +44,7 @@ export const PERMISOS_PEDIDOS = [
   "control_keyboard",
   "clipboard_read",
   "clipboard_write",
+  "file_read",
   "system_info",
 ];
 

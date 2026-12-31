@@ -102,7 +102,7 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 | Escribir el portapapeles y bloquear el PC | **Probado en Windows** | Desde pruebas, no desde un teléfono. |
 | WebRTC, autenticación mutua y permisos | **Probado** | También en Windows, en el mismo equipo. |
 | Entre dos redes, sin TURN | **Probado** | Simulado, con un operador que cambia los puertos. |
-| Transferencia de archivos | **Probado** | El lado del PC, con SHA-256. **No hay botón en el teléfono.** |
+| Transferencia de archivos | **Probado** | Con SHA-256. Desde el teléfono, descargar (31/12/2026); subir, no hay botón. |
 | Reconexión del PC con el servidor | **Probado** | |
 | Servidor en casa: configurar, cortafuegos, arranque | **Probado en Windows** | Con TLS, usando un certificado de prueba. |
 
@@ -120,7 +120,7 @@ DuckDNS, un certificado de Let's Encrypt, una red móvil real y un servidor TURN
 | Acceso desatendido | Servicio de Windows, pantalla de bloqueo y permisos elevados (UAC). |
 | Reconexión desde el teléfono | Hecha el 30/12/2026 (P-10). |
 | Calidad adaptativa | Hecha el 30/12/2026 (P-09). |
-| Archivos en el teléfono | La interfaz. El PC ya responde. Reiniciar y apagar, excluido por el propietario. Pantallas y portapapeles, hechos el 31/12/2026. |
+| Archivos en el teléfono | Subir. Descargar, hecho el 31/12/2026. Copiar y pegar no va bien en Safari. Reiniciar y apagar, excluido por el propietario. Pantallas y portapapeles, hechos el 31/12/2026. |
 | Reiniciar y apagar a distancia | Una confirmación fuerte que se pueda dar desde el teléfono. |
 | Audio | Todo (WASAPI, Opus y la pista de audio). |
 | Codificar con la tarjeta gráfica | Todo. Hoy es solo procesador. |
