@@ -39,6 +39,7 @@ const tarjeta = elemento<HTMLDivElement>("tarjeta");
 const teclado = elemento<HTMLTextAreaElement>("teclado");
 const verTeclado = elemento<HTMLButtonElement>("ver-teclado");
 const otraPantalla = elemento<HTMLButtonElement>("otra-pantalla");
+const oir = elemento<HTMLButtonElement>("oir");
 const verMenu = elemento<HTMLButtonElement>("copiar-pegar");
 const menu = elemento<HTMLDivElement>("menu");
 const aviso = elemento<HTMLDivElement>("aviso");
@@ -116,7 +117,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       document.body.classList.add("viendo");
       tarjeta.style.display = "none";
       expuesto.pantallaViva = true;
-      for (const boton of [verMenu, verTeclado, desconectar]) {
+      for (const boton of [verMenu, oir, verTeclado, desconectar]) {
         boton.hidden = false;
       }
       void video.play().catch(() => {
@@ -167,7 +168,6 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
   });
 
   const altavoz = elemento<HTMLAudioElement>("altavoz");
-  const oir = elemento("oir");
   const sonido = new Sonido(conexion, altavoz, (aviso) => {
     oir.setAttribute("aria-pressed", String(sonido.encendido));
     if (limpiar && aviso) {
@@ -269,7 +269,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     tarjeta.style.display = "";
     botonConectar.disabled = false;
     expuesto.pantallaViva = false;
-    for (const boton of [otraPantalla, verMenu, verTeclado, desconectar]) {
+    for (const boton of [otraPantalla, verMenu, oir, verTeclado, desconectar]) {
       boton.hidden = true;
     }
     abrirMenu(false);
@@ -407,7 +407,7 @@ menu.addEventListener("click", (evento) => {
 });
 // Sin quitarle el foco al teclado, que en el telefono se cerraria. Safari lo quita en
 // `mousedown`, que llega al levantar el dedo aunque se haya parado `pointerdown`.
-for (const zona of [verMenu, verTeclado, menu, aviso]) {
+for (const zona of [verMenu, oir, verTeclado, menu, aviso]) {
   for (const tipo of ["pointerdown", "mousedown"]) {
     zona.addEventListener(tipo, (evento) => evento.preventDefault());
   }

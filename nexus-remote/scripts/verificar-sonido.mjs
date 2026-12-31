@@ -96,7 +96,6 @@ try {
   const capturas = process.argv[2];
   const decir = (orden) => host.stdin.write(`${orden}\n`);
   const pulsar = async () => {
-    await page.locator('#copiar-pegar').tap();
     if (capturas) await page.screenshot({ path: join(capturas, 'sonido.png') });
     await page.locator('#oir').tap();
   };

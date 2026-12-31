@@ -133,7 +133,7 @@ try {
         alto: document.querySelector('header').offsetHeight,
       };
     });
-    comprobar(barra.cuantos === 6 && barra.sobra >= 0 && barra.alto < 60,
+    comprobar(barra.cuantos === 7 && barra.sobra >= 0 && barra.alto < 60,
       `con ${ancho} de ancho y ampliada, caben los ${barra.cuantos} en una fila (${barra.alto} px)`);
   }
   await page.setViewportSize({ width: 390, height: 750 });
