@@ -28,7 +28,7 @@ const PROFILES: { value: PermissionProfile; label: string; detail: string }[] = 
     value: "full",
     label: "Control y administracion",
     detail:
-      "Todo lo anterior mas escritura de archivos y bloquear, reiniciar o apagar el equipo.",
+      "Todo lo anterior mas escritura de archivos y bloquear el equipo.",
   },
 ];
 

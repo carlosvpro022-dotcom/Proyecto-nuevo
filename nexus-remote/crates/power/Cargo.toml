@@ -11,10 +11,6 @@ thiserror = "2.0.21"
 workspace = true
 
 [target."cfg(windows)".dependencies]
-tracing = "0.1.44"
 windows = { version = "0.62.2", features = [
-    "Win32_Foundation",
-    "Win32_Security",
     "Win32_System_Shutdown",
-    "Win32_System_Threading",
 ] }

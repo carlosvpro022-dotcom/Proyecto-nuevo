@@ -1,12 +1,11 @@
 //! Permisos concedidos a un dispositivo autorizado.
 //!
 //! El modelo es una lista blanca explicita: lo que no se concede, no se puede
-//! hacer. Las operaciones destructivas (reiniciar, apagar) exigen ademas una
-//! confirmacion interactiva en el host, aunque el permiso este concedido.
+//! hacer. Reiniciar y apagar el equipo no estan en ella: el propietario los excluyo.
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::{CoreError, CoreResult};
 
@@ -34,17 +33,13 @@ pub enum Permission {
     SystemInfo,
     /// Bloquear la sesion de Windows.
     LockWorkstation,
-    /// Reiniciar el equipo.
-    Reboot,
-    /// Apagar el equipo.
-    Shutdown,
     /// Conectarse sin que nadie acepte la sesion en el host.
     UnattendedAccess,
 }
 
 impl Permission {
     /// Todos los permisos existentes, en orden estable.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 11] = [
         Self::ViewScreen,
         Self::ControlPointer,
         Self::ControlKeyboard,
@@ -55,8 +50,6 @@ impl Permission {
         Self::FileWrite,
         Self::SystemInfo,
         Self::LockWorkstation,
-        Self::Reboot,
-        Self::Shutdown,
         Self::UnattendedAccess,
     ];
 
@@ -74,19 +67,8 @@ impl Permission {
             Self::FileWrite => "file_write",
             Self::SystemInfo => "system_info",
             Self::LockWorkstation => "lock_workstation",
-            Self::Reboot => "reboot",
-            Self::Shutdown => "shutdown",
             Self::UnattendedAccess => "unattended_access",
         }
-    }
-
-    /// Indica si la operacion exige confirmacion explicita en el host.
-    ///
-    /// Reiniciar o apagar interrumpe el trabajo de quien este delante del PC y
-    /// corta la propia sesion remota, asi que nunca se ejecuta en silencio.
-    #[must_use]
-    pub const fn requires_host_confirmation(self) -> bool {
-        matches!(self, Self::Reboot | Self::Shutdown)
     }
 
     /// Indica si conceder el permiso amplia de forma notable la superficie de riesgo.
@@ -96,11 +78,7 @@ impl Permission {
     pub const fn is_sensitive(self) -> bool {
         matches!(
             self,
-            Self::FileWrite
-                | Self::Reboot
-                | Self::Shutdown
-                | Self::UnattendedAccess
-                | Self::ControlKeyboard
+            Self::FileWrite | Self::UnattendedAccess | Self::ControlKeyboard
         )
     }
 }
@@ -111,7 +89,38 @@ impl Permission {
 /// los registros de auditoria y las pruebas sean estables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct PermissionSet(BTreeSet<Permission>);
+pub struct PermissionSet(#[serde(deserialize_with = "without_retired")] BTreeSet<Permission>);
+
+/// Permisos que existieron y ya no se conceden.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Retired {
+    Reboot,
+    Shutdown,
+}
+
+/// Lee un conjunto sin contar los permisos retirados.
+///
+/// Un dispositivo emparejado cuando existian los tiene guardados. Darlo por danado
+/// obligaria a emparejarlo otra vez; cualquier otro nombre desconocido si es un error.
+fn without_retired<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeSet<Permission>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Current(Permission),
+        Old(Retired),
+    }
+    let stored = Vec::<Stored>::deserialize(deserializer)?;
+    Ok(stored
+        .into_iter()
+        .filter_map(|one| match one {
+            Stored::Current(permission) => Some(permission),
+            Stored::Old(Retired::Reboot | Retired::Shutdown) => None,
+        })
+        .collect())
+}
 
 impl PermissionSet {
     /// Conjunto vacio: el dispositivo no puede hacer nada.
@@ -241,11 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn standard_profile_excludes_power_and_unattended() {
+    fn standard_profile_excludes_lock_and_unattended() {
         let set = PermissionSet::standard();
         assert!(set.has(Permission::ControlKeyboard));
-        assert!(!set.has(Permission::Reboot));
-        assert!(!set.has(Permission::Shutdown));
+        assert!(!set.has(Permission::LockWorkstation));
         assert!(!set.has(Permission::UnattendedAccess));
         assert!(!set.has(Permission::FileWrite));
     }
@@ -259,11 +267,11 @@ mod tests {
     #[test]
     fn require_reports_the_missing_permission() {
         let set = PermissionSet::view_only();
-        let err = set.require(Permission::Shutdown).unwrap_err();
+        let err = set.require(Permission::LockWorkstation).unwrap_err();
         assert_eq!(
             err,
             CoreError::PermissionDenied {
-                required: "shutdown"
+                required: "lock_workstation"
             }
         );
     }
@@ -283,16 +291,24 @@ mod tests {
         let requested = PermissionSet::full();
         let effective = granted.intersect(&requested);
         assert_eq!(effective, granted);
-        assert!(!effective.has(Permission::Shutdown));
+        assert!(!effective.has(Permission::LockWorkstation));
     }
 
     #[test]
-    fn destructive_permissions_need_confirmation() {
-        assert!(Permission::Reboot.requires_host_confirmation());
-        assert!(Permission::Shutdown.requires_host_confirmation());
-        assert!(!Permission::ViewScreen.requires_host_confirmation());
-        // Bloquear es reversible y no destruye trabajo: no exige confirmacion.
-        assert!(!Permission::LockWorkstation.requires_host_confirmation());
+    fn retired_permissions_are_ignored_and_unknown_ones_are_not() {
+        let old = r#"["view_screen","lock_workstation","reboot","shutdown"]"#;
+        let set: PermissionSet = serde_json::from_str(old).expect("sigue valiendo");
+        assert_eq!(
+            set,
+            PermissionSet::from_iter([Permission::ViewScreen, Permission::LockWorkstation])
+        );
+        let saved = serde_json::to_string(&set).expect("serializa");
+        assert_eq!(saved, r#"["view_screen","lock_workstation"]"#);
+
+        assert!(serde_json::from_str::<PermissionSet>(r#"["view_screen","inventado"]"#).is_err());
+        for name in ["reboot", "shutdown"] {
+            assert!(Permission::ALL.iter().all(|one| one.name() != name));
+        }
     }
 
     #[test]

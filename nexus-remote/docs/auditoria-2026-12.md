@@ -60,7 +60,7 @@ se reconecta sola desde el teléfono y no hay cliente nativo.
 | **P-04** | Si se cae el servidor de señalización, o la conexión del teléfono con él, se cierra una sesión directa que funcionaba. | `runtime.rs`, `hub.rs` |
 | **P-05** | Un error a mitad de sesión sale sin cerrarla: queda abierta en el historial y se pierde el enlace con el servidor. | `runtime.rs` |
 | **P-06** | **No hay servicio de Windows.** Tras un reinicio nadie entra hasta que alguien inicie sesión en el PC, y si el propietario bloquea el PC a distancia, se queda fuera. | No existe |
-| **P-07** | Reiniciar y apagar exigen pulsar en la ventana del PC. Es seguro, pero imposible para quien está fuera y vive solo. | `confirmation.rs` |
+| **P-07** | Reiniciar y apagar exigen pulsar en la ventana del PC. Es seguro, pero imposible para quien está fuera y vive solo. **Retirado el 31/12/2026**: el propietario lo excluyó. | Ya no existe |
 
 **Medios**
 
@@ -121,7 +121,7 @@ DuckDNS, un certificado de Let's Encrypt, una red móvil real y un servidor TURN
 | Reconexión desde el teléfono | Hecha el 30/12/2026 (P-10). |
 | Calidad adaptativa | Hecha el 30/12/2026 (P-09). |
 | Archivos en el teléfono | Subir. Descargar, hecho el 31/12/2026. Copiar y pegar no va bien en Safari. Reiniciar y apagar, excluido por el propietario. Pantallas y portapapeles, hechos el 31/12/2026. |
-| Reiniciar y apagar a distancia | Una confirmación fuerte que se pueda dar desde el teléfono. |
+| Reiniciar y apagar a distancia | Nada: excluido por el propietario, y retirado el 31/12/2026. |
 | Audio | Hecho el 31/12/2026 ([ADR-0025](architecture/ADR-0025-sonido-del-pc.md)). El propietario lo oye en su iPad. |
 | Codificar con la tarjeta gráfica | Todo. Hoy es solo procesador. |
 | Cliente nativo de iPhone y iPad | Todo. |
@@ -182,7 +182,7 @@ servicio de Windows**: sin nadie delante del PC, un fallo de sesión deja sin ac
 | **1. Control y sesión firme** | P-03, P-04, P-05, P-12, P-14, P-16, P-17, P-18, P-20, P-22 | 1, 2, 12 | Nada |
 | **2. Fluidez** | P-08, P-09, P-11 | 5, 10 | Nada. Medir en su PC |
 | **3. Reconexión** | P-10, P-13: seguir al cambiar de red y de monitores | 9, 11 | Nada |
-| **4. Desatendido de verdad** | P-06, P-07: servicio, pantalla de bloqueo, reinicio con Face ID, instalador | 2, 3, 13, 14 | Su PC para probar |
+| **4. Desatendido de verdad** | P-06: servicio, pantalla de bloqueo, instalador | 2, 3, 13, 14 | Su PC para probar |
 | **5. Funciones en el teléfono** | Archivos, portapapeles, monitores, calidad y energía | 7, 8, 9, 14 | Un iPhone |
 | **6. Audio** | WASAPI, Opus y pista de audio | 6 | Su PC |
 | **7. Cliente nativo** | Swift, Secure Enclave, Face ID | 4 | Un Mac con Xcode. Con cuenta gratuita se reinstala cada 7 días; la de pago cuesta 99 USD al año |
@@ -205,7 +205,7 @@ sirve desde ya y su protocolo es el mismo que usará el nativo.
 | P-10 Reconexión | Cambiar de red a mitad de sesión: vuelve sola, sin emparejar ni aceptar. |
 | P-13 Monitores | Quitar y poner una pantalla durante la sesión. |
 | P-06 Servicio | Reiniciar el PC y entrar desde el teléfono sin que nadie lo toque. Bloquear y desbloquear a distancia. |
-| P-07 Energía | Sin la confirmación fuerte no se reinicia, y una confirmación repetida no vale. |
+| P-07 Energía | Retirada. La orden de reiniciar o apagar se rechaza y no hace nada. |
 | Audio | Un tono conocido llega al otro lado, sin desfase con la imagen. |
 | Nativo | Todo lo anterior en un iPhone y un iPad reales. |
 

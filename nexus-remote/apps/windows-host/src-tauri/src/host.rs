@@ -148,16 +148,13 @@ pub struct EngineStatus {
     pub input: EngineCheck,
     /// Portapapeles del sistema.
     pub clipboard: EngineCheck,
-    /// Si esta cuenta podria apagar el equipo.
-    pub power: EngineCheck,
 }
 
 impl EngineStatus {
     /// Indica si el equipo puede sostener una sesion remota completa.
     ///
     /// Solo cuentan la captura y la entrada: sin ellas no hay escritorio
-    /// remoto. El portapapeles y el apagado son funciones sueltas, y que
-    /// falten no impide usar el equipo en remoto.
+    /// remoto. Que falte el portapapeles no impide usar el equipo en remoto.
     #[must_use]
     pub const fn is_ready(&self) -> bool {
         self.capture.working && self.input.working
@@ -938,18 +935,10 @@ impl HostService {
             Err(error) => EngineCheck::failed(error.to_string()),
         };
 
-        // Comprueba el privilegio sin apagar nada, para avisar antes y no el
-        // dia que haga falta.
-        let power = match nexus_power::default_power().probe() {
-            Ok(()) => EngineCheck::working("esta cuenta puede apagar el equipo".to_owned()),
-            Err(error) => EngineCheck::failed(error.to_string()),
-        };
-
         EngineStatus {
             capture,
             input,
             clipboard,
-            power,
         }
     }
 }

@@ -41,7 +41,6 @@ que funcione en un PC, pero ejecuta estas llamadas en lugar de solo compilarlas:
 | Enumerar monitores | Bien |
 | Mover el ratón | El cursor acaba en el píxel pedido |
 | Portapapeles | Lo escrito se lee igual, con `ñ`, `€` y emoji |
-| Privilegio de apagado | Se obtiene y se suelta |
 | DPAPI | Cifra y descifra |
 | Captura de pantalla | **Sin probar**: Wine no la implementa |
 
@@ -92,7 +91,6 @@ arreglarlo se queda dentro. Esto es un programa de consola normal.
 | **Captura de pantalla** | `OK ... N pantalla(s)` | Mándeme el mensaje: la enumeración usa cuatro llamadas distintas y el mensaje dice cuál falló |
 | **Ratón y teclado** | `OK ... backend windows-sendinput` | Mándeme el mensaje |
 | **Portapapeles** | `OK ... responde` | Mándeme el mensaje |
-| **Apagar y reiniciar** | `OK ... esta cuenta puede apagar` | Si dice que no tiene permiso, es una cuenta limitada: anótelo, no es un fallo del programa |
 | **Cifrado de la clave** | `OK ... almacen windows-dpapi` | Si dice que quedaría sin cifrar, eso sí es un fallo |
 
 Y debajo, el detalle de **cada pantalla**. Compruebe que cuadra con la realidad,
@@ -207,7 +205,5 @@ que este proyecto no mezcla.
 
 Aunque todo lo anterior salga bien:
 
-- **Apagar y reiniciar.** El paso 2 comprueba que la cuenta *podría*; probarlo
-  de verdad apaga el PC, y eso lo decide usted.
 - **La aplicación nativa de iPhone**, que necesita un Mac con Xcode. Mientras
   tanto se usa el [cliente web](cliente-web.md) desde Safari.

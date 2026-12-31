@@ -77,9 +77,9 @@ máquinas con Windows real, no el PC del propietario.
 ### Excluido
 
 **Reiniciar y apagar a distancia**, por decisión del propietario. El código que ya
-existía sigue exigiendo una aprobación en el PC
-([ADR-0013](docs/architecture/ADR-0013-confirmacion-en-el-host.md)), no se ampliará, y
-está pendiente decidir si se retira.
+existía se retiró el 31/12/2026, con sus permisos y su ventana de aprobación
+([ADR-0013](docs/architecture/ADR-0013-confirmacion-en-el-host.md)). Un cliente que lo
+pida recibe un error.
 
 El panel refleja esta misma distinción con tres estados —*Probado*, *Sin
 probar*, *Pendiente*—, y varias pruebas lo sostienen: obligan a decir dónde se
@@ -131,7 +131,7 @@ nexus-remote/
 │   ├── clipboard/          portapapeles, con sus límites
 │   ├── file-transfer/      restricción de acceso y transferencias
 │   ├── keyvault/           cifrado de la clave del host (DPAPI)
-│   ├── power/              bloquear. Reiniciar y apagar, excluidos
+│   ├── power/              bloquear la sesión
 │   └── audio/              lo que suena en el PC, comprimido con Opus
 ├── apps/
 │   ├── windows-host/       aplicación Tauri (Rust + React)

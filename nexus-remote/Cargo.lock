@@ -2648,7 +2648,6 @@ version = "0.1.0"
 dependencies = [
  "nexus-core",
  "thiserror 2.0.21",
- "tracing",
  "windows",
 ]
 

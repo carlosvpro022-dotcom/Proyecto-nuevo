@@ -1,14 +1,12 @@
 //! # nexus-power
 //!
-//! Bloquear, reiniciar y apagar el equipo.
+//! Bloquear la sesion del equipo.
 //!
-//! Son las tres operaciones mas destructivas del protocolo, y por eso estan
-//! aqui separadas: quien decide **si** se hacen es el host, tras comprobar el
-//! permiso y, para reiniciar y apagar, tras una confirmacion que una persona
-//! tiene que dar en el propio PC. Este crate solo las ejecuta.
+//! Quien decide **si** se hace es el host, tras comprobar el permiso. Este crate
+//! solo lo ejecuta. Reiniciar y apagar no estan: el propietario los excluyo.
 //!
 //! En Windows habla con la API de Win32. En el resto falla de forma explicita
-//! en lugar de fingir que apago algo.
+//! en lugar de fingir que bloqueo algo.
 
 // `deny` y no `forbid`: el backend de Windows necesita llamar a la API del
 // sistema. El unico modulo que lo levanta es `platform::windows`, y alli cada

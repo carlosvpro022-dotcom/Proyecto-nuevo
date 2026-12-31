@@ -488,7 +488,7 @@ async fn quitar_el_raton_se_nota_en_la_sesion_abierta() {
         HostEvent::PermissionsChanged { permissions } => {
             assert!(permissions.has(Permission::ControlPointer));
             assert!(
-                !permissions.has(Permission::Shutdown),
+                !permissions.has(Permission::LockWorkstation),
                 "lo que no se pidio al abrir no se regala"
             );
         }

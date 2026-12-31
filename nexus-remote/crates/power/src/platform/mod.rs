@@ -10,8 +10,7 @@ use crate::control::UnsupportedPower;
 /// Crea el backend que corresponde a esta plataforma.
 ///
 /// En Windows devuelve el real. En cualquier otra plataforma devuelve uno que
-/// falla de forma explicita: un apagado que contesta «hecho» sin apagar seria
-/// peor que un error.
+/// falla de forma explicita: contestar «hecho» sin hacerlo seria peor que un error.
 #[must_use]
 pub fn default_power() -> Box<dyn PowerControl> {
     #[cfg(windows)]
@@ -40,11 +39,11 @@ mod tests {
 
     #[test]
     #[cfg(not(windows))]
-    fn fuera_de_windows_apagar_falla_en_lugar_de_mentir() {
+    fn fuera_de_windows_bloquear_falla_en_lugar_de_mentir() {
         let mut power = default_power();
         assert!(matches!(
             power
-                .execute(nexus_core::protocol::control::PowerAction::Shutdown)
+                .execute(nexus_core::protocol::control::PowerAction::Lock)
                 .unwrap_err(),
             crate::error::PowerError::UnsupportedPlatform { .. }
         ));

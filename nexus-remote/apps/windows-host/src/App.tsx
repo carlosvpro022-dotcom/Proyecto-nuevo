@@ -22,7 +22,6 @@ import {
   type PermissionEntry,
   type PermissionProfile,
   type NetworkExposure,
-  type PendingConfirmation,
   type PendingRequests,
   type SharedFolder,
   type RuntimeStatus,
@@ -115,7 +114,6 @@ export function App() {
   const [refusals, setRefusals] = useState<RefusalRow[]>([]);
   const [exposure, setExposure] = useState<NetworkExposure | null>(null);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
-  const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
   const [requests, setRequests] = useState<PendingRequests | null>(null);
 
   const reload = useCallback(async () => {
@@ -193,16 +191,12 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [reload]);
 
-  // La confirmacion se consulta aparte y mas a menudo que el resto: al otro
+  // Quien espera a entrar se consulta aparte y mas a menudo que el resto: al otro
   // lado hay alguien esperando a que esta pantalla le conteste, y cinco
   // segundos se notan cuando se esta mirando.
   useEffect(() => {
     if (!isHostAvailable()) return;
     const leer = () => {
-      void api
-        .pendingConfirmation()
-        .then(setConfirmation)
-        .catch(() => setConfirmation(null));
       void api
         .pendingRequests()
         .then(setRequests)
@@ -380,31 +374,6 @@ export function App() {
               Si no es identica, alguien se ha puesto en medio: pulse{" "}
               <em>No coincide</em>.
             </div>
-          </ConfirmationBanner>
-        </div>
-      )}
-
-      {confirmation && (
-        <div style={{ maxWidth: 1100 }}>
-          <ConfirmationBanner
-            title="Un dispositivo remoto pide permiso"
-            approveLabel="Permitir"
-            refuseLabel="No permitir"
-            busy={busy}
-            onApprove={() =>
-              void run(async () => {
-                await api.approveConfirmation(confirmation.id);
-                setConfirmation(await api.pendingConfirmation());
-              })
-            }
-            onRefuse={() =>
-              void run(async () => {
-                await api.refuseConfirmation(confirmation.id);
-                setConfirmation(await api.pendingConfirmation());
-              })
-            }
-          >
-            {confirmation.prompt}. No se hara nada hasta que usted decida aqui.
           </ConfirmationBanner>
         </div>
       )}

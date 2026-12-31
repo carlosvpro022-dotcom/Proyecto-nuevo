@@ -1,10 +1,15 @@
 # ADR-0013 · El token de confirmación nace sin validez
 
-**Estado:** aceptada · **Fecha:** 2026-11-04
+**Estado:** retirada el 31/12/2026 · **Fecha:** 2026-11-04
 
-> **27 de diciembre de 2026.** El propietario ha excluido del proyecto reiniciar y
-> apagar a distancia. Este mecanismo no se ampliará. Lo que ya estaba escrito sigue
-> exigiendo una aprobación en el PC, y queda por decidir si se retira.
+> **31 de diciembre de 2026: retirado.** El propietario excluyó del proyecto reiniciar y
+> apagar a distancia, y autorizó quitar lo que ya estaba escrito. Se fueron las dos
+> órdenes, sus permisos, el token y la ventana de aprobación, que no servía para nada
+> más. Queda bloquear la sesión.
+>
+> Un dispositivo emparejado que tuviera guardados esos permisos sigue valiendo: se
+> ignoran al leerlos. Un cliente que mande la orden recibe `bad_request`, y la sesión
+> sigue. Lo de abajo se conserva como historia.
 
 ## Contexto
 

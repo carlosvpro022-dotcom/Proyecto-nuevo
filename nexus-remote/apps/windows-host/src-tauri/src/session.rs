@@ -26,7 +26,6 @@ use nexus_file_transfer::error::FileError;
 use nexus_input::{InputInjector, resolve};
 use nexus_power::{PowerControl, PowerError, default_power};
 
-use crate::confirmation::{Pending, Redeem, SharedConfirmations};
 use crate::error::{HostError, HostResult};
 use crate::files::{Download, FileService, TransferReport, deny_code, deny_message};
 
@@ -59,7 +58,6 @@ pub struct SessionHandler {
     screen_requests: u64,
     clipboard: Box<dyn Clipboard>,
     power: Box<dyn PowerControl>,
-    confirmations: SharedConfirmations,
     /// Identificador de la peticion que se esta atendiendo.
     ///
     /// Lo pone [`SessionHandler::handle`] al decodificar, y lo usa
@@ -122,7 +120,6 @@ impl SessionHandler {
             screen_requests: 0,
             clipboard: default_clipboard(),
             power: default_power(),
-            confirmations: SharedConfirmations::default(),
             current_request: RequestId::FIRST,
             last_input: None,
             // Sin carpetas declaradas no se comparte nada. Es el valor por
@@ -149,45 +146,12 @@ impl SessionHandler {
 
     /// Usa otro backend de energia en lugar del del sistema.
     ///
-    /// Sirve para probar que la confirmacion funciona sin apagar la maquina
-    /// donde corren las pruebas.
+    /// Sirve para probar quien puede bloquear sin bloquear la maquina donde
+    /// corren las pruebas.
     #[must_use]
     pub fn with_power(mut self, power: Box<dyn PowerControl>) -> Self {
         self.power = power;
         self
-    }
-
-    /// Comparte la puerta de confirmaciones con el panel del host.
-    ///
-    /// Sin esto, la confirmacion la pide la sesion y **nadie puede
-    /// aprobarla**: la persona del PC no tendria donde decidir. Es la pieza
-    /// que conecta las dos mitades.
-    #[must_use]
-    pub fn with_confirmations(mut self, confirmations: SharedConfirmations) -> Self {
-        self.confirmations = confirmations;
-        self
-    }
-
-    /// La confirmacion que el panel del host tiene que mostrar, si la hay.
-    ///
-    /// Devuelve el identificador publico y el texto, nunca el token: el token
-    /// es de quien pidio la operacion, y si el panel lo manejara se podria
-    /// filtrar de vuelta a quien no debe tenerlo.
-    #[must_use]
-    pub fn pending_confirmation(&self) -> Option<Pending> {
-        self.confirmations.pending(Timestamp::now())
-    }
-
-    /// Una persona del PC aprueba la confirmacion pendiente.
-    ///
-    /// Devuelve `false` si el identificador no corresponde a ninguna viva.
-    pub fn approve_confirmation(&mut self, id: &str) -> bool {
-        self.confirmations.approve(id, Timestamp::now())
-    }
-
-    /// Una persona del PC rechaza la confirmacion pendiente.
-    pub fn refuse_confirmation(&mut self, id: &str) -> bool {
-        self.confirmations.refuse(id, Timestamp::now())
     }
 
     /// Declara las carpetas que esta sesion puede ver.
@@ -456,10 +420,7 @@ impl SessionHandler {
                     .map(Respuesta::Evento);
                 self.answer_file(hecho)
             }
-            ControlRequest::Power {
-                action,
-                confirmation_token,
-            } => self.handle_power(action, confirmation_token.as_deref()),
+            ControlRequest::Power { action } => self.run_power(action),
             ControlRequest::ClipboardGet => {
                 // El portapapeles del PC puede tener mucho mas de lo que cabe
                 // en un mensaje de control, asi que lo leido se comprueba
@@ -616,55 +577,9 @@ impl SessionHandler {
         }
         self.files.end(Timestamp::now());
         self.pending_downloads.clear();
-        // Una aprobacion no sobrevive a la sesion que la pidio: si la sesion
-        // se cae y vuelve, hay que volver a preguntar.
-        self.confirmations.clear();
     }
 
-    /// Atiende una operacion de energia.
-    ///
-    /// Bloquear la sesion se hace sin mas: es reversible y no pierde nada.
-    /// Reiniciar y apagar exigen que una persona delante del PC lo apruebe, y
-    /// el token que se entrega aqui **no vale** hasta que eso ocurra.
-    fn handle_power(
-        &mut self,
-        action: PowerAction,
-        token: Option<&str>,
-    ) -> HostResult<Option<String>> {
-        if !action.requires_confirmation() {
-            return self.run_power(action);
-        }
-
-        let now = Timestamp::now();
-        let Some(token) = token else {
-            // Primera vez: se pide la confirmacion y se entrega el token. No
-            // se ejecuta nada, y la cuenta de ordenes aplicadas no sube:
-            // todavia no ha pasado nada en el equipo.
-            let pedido = self.confirmations.request(action, now);
-            return self
-                .respond(ControlResponse::ConfirmationRequired {
-                    token: pedido.token,
-                    prompt: pedido.prompt,
-                })
-                .map(Some);
-        };
-
-        match self.confirmations.redeem(action, token, now) {
-            Redeem::Execute => self.run_power(action),
-            Redeem::Waiting => self
-                .deny(
-                    "awaiting_confirmation",
-                    "falta que alguien lo apruebe en el equipo",
-                )
-                .map(Some),
-            Redeem::Refused => self
-                .deny("refused_at_host", "lo han rechazado en el equipo")
-                .map(Some),
-            Redeem::Invalid(motivo) => self.deny("invalid_confirmation", motivo).map(Some),
-        }
-    }
-
-    /// Ejecuta la operacion de energia de verdad.
+    /// Atiende una operacion de energia. Solo hay bloquear, que no pierde nada.
     fn run_power(&mut self, action: PowerAction) -> HostResult<Option<String>> {
         match self.power.execute(action) {
             Ok(()) => {
@@ -675,7 +590,6 @@ impl SessionHandler {
             Err(error) => {
                 let code = match error {
                     PowerError::UnsupportedPlatform { .. } => "not_implemented",
-                    PowerError::PrivilegeDenied => "privilege_denied",
                     PowerError::System(_) => "power_failed",
                 };
                 let message = match &error {
@@ -683,7 +597,7 @@ impl SessionHandler {
                         tracing::warn!(detalle, "la operacion de energia fallo");
                         "el equipo no pudo completar la operacion".to_owned()
                     }
-                    otro => otro.to_string(),
+                    PowerError::UnsupportedPlatform { .. } => error.to_string(),
                 };
                 self.deny(code, &message).map(Some)
             }
@@ -1453,209 +1367,52 @@ mod tests {
             self.0.lock().expect("sin envenenar").push(action);
             Ok(())
         }
-
-        fn probe(&mut self) -> nexus_power::PowerResult<()> {
-            Ok(())
-        }
-    }
-
-    /// Pide una operacion de energia y devuelve lo que conteste el host.
-    fn pedir_energia(
-        probe: &mut Probe,
-        action: PowerAction,
-        token: Option<String>,
-    ) -> Option<ControlResponse> {
-        probe.send(ControlRequest::Power {
-            action,
-            confirmation_token: token,
-        })
     }
 
     #[test]
-    fn bloquear_la_sesion_no_necesita_confirmacion() {
-        // Es reversible y no pierde nada: pedir confirmacion para esto solo
-        // haria que la gente aprobara sin leer.
+    fn el_equipo_se_bloquea_solo_con_permiso() {
+        let bloquear = || ControlRequest::Power {
+            action: PowerAction::Lock,
+        };
         let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-        assert_eq!(
-            pedir_energia(&mut probe, PowerAction::Lock, None),
-            Some(ControlResponse::Ack)
-        );
+        assert_eq!(probe.send(bloquear()), Some(ControlResponse::Ack));
         assert_eq!(energia.ejecutadas(), [PowerAction::Lock]);
-    }
 
-    #[test]
-    fn con_el_token_en_la_mano_pero_sin_aprobar_no_se_apaga_nada() {
-        // ESTA es la prueba que justifica todo el modulo de confirmacion.
-        // Quien pide recibe el token al instante; si eso bastara, la
-        // confirmacion no confirmaria nada.
-        let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-
-        let token = match pedir_energia(&mut probe, PowerAction::Shutdown, None) {
-            Some(ControlResponse::ConfirmationRequired { token, prompt }) => {
-                assert!(prompt.contains("Apagar"), "{prompt}");
-                token
-            }
-            otro => panic!("se esperaba una confirmacion, llego {otro:?}"),
-        };
-
-        match pedir_energia(&mut probe, PowerAction::Shutdown, Some(token)) {
-            Some(ControlResponse::Denied { code, .. }) => {
-                assert_eq!(code, "awaiting_confirmation");
-            }
-            otro => panic!("deberia seguir esperando, llego {otro:?}"),
-        }
-        assert!(
-            energia.ejecutadas().is_empty(),
-            "no debe haberse ejecutado nada: nadie lo aprobo"
-        );
-    }
-
-    #[test]
-    fn tras_aprobarlo_en_el_pc_el_apagado_se_ejecuta() {
-        let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-
-        let token = match pedir_energia(&mut probe, PowerAction::Reboot, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("se esperaba una confirmacion, llego {otro:?}"),
-        };
-
-        let id = probe
-            .handler
-            .pending_confirmation()
-            .expect("el panel deberia ver una pendiente")
-            .id
-            .clone();
-        assert!(probe.handler.approve_confirmation(&id));
-
-        assert_eq!(
-            pedir_energia(&mut probe, PowerAction::Reboot, Some(token)),
-            Some(ControlResponse::Ack)
-        );
-        assert_eq!(energia.ejecutadas(), [PowerAction::Reboot]);
-    }
-
-    #[test]
-    fn si_lo_rechazan_en_el_pc_no_se_apaga() {
-        let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-        let token = match pedir_energia(&mut probe, PowerAction::Shutdown, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("se esperaba una confirmacion, llego {otro:?}"),
-        };
-
-        let id = probe
-            .handler
-            .pending_confirmation()
-            .expect("hay una pendiente")
-            .id
-            .clone();
-        assert!(probe.handler.refuse_confirmation(&id));
-
-        match pedir_energia(&mut probe, PowerAction::Shutdown, Some(token)) {
-            Some(ControlResponse::Denied { code, .. }) => assert_eq!(code, "refused_at_host"),
-            otro => panic!("deberia rechazarse, llego {otro:?}"),
-        }
-        assert!(energia.ejecutadas().is_empty());
-    }
-
-    #[test]
-    fn un_token_inventado_no_apaga_el_equipo() {
-        let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-        pedir_energia(&mut probe, PowerAction::Shutdown, None);
-        let id = probe
-            .handler
-            .pending_confirmation()
-            .expect("hay una")
-            .id
-            .clone();
-        probe.handler.approve_confirmation(&id);
-
-        for falso in ["", "0", &"f".repeat(64)] {
-            match pedir_energia(&mut probe, PowerAction::Shutdown, Some(falso.to_owned())) {
-                Some(ControlResponse::Denied { code, .. }) => {
-                    assert_eq!(code, "invalid_confirmation", "{falso:?}");
-                }
-                otro => panic!("{falso:?} no deberia valer, llego {otro:?}"),
-            }
-        }
-        assert!(energia.ejecutadas().is_empty());
-    }
-
-    #[test]
-    fn la_confirmacion_de_un_reinicio_no_sirve_para_apagar() {
-        let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-        let token = match pedir_energia(&mut probe, PowerAction::Reboot, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("se esperaba una confirmacion, llego {otro:?}"),
-        };
-        let id = probe
-            .handler
-            .pending_confirmation()
-            .expect("hay una")
-            .id
-            .clone();
-        probe.handler.approve_confirmation(&id);
-
-        match pedir_energia(&mut probe, PowerAction::Shutdown, Some(token)) {
-            Some(ControlResponse::Denied { code, .. }) => assert_eq!(code, "invalid_confirmation"),
-            otro => panic!("deberia rechazarse, llego {otro:?}"),
-        }
-        assert!(energia.ejecutadas().is_empty());
-    }
-
-    #[test]
-    fn sin_permiso_no_se_apaga_aunque_se_apruebe() {
-        // El permiso se comprueba antes que nada: sin el, ni siquiera se
-        // llega a crear una confirmacion que alguien pudiera aprobar.
         let (mut probe, energia) = probe_con_energia(PermissionSet::standard());
-        match pedir_energia(&mut probe, PowerAction::Shutdown, None) {
-            Some(ControlResponse::Denied { code, .. }) => {
-                assert_eq!(code, "permission_denied");
-            }
+        match probe.send(bloquear()) {
+            Some(ControlResponse::Denied { code, .. }) => assert_eq!(code, "permission_denied"),
             otro => panic!("deberia rechazarse, llego {otro:?}"),
         }
-        assert!(
-            probe.handler.pending_confirmation().is_none(),
-            "no debe aparecer nada en el panel del host"
-        );
         assert!(energia.ejecutadas().is_empty());
     }
 
     #[test]
-    fn cerrar_la_sesion_invalida_una_aprobacion_pendiente() {
+    fn reiniciar_y_apagar_no_hacen_nada_y_la_sesion_sigue() {
+        // Con todos los permisos, y mandado a mano como lo haria un cliente ajeno.
         let (mut probe, energia) = probe_con_energia(PermissionSet::full());
-        let token = match pedir_energia(&mut probe, PowerAction::Shutdown, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("se esperaba una confirmacion, llego {otro:?}"),
-        };
-        let id = probe
-            .handler
-            .pending_confirmation()
-            .expect("hay una")
-            .id
-            .clone();
-        probe.handler.approve_confirmation(&id);
-
-        probe.handler.end();
-
-        match pedir_energia(&mut probe, PowerAction::Shutdown, Some(token)) {
-            Some(ControlResponse::Denied { code, .. }) => assert_eq!(code, "invalid_confirmation"),
-            otro => panic!("deberia rechazarse, llego {otro:?}"),
+        for accion in ["reboot", "shutdown"] {
+            let bloquear = ControlRequest::Power {
+                action: PowerAction::Lock,
+            };
+            let mensaje = Envelope::at(
+                Timestamp(1_730_000_000_000),
+                ControlMessage::request(RequestId::FIRST, bloquear),
+            )
+            .encode()
+            .expect("codifica")
+            .replace("\"lock\"", &format!("\"{accion}\""));
+            assert!(mensaje.contains(accion), "{mensaje}");
+            let respuesta = probe.handler.handle(&mensaje).expect("no debe fallar");
+            assert!(
+                respuesta.is_some_and(|texto| texto.contains("bad_request")),
+                "{accion}"
+            );
         }
         assert!(energia.ejecutadas().is_empty());
-    }
-
-    #[test]
-    fn insistir_no_llena_el_panel_de_avisos() {
-        let (mut probe, _) = probe_con_energia(PermissionSet::full());
-        let primero = match pedir_energia(&mut probe, PowerAction::Reboot, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("llego {otro:?}"),
-        };
-        let segundo = match pedir_energia(&mut probe, PowerAction::Reboot, None) {
-            Some(ControlResponse::ConfirmationRequired { token, .. }) => token,
-            otro => panic!("llego {otro:?}"),
-        };
-        assert_eq!(primero, segundo, "deberia ser la misma confirmacion");
+        assert!(matches!(
+            probe.send(ControlRequest::SystemStatus),
+            Some(ControlResponse::SystemStatus { .. })
+        ));
     }
 
     #[test]

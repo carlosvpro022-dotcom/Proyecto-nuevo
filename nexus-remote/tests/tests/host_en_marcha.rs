@@ -419,7 +419,7 @@ async fn no_se_concede_mas_de_lo_concedido_aunque_se_pida() {
                 !effective_permissions.has(Permission::ControlPointer),
                 "pidio todo y tiene concedido solo ver"
             );
-            assert!(!effective_permissions.has(Permission::Shutdown));
+            assert!(!effective_permissions.has(Permission::LockWorkstation));
         }
         otro => panic!("deberia aceptarse con menos permisos, llego {otro:?}"),
     }

@@ -8,7 +8,7 @@
 | Qué ve y qué no ve el servidor | [ADR-0003](../architecture/ADR-0003-transporte-webrtc.md) |
 | A qué parte del disco puede llegar un dispositivo | [ADR-0012](../architecture/ADR-0012-transferencia-de-archivos.md) |
 | Por qué una sesión abierta no depende del servidor | [ADR-0016](../architecture/ADR-0016-sesion-independiente-del-servidor.md) |
-| Por qué apagar el PC exige que alguien esté delante | [ADR-0013](../architecture/ADR-0013-confirmacion-en-el-host.md) |
+| Por qué no se puede reiniciar ni apagar el PC a distancia | [ADR-0013](../architecture/ADR-0013-confirmacion-en-el-host.md) |
 | Cómo se endurece el despliegue | [guía de despliegue, §10](../deployment/despliegue.md) |
 | Estado actual, medida a medida | Pantalla **Seguridad** del panel del host |
 

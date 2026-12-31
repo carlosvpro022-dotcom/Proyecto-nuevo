@@ -57,15 +57,6 @@ fn todas_las_operaciones() -> Vec<ControlRequest> {
         ControlRequest::SystemStatus,
         ControlRequest::Power {
             action: PowerAction::Lock,
-            confirmation_token: None,
-        },
-        ControlRequest::Power {
-            action: PowerAction::Reboot,
-            confirmation_token: None,
-        },
-        ControlRequest::Power {
-            action: PowerAction::Shutdown,
-            confirmation_token: None,
         },
         ControlRequest::SetAudioEnabled { enabled: true },
     ]
@@ -132,15 +123,6 @@ fn el_perfil_estandar_controla_pero_no_administra() {
         },
         ControlRequest::Power {
             action: PowerAction::Lock,
-            confirmation_token: None,
-        },
-        ControlRequest::Power {
-            action: PowerAction::Reboot,
-            confirmation_token: None,
-        },
-        ControlRequest::Power {
-            action: PowerAction::Shutdown,
-            confirmation_token: None,
         },
     ] {
         assert!(
@@ -151,7 +133,7 @@ fn el_perfil_estandar_controla_pero_no_administra() {
 }
 
 #[test]
-fn el_perfil_completo_puede_todo_pero_sigue_pidiendo_confirmacion() {
+fn el_perfil_completo_puede_todo() {
     let permisos = PermissionSet::full();
 
     for operacion in todas_las_operaciones() {
@@ -160,29 +142,6 @@ fn el_perfil_completo_puede_todo_pero_sigue_pidiendo_confirmacion() {
             "perfil completo: {operacion:?}"
         );
     }
-
-    // Tener el permiso no basta: reiniciar y apagar exigen confirmacion en el host.
-    assert!(
-        ControlRequest::Power {
-            action: PowerAction::Reboot,
-            confirmation_token: None
-        }
-        .requires_host_confirmation()
-    );
-    assert!(
-        ControlRequest::Power {
-            action: PowerAction::Shutdown,
-            confirmation_token: None
-        }
-        .requires_host_confirmation()
-    );
-    assert!(
-        !ControlRequest::Power {
-            action: PowerAction::Lock,
-            confirmation_token: None
-        }
-        .requires_host_confirmation()
-    );
 }
 
 #[test]

@@ -53,11 +53,6 @@ const IMPLEMENTED = [
     module: "nexus-core::protocol::control",
   },
   {
-    name: "Confirmacion de operaciones destructivas",
-    detail: "Reiniciar y apagar exigen confirmacion en el host aunque el permiso este concedido.",
-    module: "nexus-core::permissions",
-  },
-  {
     name: "Restriccion de acceso al disco",
     detail:
       "Solo las carpetas declaradas. Se rechaza el recorrido de directorios, los enlaces que escapan y los nombres reservados de Windows.",
@@ -229,7 +224,6 @@ export function Security({
             <tr>
               <th>Permiso</th>
               <th>Riesgo</th>
-              <th>Confirmacion en el host</th>
             </tr>
           </thead>
           <tbody>
@@ -247,9 +241,6 @@ export function Security({
                   ) : (
                     <Pill tone="idle">Normal</Pill>
                   )}
-                </td>
-                <td style={{ color: "var(--text-secondary)" }}>
-                  {entry.needs_confirmation ? "Siempre" : "No"}
                 </td>
               </tr>
             ))}

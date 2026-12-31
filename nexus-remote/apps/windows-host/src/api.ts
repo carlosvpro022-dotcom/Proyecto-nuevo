@@ -88,8 +88,6 @@ export interface EngineStatus {
   capture: EngineCheck;
   input: EngineCheck;
   clipboard: EngineCheck;
-  /** Si esta cuenta de Windows podria apagar el equipo. */
-  power: EngineCheck;
 }
 
 /** Una pantalla detectada en el host. */
@@ -108,7 +106,6 @@ export interface MonitorInfo {
 export interface PermissionEntry {
   name: string;
   sensitive: boolean;
-  needs_confirmation: boolean;
 }
 
 export type PermissionProfile = "view_only" | "standard" | "full";
@@ -124,20 +121,6 @@ export interface SharedFolder {
   label: string;
   path: string;
   writable: boolean;
-}
-
-/**
- * Una operacion que espera a que alguien decida en este PC.
- *
- * Reiniciar y apagar no se hacen porque el dispositivo remoto lo pida: hace
- * falta que una persona delante del equipo lo apruebe aqui. El token que
- * recibio quien lo pidio no vale hasta entonces.
- */
-export interface PendingConfirmation {
-  id: string;
-  prompt: string;
-  action: string;
-  requested_at_ms: number;
 }
 
 /** Un dispositivo nuevo que pide permiso, con la huella que hay que comparar. */
@@ -527,20 +510,6 @@ export const api = {
     return call<boolean>("answer_session", { sessionId, accept });
   },
 
-  async pendingConfirmation(): Promise<PendingConfirmation | null> {
-    return call<PendingConfirmation | null>("pending_confirmation");
-  },
-
-  /** Aprueba la operacion. Devuelve false si ya no estaba viva. */
-  async approveConfirmation(id: string): Promise<boolean> {
-    return call<boolean>("approve_confirmation", { id });
-  },
-
-  /** La rechaza. */
-  async refuseConfirmation(id: string): Promise<boolean> {
-    return call<boolean>("refuse_confirmation", { id });
-  },
-
   async sharedFolders(): Promise<SharedFolder[]> {
     return call<SharedFolder[]>("shared_folders");
   },
@@ -616,8 +585,6 @@ export function permissionLabel(name: string): string {
     file_write: "Escribir archivos",
     system_info: "Ver informacion del sistema",
     lock_workstation: "Bloquear Windows",
-    reboot: "Reiniciar el equipo",
-    shutdown: "Apagar el equipo",
     unattended_access: "Acceso desatendido",
   };
   return labels[name] ?? name;

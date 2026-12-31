@@ -224,14 +224,6 @@ fn motor() -> nexus_capture::CaptureResult<nexus_core::monitor::MonitorLayout> {
             Err(error) => falla(error.to_string()),
         },
     );
-    comprobacion(
-        "Apagar y reiniciar",
-        // Comprueba el privilegio y lo vuelve a quitar. No apaga nada.
-        &match nexus_power::default_power().probe() {
-            Ok(()) => ok("esta cuenta puede apagar el equipo".to_owned()),
-            Err(error) => falla(error.to_string()),
-        },
-    );
     comprobacion("Cifrado de la clave", &{
         let vault = nexus_keyvault::default_vault();
         let secreto = [7_u8; 32];

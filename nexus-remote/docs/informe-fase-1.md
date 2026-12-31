@@ -74,7 +74,7 @@ una red móvil real y TURN. Windows Server no es su PC.
 
 | | Detalle |
 | --- | --- |
-| **Reiniciar y apagar** | Ya estaban escritos antes de excluirlos. Exigen aprobarlo en el PC. Falta decidir si se retiran |
+| **Reiniciar y apagar** | Ya estaban escritos antes de excluirlos. Retirados el 31/12/2026 |
 | **Teléfono robado y desbloqueado** | Puede entrar hasta que se revoque. Lo resuelve Face ID, en la fase 6 |
 | **Corte sin despedida** | Si el teléfono desaparece sin cerrar, el PC tarda hasta 30 s en liberarse para **otro** dispositivo. El mismo puede volver a entrar enseguida |
 | **Cambiar de WiFi a datos** | Había que volver a conectar. Desde el 30/12/2026 vuelve solo ([ADR-0020](architecture/ADR-0020-volver-solo-tras-un-corte.md)) |

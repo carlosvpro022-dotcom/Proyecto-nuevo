@@ -29,15 +29,13 @@ use crate::quality::QualityProfile;
 use crate::time::Timestamp;
 
 /// Operacion de energia sobre el equipo host.
+///
+/// Reiniciar y apagar no existen: el propietario los excluyo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerAction {
     /// Bloquea la sesion de Windows.
     Lock,
-    /// Reinicia el equipo.
-    Reboot,
-    /// Apaga el equipo.
-    Shutdown,
 }
 
 impl PowerAction {
@@ -46,15 +44,7 @@ impl PowerAction {
     pub const fn required_permission(self) -> Permission {
         match self {
             Self::Lock => Permission::LockWorkstation,
-            Self::Reboot => Permission::Reboot,
-            Self::Shutdown => Permission::Shutdown,
         }
-    }
-
-    /// Indica si hace falta confirmacion interactiva en el host.
-    #[must_use]
-    pub const fn requires_confirmation(self) -> bool {
-        self.required_permission().requires_host_confirmation()
     }
 }
 
@@ -205,9 +195,6 @@ pub enum ControlRequest {
     Power {
         /// Operacion pedida.
         action: PowerAction,
-        /// Token de confirmacion entregado por el host, si la operacion lo exige.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        confirmation_token: Option<String>,
     },
     /// Activa o desactiva el audio.
     SetAudioEnabled {
@@ -247,17 +234,8 @@ impl ControlRequest {
             // poder leer para poder abortar lo que uno mismo inicio.
             Self::TransferCancel { .. } => Permission::FileRead,
             Self::SystemStatus => Permission::SystemInfo,
-            Self::Power { action, .. } => action.required_permission(),
+            Self::Power { action } => action.required_permission(),
             Self::SetAudioEnabled { .. } => Permission::ReceiveAudio,
-        }
-    }
-
-    /// Indica si el host debe pedir confirmacion antes de ejecutar.
-    #[must_use]
-    pub const fn requires_host_confirmation(&self) -> bool {
-        match self {
-            Self::Power { action, .. } => action.requires_confirmation(),
-            _ => false,
         }
     }
 }
@@ -274,13 +252,6 @@ pub enum ControlResponse {
         code: String,
         /// Mensaje legible.
         message: String,
-    },
-    /// Hace falta confirmacion en el host; se adjunta el token a reenviar.
-    ConfirmationRequired {
-        /// Token de un solo uso que acompana al reintento.
-        token: String,
-        /// Texto que el host mostrara a la persona.
-        prompt: String,
     },
     /// Lista de monitores.
     Monitors {
@@ -542,60 +513,20 @@ mod tests {
     }
 
     #[test]
-    fn power_actions_map_to_their_own_permissions() {
-        for (action, permission) in [
-            (PowerAction::Lock, Permission::LockWorkstation),
-            (PowerAction::Reboot, Permission::Reboot),
-            (PowerAction::Shutdown, Permission::Shutdown),
-        ] {
-            let request = ControlRequest::Power {
-                action,
-                confirmation_token: None,
-            };
-            assert_eq!(request.required_permission(), permission);
-        }
-    }
+    fn el_equipo_se_puede_bloquear_y_nada_mas() {
+        let request: ControlRequest =
+            serde_json::from_str(r#"{"op":"power","action":"lock"}"#).expect("bloquear existe");
+        assert_eq!(request.required_permission(), Permission::LockWorkstation);
 
-    #[test]
-    fn reboot_and_shutdown_require_confirmation_but_lock_does_not() {
-        assert!(
-            ControlRequest::Power {
-                action: PowerAction::Reboot,
-                confirmation_token: None
+        // Con o sin el token que llevaban: ya no son una orden.
+        for excluded in ["reboot", "shutdown"] {
+            for token in ["", r#","confirmation_token":"abc""#] {
+                let text = format!(r#"{{"op":"power","action":"{excluded}"{token}}}"#);
+                assert!(
+                    serde_json::from_str::<ControlRequest>(&text).is_err(),
+                    "{text}"
+                );
             }
-            .requires_host_confirmation()
-        );
-        assert!(
-            ControlRequest::Power {
-                action: PowerAction::Shutdown,
-                confirmation_token: None
-            }
-            .requires_host_confirmation()
-        );
-        assert!(
-            !ControlRequest::Power {
-                action: PowerAction::Lock,
-                confirmation_token: None
-            }
-            .requires_host_confirmation()
-        );
-    }
-
-    #[test]
-    fn no_other_request_asks_for_confirmation() {
-        let requests = [
-            ControlRequest::ListMonitors,
-            ControlRequest::SelectMonitor { index: 0 },
-            ControlRequest::ClipboardGet,
-            ControlRequest::SystemStatus,
-            ControlRequest::SetAudioEnabled { enabled: true },
-            ControlRequest::UploadStart {
-                path: "C:/x".into(),
-                size_bytes: 1,
-            },
-        ];
-        for request in requests {
-            assert!(!request.requires_host_confirmation(), "{request:?}");
         }
     }
 
@@ -631,7 +562,6 @@ mod tests {
             ControlRequest::SystemStatus,
             ControlRequest::Power {
                 action: PowerAction::Lock,
-                confirmation_token: None,
             },
             ControlRequest::SetAudioEnabled { enabled: false },
         ];
@@ -699,13 +629,6 @@ mod tests {
         let messages = vec![
             ControlMessage::request(RequestId::FIRST, ControlRequest::ListMonitors),
             ControlMessage::response(RequestId::FIRST, ControlResponse::Ack),
-            ControlMessage::response(
-                RequestId::FIRST,
-                ControlResponse::ConfirmationRequired {
-                    token: "t-1".into(),
-                    prompt: "Reiniciar el equipo?".into(),
-                },
-            ),
             ControlMessage::response(
                 RequestId::FIRST,
                 ControlResponse::DirListing {

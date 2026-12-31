@@ -54,7 +54,6 @@ use tokio::task::JoinSet;
 
 use crate::adapt::Adaptation;
 use crate::admission::{self, Decision};
-use crate::confirmation::SharedConfirmations;
 use crate::courier::Courier;
 use crate::cut::SessionCut;
 use crate::door::{ANSWER_TIMEOUT, Caller, SessionDoor};
@@ -302,11 +301,6 @@ pub struct HostRuntime {
     lookup: Arc<dyn DeviceLookup>,
     injectors: Arc<dyn InjectorSource>,
     events: mpsc::Sender<RuntimeEvent>,
-    /// Puerta de confirmaciones compartida con el panel del host.
-    ///
-    /// Sin compartirla, una sesion podria pedir confirmacion para apagar y
-    /// nadie tendria donde aprobarla.
-    confirmations: SharedConfirmations,
     /// De donde sale el capturador de pantalla de cada sesion.
     capturers: Arc<dyn CapturerSource>,
     /// De donde sale el portapapeles de cada sesion.
@@ -365,7 +359,6 @@ impl HostRuntime {
             lookup,
             injectors,
             events,
-            confirmations: SharedConfirmations::new(),
             capturers: Arc::new(PlatformCapturers),
             clipboards: default_clipboard,
             sounds: nexus_audio::default_capturer,
@@ -378,13 +371,6 @@ impl HostRuntime {
             cortada: None,
             stopping: watch::Sender::new(false),
         }
-    }
-
-    /// Comparte la puerta de confirmaciones con el panel del host.
-    #[must_use]
-    pub fn with_confirmations(mut self, confirmations: SharedConfirmations) -> Self {
-        self.confirmations = confirmations;
-        self
     }
 
     /// Admite dispositivos nuevos a traves de este mostrador.
@@ -1083,7 +1069,6 @@ impl HostRuntime {
             self.injectors.create(),
         )
         .with_shared_folders(self.carpetas())
-        .with_confirmations(self.confirmations.clone())
         .with_clipboard((self.clipboards)());
 
         self.emit(RuntimeEvent::SessionStarted {

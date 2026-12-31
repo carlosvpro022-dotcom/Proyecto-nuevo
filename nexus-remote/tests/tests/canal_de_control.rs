@@ -52,8 +52,6 @@ enum Forma {
     Listado,
     /// Transferencia aceptada.
     Transferencia,
-    /// Hace falta confirmacion en el host.
-    Confirmacion,
     /// Rechazada, con este codigo.
     Rechazo(&'static str),
     /// Rechazada por cualquiera de estos dos codigos.
@@ -71,8 +69,7 @@ impl Forma {
             | (Self::Monitores, ControlResponse::Monitors { .. })
             | (Self::Estado, ControlResponse::SystemStatus { .. })
             | (Self::Listado, ControlResponse::DirListing { .. })
-            | (Self::Transferencia, ControlResponse::TransferAccepted { .. })
-            | (Self::Confirmacion, ControlResponse::ConfirmationRequired { .. }) => true,
+            | (Self::Transferencia, ControlResponse::TransferAccepted { .. }) => true,
             (Self::Rechazo(esperado), ControlResponse::Denied { code, .. }) => code == esperado,
             (Self::RechazoDe(a, b), ControlResponse::Denied { code, .. }) => code == a || code == b,
             _ => false,
@@ -255,28 +252,9 @@ fn sistema_y_energia() -> Vec<(&'static str, ControlRequest, Forma)> {
             "bloquear la sesion",
             ControlRequest::Power {
                 action: PowerAction::Lock,
-                confirmation_token: None,
             },
-            // Bloquear no pide confirmacion: en un Windows esta prueba bloquea la
-            // sesion de verdad.
+            // En un Windows esta prueba bloquea la sesion de verdad.
             hecho_en_windows(),
-        ),
-        (
-            "apagar sin token",
-            ControlRequest::Power {
-                action: PowerAction::Shutdown,
-                confirmation_token: None,
-            },
-            // Lo importante: pide confirmacion, no apaga.
-            Forma::Confirmacion,
-        ),
-        (
-            "apagar con un token inventado",
-            ControlRequest::Power {
-                action: PowerAction::Shutdown,
-                confirmation_token: Some("token-inventado".to_owned()),
-            },
-            Forma::Rechazo("invalid_confirmation"),
         ),
         (
             "activar el audio",

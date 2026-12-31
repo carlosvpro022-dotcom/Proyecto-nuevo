@@ -330,7 +330,7 @@ mod tests {
             !permisos.has(Permission::ControlPointer),
             "no se puede conceder lo que no esta concedido"
         );
-        assert!(!permisos.has(Permission::Shutdown));
+        assert!(!permisos.has(Permission::LockWorkstation));
     }
 
     #[test]
@@ -352,7 +352,7 @@ mod tests {
         let registro = record(&info, PermissionSet::view_only(), true);
         // Pide solo lo que no tiene.
         let mut pedido = PermissionSet::empty();
-        pedido.grant(Permission::Shutdown);
+        pedido.grant(Permission::LockWorkstation);
 
         assert_eq!(
             decide_with(Some(&registro), &info, &pedido).rejection(),

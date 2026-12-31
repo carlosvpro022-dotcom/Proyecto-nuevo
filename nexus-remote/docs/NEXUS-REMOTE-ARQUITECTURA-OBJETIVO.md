@@ -48,9 +48,9 @@ que captura y maneja.
 | **D7** | Privado: un único propietario y sus dispositivos personales |
 | **D8** | Primero P2P directo. Lo demás, solo cuando haga falta |
 
-**Por decidir:** el programa ya tenía escrito reiniciar y apagar, con aprobación en el PC
-([ADR-0013](architecture/ADR-0013-confirmacion-en-el-host.md)). En la fase 1 no se ha
-tocado, porque se pidió no quitar funciones. Falta saber si se retira.
+El programa ya tenía escrito reiniciar y apagar, con aprobación en el PC. Se retiró el
+31/12/2026, con su autorización
+([ADR-0013](architecture/ADR-0013-confirmacion-en-el-host.md)).
 
 ---
 
@@ -99,7 +99,7 @@ flowchart LR
 | Vídeo (`video`) | H.264 por software | Más rápido (P-08, hecho) y adaptable a la red (P-09, hecho) |
 | Entrada (`input`) | `SendInput` en el escritorio normal | Seguir el cambio de escritorio |
 | Archivos, portapapeles | Hechos en el PC | Ejecutarse con la cuenta del usuario, no con la del servicio |
-| Energía (`power`) | Bloquear. Reiniciar y apagar están escritos y **excluidos** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |
+| Energía (`power`) | Bloquear. Reiniciar y apagar, **retirados** (D4) | Bloquear es una llamada de escritorio: lo hará el agente |
 | Claves en disco (`keyvault`) | DPAPI de su usuario | Pasarlas a la cuenta del servicio sin perder los emparejamientos |
 | Panel (`apps/windows-host`) | Tauri y React | Dejar de ser "el programa" y pasar a ser una ventana sobre el servicio |
 | Cliente web | Funciona en Chromium y en el iPhone del propietario, por WiFi y con datos móviles | Se conserva |
