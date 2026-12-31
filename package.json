@@ -1,7 +1,7 @@
 {
   "name": "nexus-business-ai",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Plataforma privada para administrar un único negocio, con aprobación humana obligatoria",
   "workspaces": [
     "packages/contracts",

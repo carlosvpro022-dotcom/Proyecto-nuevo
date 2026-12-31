@@ -1,7 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Channel } from '@nexus/contracts';
+import { isOptOut, type Channel } from '@nexus/contracts';
 import type { Queryable } from '../../common/db.js';
 import { AuditService } from '../audit/audit.service.js';
+import { ConsentsService } from '../crm/consents.service.js';
 import { QUEUES } from '../jobs/queues.js';
 import { openConversation } from './identity.js';
 import { addressOf, type MessagePayload } from './outgoing.js';
@@ -31,7 +32,10 @@ export interface Incoming {
 /** Lo que tienen en común los dos canales al recibir: guardar, contar y preparar borradores. */
 @Injectable()
 export class InboxService {
-  constructor(@Inject(AuditService) private readonly audit: AuditService) {}
+  constructor(
+    @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ConsentsService) private readonly consents: ConsentsService,
+  ) {}
 
   async receive(q: Queryable, m: Incoming): Promise<void> {
     const conversationId = await openConversation(q, m.contactId, m.channel);
@@ -51,6 +55,10 @@ export class InboxService {
         where id = $1`,
       [conversationId, m.at, written],
     );
+    if (m.type === 'text' && isOptOut(m.body)) {
+      await this.consents.record(q, 'system', { contactId: m.contactId, channel: m.channel, granted: false, source: 'mensaje', evidence: m.body?.slice(0, 200), at: m.at });
+      return;
+    }
     if (written && Date.now() - m.at.getTime() < DAY) await this.draft(q, m, conversationId, !rows[0]!.others);
   }
 

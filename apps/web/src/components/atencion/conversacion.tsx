@@ -3,6 +3,7 @@
 import { CHANNELS, type Channel, type Conversation, type Message, type Proposal } from '@nexus/contracts';
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { OpportunityLinks } from '@/components/crm/oportunidad';
 import { Button, ChannelChip, Dialog, Failure, when } from '@/components/ui';
 import { api, messageOf, useAction, useResource } from '@/lib/api';
 import { dayTitle, windowOf } from '@/lib/format';
@@ -236,6 +237,9 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
             <span>
               {c.contact.phone ? `+${c.contact.phone}` : 'Sin teléfono visible'} · {allowed}
             </span>
+            {c.contact.consents.some((x) => x.channel === c.channel && !x.granted) && (
+              <span className="rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-900">Baja de promociones</span>
+            )}
           </p>
         </div>
         <label className="flex items-center gap-2 text-sm">
@@ -268,6 +272,7 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
               Ver su {CHANNELS[o.channel]}
             </Link>
           ))}
+        <OpportunityLinks contactId={c.contact.id} from={{ conversationId: c.id }} />
         <button type="button" className="text-marca underline" onClick={onCard}>
           Ficha
         </button>

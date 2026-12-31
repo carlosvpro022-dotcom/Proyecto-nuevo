@@ -5,6 +5,8 @@ import { ExecutionService } from './modules/approvals/execution.service.js';
 import { InboundService } from './modules/conversations/inbound.service.js';
 import { InboxService } from './modules/conversations/inbox.service.js';
 import { FacebookInbound } from './modules/conversations/facebook.inbound.js';
+import { ConsentsService } from './modules/crm/consents.service.js';
+import { EraseService } from './modules/files/erase.service.js';
 import { DownloadService } from './modules/files/download.service.js';
 import { StorageClient } from './modules/files/storage.client.js';
 import { JobsRunner } from './modules/jobs/jobs.runner.js';
@@ -28,6 +30,8 @@ import { PageSync } from './modules/page/page.sync.js';
     InboxService,
     FacebookInbound,
     DownloadService,
+    EraseService,
+    ConsentsService,
     StorageClient,
     GraphReader,
     LibrarySync,

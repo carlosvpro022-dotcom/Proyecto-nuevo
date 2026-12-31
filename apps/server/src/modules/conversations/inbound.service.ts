@@ -3,6 +3,7 @@ import { Db, type Queryable } from '../../common/db.js';
 import { META_CONFIG, type MetaConfig } from '../../common/config.js';
 import { ExecutionService } from '../approvals/execution.service.js';
 import type { InboundMessage, InboundStatus, WebhookBody, WebhookValue } from '../meta/whatsapp.types.js';
+import { ConsentsService } from '../crm/consents.service.js';
 import { FacebookInbound, type PageWebhook } from './facebook.inbound.js';
 import { changeIdentity, lockIdentities, resolveContact } from './identity.js';
 import { InboxService, type IncomingFile } from './inbox.service.js';
@@ -18,6 +19,7 @@ export class InboundService {
     @Inject(ExecutionService) private readonly executions: ExecutionService,
     @Inject(InboxService) private readonly inbox: InboxService,
     @Inject(FacebookInbound) private readonly facebook: FacebookInbound,
+    @Inject(ConsentsService) private readonly consents: ConsentsService,
   ) {}
 
   async process(eventId: string): Promise<void> {
@@ -32,7 +34,9 @@ export class InboundService {
       if (body.object === 'page') await this.facebook.apply(q, body as PageWebhook);
       else {
         for (const change of ((body as WebhookBody).entry ?? []).flatMap((e) => e.changes ?? [])) {
-          if (change.field === 'messages' && change.value && this.isOurs(change.value)) await this.apply(q, change.value);
+          if (!change.value || !this.isOurs(change.value)) continue;
+          if (change.field === 'messages') await this.apply(q, change.value);
+          if (change.field === 'user_preferences') await this.preferences(q, change.value);
         }
       }
       await q.query('update webhook_events set processed_at = now() where id = $1', [eventId]);
@@ -42,6 +46,16 @@ export class InboundService {
   private isOurs(value: WebhookValue): boolean {
     const id = value.metadata?.phone_number_id;
     return !this.meta.whatsapp || !id || id === this.meta.whatsapp.phoneNumberId;
+  }
+
+  private async preferences(q: Queryable, value: WebhookValue): Promise<void> {
+    for (const p of value.user_preferences ?? []) {
+      if (p.category !== 'marketing_messages' || (p.value !== 'stop' && p.value !== 'resume') || (!p.wa_id && !p.user_id)) continue;
+      const contactId = await resolveContact(q, 'whatsapp', { phone: p.wa_id, userId: p.user_id });
+      await this.consents.record(q, 'system', {
+        contactId, channel: 'whatsapp', granted: p.value === 'resume', source: 'whatsapp', at: time(String(p.timestamp ?? '')),
+      });
+    }
   }
 
   private async apply(q: Queryable, value: WebhookValue): Promise<void> {

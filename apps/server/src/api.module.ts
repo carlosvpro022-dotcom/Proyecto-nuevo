@@ -16,6 +16,13 @@ import { ConversationsController } from './modules/conversations/conversations.c
 import { ConversationsService } from './modules/conversations/conversations.service.js';
 import { EventsController, EventsService } from './modules/conversations/events.js';
 import { RulesController } from './modules/conversations/rules.controller.js';
+import { ConsentsService } from './modules/crm/consents.service.js';
+import { CrmController, PersonalDataController } from './modules/crm/crm.controller.js';
+import { ImportService } from './modules/crm/import.service.js';
+import { OpportunitiesService } from './modules/crm/opportunities.service.js';
+import { PrivacyService } from './modules/crm/privacy.service.js';
+import { SalesService } from './modules/crm/sales.service.js';
+import { TasksService } from './modules/crm/tasks.service.js';
 import { FilesController } from './modules/files/files.controller.js';
 import { StorageClient } from './modules/files/storage.client.js';
 import { HealthController } from './modules/health/health.controller.js';
@@ -36,7 +43,7 @@ import { UsersService } from './modules/users/users.service.js';
   controllers: [
     AuthController, UsersController, ProposalsController, SettingsController, AuditController, HealthController,
     WebhookController, ConversationsController, ContactsController, RulesController, FilesController, LibraryController, EventsController,
-    PageController,
+    PageController, CrmController, PersonalDataController,
   ],
   providers: [
     AuthClient,
@@ -52,6 +59,12 @@ import { UsersService } from './modules/users/users.service.js';
     StorageClient,
     LibraryService,
     PageService,
+    ConsentsService,
+    ImportService,
+    OpportunitiesService,
+    PrivacyService,
+    SalesService,
+    TasksService,
     { provide: WEBHOOK_CONFIG, useFactory: () => loadWebhookConfig() },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],

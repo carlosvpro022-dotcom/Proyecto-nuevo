@@ -3,8 +3,9 @@
 import type { Contact, Conversation, Label } from '@nexus/contracts';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
+import { ImportDialog } from '@/components/atencion/datos';
 import { ContactCard } from '@/components/atencion/ficha';
-import { Sections } from '@/components/atencion/secciones';
+import { Sections } from '@/components/secciones';
 import { Button, Card, ChannelChip, Dialog, Failure, Input, LabelChip, Select } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
 import { useUser } from '@/lib/user';
@@ -15,6 +16,7 @@ export default function ContactsPage() {
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const [labelId, setLabelId] = useState('');
+  const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState<string>();
   const labels = useResource<Label[]>('/labels');
   const query = new URLSearchParams({ q: search, ...(labelId ? { labelId } : {}) }).toString();
@@ -35,7 +37,14 @@ export default function ContactsPage() {
   return (
     <div className="space-y-6">
       <Sections />
-      <h1 className="text-2xl font-semibold">Contactos</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Contactos</h1>
+        {!agent && (
+          <Button tone="plain" onClick={() => setImporting(true)}>
+            Importar
+          </Button>
+        )}
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Input label="Buscar" type="search" value={typed} onChange={(e) => setTyped(e.target.value)} />
         <Select label="Etiqueta" value={labelId} onChange={(e) => setLabelId(e.target.value)}>
@@ -74,6 +83,7 @@ export default function ContactsPage() {
         ))}
       </ul>
       {!agent && labels.data && <Labels labels={labels.data} onChange={() => (void labels.reload(), void reload())} />}
+      {importing && <ImportDialog onClose={() => setImporting(false)} onDone={() => void reload()} />}
       {current && (
         <Dialog title={current.name} onClose={() => setOpen(undefined)}>
           <ContactCard key={current.merge?.id} contact={current} onChange={() => void reload()} />

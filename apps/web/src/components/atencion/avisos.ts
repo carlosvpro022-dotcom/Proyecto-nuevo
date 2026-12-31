@@ -30,10 +30,13 @@ export function announce(before: Conversation[], after: Conversation[], openId: 
   const news = after.filter(
     (c) => !c.isMuted && c.unreadCount > (known.get(c.id) ?? 0) && c.lastMessage?.direction === 'in' && (c.id !== openId || document.hidden),
   );
+  notify(news.map((c) => ({ title: c.contact.name, body: c.lastMessage?.body ?? typeName(c.lastMessage?.type ?? ''), tag: c.id })));
+}
+
+/** Suena y, con la pestaña oculta y si la persona lo permitió, avisa en el escritorio. */
+export function notify(news: Array<{ title: string; body: string; tag: string }>): void {
   if (!news.length) return;
   if (soundOn()) beep();
   if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
-  for (const c of news.slice(0, 3)) {
-    new Notification(c.contact.name, { body: c.lastMessage?.body ?? typeName(c.lastMessage?.type ?? ''), tag: c.id });
-  }
+  for (const { title, body, tag } of news.slice(0, 3)) new Notification(title, { body, tag });
 }

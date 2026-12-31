@@ -5,7 +5,7 @@ import type { Channel, MediaKind } from '@nexus/contracts';
 export type StoredMessage =
   | { type: 'text'; text: string; replyTo?: string }
   | { type: MediaKind; fileId: string; mime: string; filename: string | null; caption?: string; replyTo?: string }
-  | { type: 'template'; name: string; language: string; header: string[]; body: string[]; preview: string }
+  | { type: 'template'; name: string; language: string; category: string; header: string[]; body: string[]; preview: string }
   | { type: 'location'; latitude: number; longitude: number; name?: string; address?: string; preview?: string; replyTo?: string }
   | { type: 'products'; catalogId: string; retailerIds: string[]; text?: string; preview?: string }
   | { type: 'reaction'; messageId: string; target: string; emoji: string };

@@ -7,6 +7,7 @@ cada fase. Nombres en inglés, como el código actual.
 
 - Claves `uuid`; fechas `timestamptz` en UTC; dinero en enteros de unidad mínima
   (`_minor`) con su moneda. Nunca decimales flotantes.
+  El peso colombiano va **sin decimales**, como en la publicidad de Meta.
 - **Un solo negocio:** no existe `tenant_id`. `business_profile` admite una fila.
 - **Sin Instagram:** `channel` solo admite `whatsapp` y `messenger`.
 - Un esquema de PostgreSQL no expuesto por la API pública de Supabase.
@@ -29,6 +30,7 @@ erDiagram
   messages ||--o{ message_status_events : "registra"
   messages }o--o| files : "adjunta"
   pipeline_stages ||--o{ opportunities : "sitúa"
+  opportunities ||--|{ opportunity_events : "registra"
   opportunities ||--o{ tasks : "requiere"
   opportunities ||--o{ sales : "cierra en"
   products |o--o{ sale_items : "vendido en"
@@ -123,6 +125,8 @@ aunque el código de la aplicación falle.
 | No se saltan estados | Solo las transiciones del diagrama de [02 §3](02-arquitectura.md) |
 | La parada de emergencia manda | Se comprueba, con bloqueo, al insertar la ejecución |
 | El rastro no se reescribe | El usuario `nexus_app` no puede borrar ninguna fila ni modificar aprobaciones o auditoría |
+| Lo comercial exige permiso | Una plantilla que no sea de servicio no sale sin permiso anotado, ni después de una baja. Se comprueba al ejecutar, con el contacto bloqueado |
+| Única excepción: datos personales | `erase_contact` vacía el contenido de las propuestas **cerradas** de una persona. Quedan la huella de lo aprobado, quién y cuándo. No funciona con un envío a medias o dudoso |
 
 Los siete casos que debe superar en CI (`apps/server/test/lock.test.ts`): sin
 aprobación, aún pendiente, caducada, otro contenido, segunda vez, editar una
@@ -140,17 +144,18 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 | `audit_log` | Quién, qué, cuándo, antes y después | Solo inserción |
 | `contacts` | Persona: nombre, notas, bloqueo | Fusionable si llega por dos canales |
 | `contact_identities` | Identificador por canal | Única por `(channel, external_id)` |
-| `consents` | Permiso o baja, por canal y finalidad, con origen | La última fila manda |
+| `consents` | Permiso o baja de promociones, por canal, con origen y prueba | Solo inserción; la última fila manda |
 | `labels`, `contact_labels` | Etiquetas | Se conservan las actuales |
 | `conversations`, `messages` | Bandeja única | Mensaje saliente exige ejecución aprobada |
 | `message_status_events` | Estados recibidos | Se guardan aunque el mensaje aún no exista (A-09) |
 | `files` | Adjuntos en almacén privado | Tipo comprobado, no declarado |
 | `draft_rules`, `rule_firings` | Antiguas respuestas automáticas y cuándo actuaron | Solo generan propuestas |
 | `meta_cache` | Copia de plantillas, catálogo y estado del número | La escribe solo el worker |
-| `pipeline_stages`, `opportunities` | Embudo de ventas | Motivo obligatorio al perder |
-| `tasks` | Seguimientos con responsable y fecha | |
+| `pipeline_stages`, `opportunities` | Embudo de ventas | Motivo obligatorio al perder. Una etapa se retira, no se borra |
+| `opportunity_events` | Cada cambio de etapa o de estado, con fecha y persona | La escribe un disparador; no se modifica |
+| `tasks` | Seguimientos con responsable y fecha | «Vencida» se calcula al leer |
 | `products` | Catálogo propio | |
-| `sales`, `sale_items` | Ventas cerradas | Anular no borra |
+| `sales`, `sale_items` | Ventas cerradas | El importe es la suma de sus líneas y no se modifica. Anular no borra |
 | `strategies` | Estrategia comercial versionada | |
 | `audiences`, `creatives` | Públicos y piezas | |
 | `ad_campaigns`, `ad_sets`, `ads` | Copia local de Meta y estado deseado | Rechaza ubicación `instagram` |

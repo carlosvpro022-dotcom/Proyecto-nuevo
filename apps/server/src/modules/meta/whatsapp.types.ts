@@ -8,6 +8,8 @@ export interface WebhookValue {
   contacts?: Array<{ wa_id?: string; user_id?: string; profile?: { name?: string } }>;
   messages?: InboundMessage[];
   statuses?: InboundStatus[];
+  /** El cliente detuvo o reanudó las promociones desde WhatsApp. */
+  user_preferences?: Array<{ wa_id?: string; user_id?: string; category?: string; value?: string; timestamp?: number | string }>;
 }
 export interface InboundMedia {
   id?: string;

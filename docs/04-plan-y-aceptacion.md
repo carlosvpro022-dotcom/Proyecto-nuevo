@@ -90,13 +90,13 @@ cómo: [informe de la fase 2](05-informe-fase-2.md).
 
 ### Fase 5 · CRM y ventas
 
-- [ ] 5.1 Una conversación se convierte en oportunidad sin volver a escribir datos.
-- [ ] 5.2 El embudo es configurable y conserva la fecha de cada cambio.
-- [ ] 5.3 Las tareas vencidas avisan a su responsable.
-- [ ] 5.4 Una venta guarda productos, importe, moneda, asesor y origen.
-- [ ] 5.5 La baja de un cliente surte efecto de inmediato, también en envíos encolados.
-- [ ] 5.6 Los datos de una persona se exportan y se borran a petición.
-- [ ] 5.7 Se importan contactos desde CSV, sin duplicados y sin darles consentimiento.
+- [x] 5.1 Una conversación se convierte en oportunidad sin volver a escribir datos.
+- [x] 5.2 El embudo es configurable y conserva la fecha de cada cambio.
+- [x] 5.3 Las tareas vencidas avisan a su responsable.
+- [x] 5.4 Una venta guarda productos, importe, moneda, asesor y origen.
+- [x] 5.5 La baja de un cliente surte efecto de inmediato, también en envíos encolados.
+- [x] 5.6 Los datos de una persona se exportan y se borran a petición.
+- [x] 5.7 Se importan contactos desde CSV, sin duplicados y sin darles consentimiento.
 
 ### Fase 6 · Inteligencia artificial
 

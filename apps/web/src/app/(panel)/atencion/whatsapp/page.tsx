@@ -2,7 +2,7 @@
 
 import { renderTemplate, templateFields, type ConversationStats, type Product, type WhatsAppLibrary } from '@nexus/contracts';
 import { useState } from 'react';
-import { Sections } from '@/components/atencion/secciones';
+import { Sections } from '@/components/secciones';
 import { Button, Card, Failure, LabelChip, when } from '@/components/ui';
 import { api, useAction, useResource } from '@/lib/api';
 import { useUser } from '@/lib/user';

@@ -2,7 +2,7 @@
 
 import { MESSENGER_MAX_TEXT, type DraftRule } from '@nexus/contracts';
 import { useState, type FormEvent } from 'react';
-import { Sections } from '@/components/atencion/secciones';
+import { Sections } from '@/components/secciones';
 import { Button, Card, Failure, Input, Select, Textarea } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
 import { toClock, toMinutes } from '@/lib/format';

@@ -7,6 +7,9 @@ export interface Obstacle {
 }
 const OBSTACLES: Record<string, Obstacle> = {
   blocked: { message: 'El contacto está bloqueado', code: 'blocked' },
+  erased: { message: 'Los datos de esta persona se borraron', code: 'erased' },
+  no_consent: { message: 'Es una plantilla comercial y no consta su permiso. Si lo dio, anótalo en su ficha', code: 'no_consent' },
+  opted_out: { message: 'Se dio de baja de las promociones: no se le puede enviar una plantilla comercial', code: 'opted_out' },
   window_whatsapp: { message: 'Han pasado más de 24 h desde su último mensaje: solo se puede enviar una plantilla', code: 'window_closed' },
   window_messenger: { message: 'Ha pasado el plazo de Messenger para escribirle. Podrás hacerlo cuando vuelva a escribir', code: 'window_closed' },
   gone: { message: 'La publicación o el comentario ya no existe en Facebook', code: 'gone' },

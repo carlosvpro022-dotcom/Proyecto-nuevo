@@ -45,7 +45,7 @@ test('instalar, invitar, aprobar y detener', async ({ browser }, info) => {
   await expect(agent.getByRole('article', { name: 'Campaña' }).getByRole('button', { name: /Aprobar/ })).toHaveCount(0);
   await owner.getByRole('link', { name: 'Aprobaciones' }).click();
   const campaign = owner.getByRole('article', { name: 'Campaña' });
-  await campaign.getByRole('button', { name: /Aprobar gasto de hasta 50,00\s€/ }).click();
+  await campaign.getByRole('button', { name: /Aprobar gasto de hasta 50\s€/ }).click();
   await expect(campaign).toContainText('Hecha', { timeout: 15_000 });
 
   // Parada de emergencia: la asesora la ve y no puede aprobar.

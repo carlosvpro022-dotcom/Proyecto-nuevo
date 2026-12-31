@@ -16,6 +16,9 @@ export const CONTACT_JSON = `jsonb_build_object(
   'merge', (select jsonb_build_object('id', g.id, 'name', coalesce(s.name, s.profile_name, 'Sin nombre'), 'at', g.merged_at)
               from contact_merges g join contacts s on s.id = g.from_contact
              where g.into_contact = k.id and g.undone_at is null order by g.merged_at desc limit 1),
+  'consents', (select coalesce(jsonb_agg(jsonb_build_object('channel', x.channel, 'granted', x.granted, 'source', x.source, 'evidence', x.evidence, 'at', x.at)), '[]')
+                 from (select distinct on (y.channel) y.* from consents y join contacts s on s.id = y.contact_id
+                        where s.id = k.id or s.merged_into = k.id order by y.channel, y.id desc) x),
   'labels', (select coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'name', l.name, 'color', l.color) order by l.name), '[]')
                from contact_labels cl join labels l on l.id = cl.label_id where cl.contact_id = k.id))`;
 export const PHONE_JOIN = `left join lateral (select value phone from contact_identities

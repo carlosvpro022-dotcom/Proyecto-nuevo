@@ -31,6 +31,11 @@ export class StorageClient {
     return res;
   }
 
+  async remove(id: string): Promise<void> {
+    const res = await this.request('DELETE', `/object/${BUCKET}/${id}`);
+    if (!res.ok && !/not.?found/i.test(await res.text())) throw new Error(`El almacén respondió ${res.status}`);
+  }
+
   /** Entero en memoria, para subirlo a un destino. */
   async blob(id: string, mime: string): Promise<Blob> {
     return new Blob([await (await this.get(id)).arrayBuffer()], { type: mime });
@@ -43,7 +48,7 @@ export class StorageClient {
     if (!res.ok && !/exist|duplicate/i.test(await res.text())) throw new Error(`El almacén respondió ${res.status}`);
   }
 
-  private request(method: string, path: string, init: RequestInit & { duplex?: 'half' }): Promise<Response> {
+  private request(method: string, path: string, init: RequestInit & { duplex?: 'half' } = {}): Promise<Response> {
     return fetch(this.config.STORAGE_URL + path, {
       ...init,
       method,

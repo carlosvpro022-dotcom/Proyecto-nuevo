@@ -5,6 +5,8 @@ export const QUEUES = {
   webhooks: 'avisos',
   /** Adjuntos de clientes por descargar. */
   files: 'archivos',
+  /** Adjuntos por eliminar tras borrar los datos de una persona. */
+  erasures: 'borrados',
   /** Nombre de quien escribe por Messenger. */
   profiles: 'perfiles',
   /** Plantillas, catálogo, publicaciones y estado de la conexión. */

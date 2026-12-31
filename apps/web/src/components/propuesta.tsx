@@ -1,6 +1,6 @@
 'use client';
 
-import { canApprove, isProposalKind, PROPOSAL_KINDS, type Proposal, type ProposalState } from '@nexus/contracts';
+import { canApprove, isProposalKind, moneyText, PROPOSAL_KINDS, type Proposal, type ProposalState } from '@nexus/contracts';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Button, Failure, Input, when } from '@/components/ui';
@@ -21,13 +21,6 @@ const STATES: Record<ProposalState, [label: string, style: string]> = {
 };
 const ORIGINS = { human: 'Persona', ai: 'Inteligencia artificial', rule: 'Regla automática' };
 
-export function digitsOf(currency: string): number {
-  return new Intl.NumberFormat('es', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
-}
-function money(minor: number, currency: string): string {
-  return new Intl.NumberFormat('es', { style: 'currency', currency }).format(minor / 10 ** digitsOf(currency));
-}
-
 /** De un mensaje de texto basta el texto; de lo demás se muestra todo. */
 function contentOf(p: Proposal): Record<string, unknown> {
   const message = p.payload.message as { type?: string; text?: string } | undefined;
@@ -42,7 +35,7 @@ export function ProposalItem({ proposal: p, onChange }: { proposal: Proposal; on
   const decides = canApprove(user.role, p.kind);
   const [stateName, style] = STATES[p.state];
   const state = p.state === 'approved' && p.payload.publishAt ? 'Aprobada, sale a su hora' : stateName;
-  const spend = p.maxSpendMinor !== null && p.currency ? money(p.maxSpendMinor, p.currency) : null;
+  const spend = p.maxSpendMinor !== null && p.currency ? moneyText(p.maxSpendMinor, p.currency) : null;
 
   const act = (action: string, body?: object) =>
     run(async () => {

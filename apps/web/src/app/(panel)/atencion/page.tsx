@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { ConversationView } from '@/components/atencion/conversacion';
 import { ConversationList } from '@/components/atencion/lista';
-import { Sections } from '@/components/atencion/secciones';
+import { Sections } from '@/components/secciones';
 
 export default function ConversationsPage() {
   return (

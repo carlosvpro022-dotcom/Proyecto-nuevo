@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Consent } from './crm.js';
 
 // ─── Adjuntos ───────────────────────────────────────────────────────────────
 
@@ -123,6 +124,8 @@ export interface Contact {
   conversations: Array<{ id: string; channel: Channel }>;
   /** La última unión con otra ficha, si se puede deshacer. */
   merge: { id: string; name: string; at: string } | null;
+  /** Lo último que consta en cada canal sobre recibir promociones. Sin fila: no consta permiso. */
+  consents: Consent[];
 }
 export interface Conversation {
   id: string;

@@ -1,8 +1,8 @@
 'use client';
 
-import { PROPOSAL_KINDS, SIMULATED_KINDS, type Proposal, type ProposalKind } from '@nexus/contracts';
+import { digitsOf, PROPOSAL_KINDS, SIMULATED_KINDS, type Proposal, type ProposalKind } from '@nexus/contracts';
 import { useState, type FormEvent } from 'react';
-import { digitsOf, ProposalItem } from '@/components/propuesta';
+import { ProposalItem } from '@/components/propuesta';
 import { Button, Card, Failure, Input, Select, Textarea } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
 

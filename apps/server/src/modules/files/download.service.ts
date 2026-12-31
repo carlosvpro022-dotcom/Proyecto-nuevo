@@ -24,12 +24,14 @@ export class DownloadService {
       ? await this.graph.downloadUrl(file.source_url)
       : await this.graph.download(file.external_id ?? '');
     await this.storage.put(fileId, bytes);
-    await this.db.query(`update files set state = 'ready', mime = $2, size = $3, sha256 = $4, source_url = null where id = $1`, [
+    const saved = await this.db.query(`update files set state = 'ready', mime = $2, size = $3, sha256 = $4, source_url = null where id = $1 and state = 'pending'`, [
       fileId,
       mime,
       bytes.length,
       createHash('sha256').update(bytes).digest('hex'),
     ]);
+    // Se borraron los datos de la persona mientras se descargaba.
+    if (!saved.rowCount) await this.storage.remove(fileId);
   }
 
   async giveUp(fileId: string): Promise<void> {

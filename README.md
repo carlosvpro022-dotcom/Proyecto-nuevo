@@ -42,8 +42,8 @@ Permisos de la credencial: `whatsapp_business_messaging`, `whatsapp_business_man
 para el catálogo, `catalog_management`.
 
 En Meta, WhatsApp → Configuration → Webhook: dirección
-`https://TU-DOMINIO/api/webhooks/whatsapp`, el texto de `META_VERIFY_TOKEN` y el campo
-`messages`.
+`https://TU-DOMINIO/api/webhooks/whatsapp`, el texto de `META_VERIFY_TOKEN` y los campos
+`messages` y `user_preferences` (las bajas que el cliente pide desde WhatsApp).
 
 | Síntoma | Causa habitual |
 |---|---|
@@ -55,6 +55,11 @@ En Meta, WhatsApp → Configuration → Webhook: dirección
 WhatsApp no ofrece grupos ni historial anterior a la conexión. Usar a la vez el mismo número en
 WhatsApp Business del móvil solo es posible por el alta especial de Meta («coexistencia»), que
 esta versión no cubre: antes de conectar un número en uso, compruébalo.
+
+## Importar contactos
+
+En Contactos → Importar, un CSV cuya primera fila tenga la columna «Teléfono» y, si se quiere,
+«Nombre» y «Notas». Los que ya existen no se tocan y nadie queda con permiso para promociones.
 
 ## Conectar Messenger y la página de Facebook
 

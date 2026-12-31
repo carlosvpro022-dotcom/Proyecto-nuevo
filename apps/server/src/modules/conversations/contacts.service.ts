@@ -7,7 +7,7 @@ import type { PersonActor } from './conversations.service.js';
 import { lockIdentities, merge } from './identity.js';
 
 const FROM = `from contacts k ${PHONE_JOIN}
-  where k.merged_into is null and (
+  where k.merged_into is null and k.erased_at is null and (
     exists (select 1 from conversations c where c.contact_id = k.id and ${VISIBLE})
     or not exists (select 1 from conversations where contact_id = k.id))`;
 
@@ -98,8 +98,8 @@ export class ContactsService {
     return this.db.tx(async (q) => {
       await lockIdentities(q);
       await this.ownChannels(q, actor.user, id);
-      const { rows } = await q.query<{ id: string; from_contact: string; channels: string[]; before: Snapshot; after: Snapshot }>(
-        `select id, from_contact, channels, before, after from contact_merges
+      const { rows } = await q.query<{ id: string; from_contact: string; channels: string[]; before: Snapshot; after: Snapshot; merged_at: Date }>(
+        `select id, from_contact, channels, before, after, merged_at from contact_merges
           where into_contact = $1 and undone_at is null order by merged_at desc limit 1 for update`,
         [id],
       );
@@ -112,6 +112,23 @@ export class ContactsService {
       await q.query('update contacts set merged_into = null, is_blocked = is_blocked or $2 where id = $1', [m.from_contact, blockedSince]);
       await q.query('update contact_identities set contact_id = $2 where contact_id = $1 and channel = any($3)', [id, m.from_contact, m.channels]);
       await q.query('update conversations set contact_id = $2 where contact_id = $1 and channel = any($3)', [id, m.from_contact, m.channels]);
+      // Lo que nació en su conversación mientras estaban unidas se va con ella, y también una baja o un permiso.
+      await q.query(
+        `update opportunities set contact_id = $2 where contact_id = $1 and conversation_id in (select id from conversations where contact_id = $2)`,
+        [id, m.from_contact],
+      );
+      for (const table of ['tasks', 'sales']) {
+        await q.query(
+          `update ${table} t set contact_id = $2 from opportunities o where o.id = t.opportunity_id and o.contact_id = $2 and t.contact_id = $1`,
+          [id, m.from_contact],
+        );
+      }
+      await q.query(
+        `insert into consents (contact_id, channel, granted, source, evidence, recorded_by, at)
+         select $2, channel, granted, source, evidence, recorded_by, at from consents
+          where contact_id = $1 and channel = any($3) and at > $4 order by id`,
+        [id, m.from_contact, m.channels, m.merged_at],
+      );
       await q.query('delete from contact_labels where contact_id = $1 and label_id = any($2)', [
         id,
         m.after.labels.filter((l) => !m.before.labels.includes(l)),
@@ -178,7 +195,7 @@ export class ContactsService {
     });
   }
 
-  private async find(q: Queryable, viewer: User, id: string): Promise<Contact> {
+  async find(q: Queryable, viewer: User, id: string): Promise<Contact> {
     const { rows } = await q.query<{ contact: Contact }>(`select ${CONTACT_JSON} contact ${FROM} and k.id = $3`, [...viewerParams(viewer), id]);
     if (!rows[0]) throw new NotFoundException('Contacto no encontrado o asignado a otra persona');
     return rows[0].contact;

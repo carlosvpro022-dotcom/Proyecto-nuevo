@@ -3,11 +3,17 @@
 import { CHANNELS, type Contact, type Label } from '@nexus/contracts';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
+import { OpportunityLinks } from '@/components/crm/oportunidad';
+import { SaleForm } from '@/components/crm/venta';
 import { Button, ChannelChip, Failure, Input, Textarea } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
+import { useUser } from '@/lib/user';
+import { Consents, PersonalData } from './datos';
 
 export function ContactCard({ contact: c, onChange }: { contact: Contact; onChange: () => void }) {
   const { data: labels } = useResource<Label[]>('/labels');
+  const owner = useUser().role === 'propietario';
+  const [selling, setSelling] = useState(false);
   const { busy, error, run } = useAction();
   const [saved, setSaved] = useState(false);
   const patch = (body: object) =>
@@ -75,6 +81,17 @@ export function ContactCard({ contact: c, onChange }: { contact: Contact; onChan
           </label>
         ))}
       </fieldset>
+      <Consents contact={c} onChange={onChange} />
+      <section aria-label="Ventas" className="space-y-3 text-sm">
+        <h3 className="font-medium text-slate-700">Ventas</h3>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <OpportunityLinks contactId={c.id} from={{ contactId: c.id }} />
+          <button type="button" aria-expanded={selling} className="text-marca underline" onClick={() => setSelling(!selling)}>
+            {selling ? 'No registrar venta' : 'Registrar venta'}
+          </button>
+        </div>
+        {selling && <SaleForm link={{ contactId: c.id }} onDone={() => setSelling(false)} />}
+      </section>
       <Merge contact={c} onChange={onChange} />
       <Failure>{error}</Failure>
       <Button
@@ -89,6 +106,7 @@ export function ContactCard({ contact: c, onChange }: { contact: Contact; onChan
       <p className="text-xs text-slate-600">
         Bloquear impide que el equipo le escriba. Sus mensajes se siguen recibiendo.
       </p>
+      {owner && <PersonalData contact={c} onChange={onChange} />}
     </div>
   );
 }

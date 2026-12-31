@@ -43,8 +43,8 @@ Cada módulo es dueño de sus tablas; los demás lo usan por su interfaz públic
 | Módulo | Departamento (D4) | Responsabilidad |
 |---|---|---|
 | `dashboard` | Dashboard general | Indicadores y pendientes. Solo lectura |
-| `conversations` | Atención y conversaciones | Bandeja única de WhatsApp y Messenger, asignación, ventanas |
-| `crm` | CRM y ventas | Contactos, oportunidades, tareas, ventas, consentimientos |
+| `conversations` | Atención y conversaciones | Contactos y bandeja única de WhatsApp y Messenger, asignación, ventanas |
+| `crm` | CRM y ventas | Embudo, oportunidades, tareas, productos, ventas, permisos, importación y datos personales |
 | `marketing` | Marketing y publicidad | Públicos, estrategia, creatividades, publicaciones, campañas, analítica, atribución |
 | `ai` | Inteligencia artificial | Tareas de Claude, instrucciones versionadas, conocimiento, gasto |
 | `settings` | Configuración y seguridad | Usuarios, roles, perfil del negocio, límites, parada de emergencia |
@@ -219,7 +219,7 @@ esos anuncios. Debe indicarse antes de la fase 7.
 | Archivos | Almacén privado, servido por la API con los permisos de la conversación. Solo se muestran los tipos de foto, vídeo y audio de una lista cerrada; el resto se descarga (corrige A-04) |
 | Credencial de Meta | Solo en el worker. La API y la web no la conocen |
 | Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |
-| Datos personales | Consentimiento, baja inmediata, exportación, borrado y plazos de conservación. La norma aplicable depende del país |
+| Datos personales | Una plantilla comercial exige permiso anotado, y una baja la frena aunque ya esté en cola: lo impone la base de datos. Solo el propietario exporta o borra a una persona. Faltan los plazos de conservación. La norma aplicable (Colombia) debe revisarla un abogado |
 | Copias | Diarias, con una restauración ensayada antes de publicar |
 | Vigilancia | Errores, colas atascadas, caducidad de credenciales y versión de Meta |
 | Entornos | Local, pruebas y producción. Pruebas no puede escribir a clientes reales |

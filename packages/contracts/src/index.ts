@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export * from './conversations.js';
 export * from './page.js';
+export * from './crm.js';
 
 // ─── Personas ───────────────────────────────────────────────────────────────
 

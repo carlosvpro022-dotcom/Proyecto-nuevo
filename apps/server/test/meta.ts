@@ -20,6 +20,7 @@ const TEMPLATES = [
     name: 'bienvenida', language: 'es', status: 'APPROVED', category: 'UTILITY',
     components: [{ type: 'BODY', text: 'Hola {{1}}, tu pedido {{2}} está listo.' }, { type: 'FOOTER', text: 'Gracias' }],
   },
+  { name: 'oferta', language: 'es', status: 'APPROVED', category: 'MARKETING', components: [{ type: 'BODY', text: 'Esta semana, 20 % menos' }] },
   { name: 'rechazada', language: 'es', status: 'REJECTED', category: 'MARKETING', components: [{ type: 'BODY', text: 'No' }] },
   {
     name: 'con_foto', language: 'es', status: 'APPROVED', category: 'MARKETING',
@@ -112,10 +113,10 @@ export class FakeMeta {
 }
 
 /** Manda un aviso firmado a la API. */
-export function webhook(apiUrl: string, value: object, opts: { secret?: string } = {}): Promise<number> {
+export function webhook(apiUrl: string, value: object, opts: { secret?: string; field?: string } = {}): Promise<number> {
   return post(`${apiUrl}/api/webhooks/whatsapp`, opts.secret, {
     object: 'whatsapp_business_account',
-    entry: [{ id: '222', changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: '111' }, ...value } }] }],
+    entry: [{ id: '222', changes: [{ field: opts.field ?? 'messages', value: { messaging_product: 'whatsapp', metadata: { phone_number_id: '111' }, ...value } }] }],
   });
 }
 

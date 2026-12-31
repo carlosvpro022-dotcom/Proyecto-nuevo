@@ -5,6 +5,7 @@ import { Db } from '../../common/db.js';
 import { ExecutionService } from '../approvals/execution.service.js';
 import { InboundService } from '../conversations/inbound.service.js';
 import { DownloadService } from '../files/download.service.js';
+import { EraseService } from '../files/erase.service.js';
 import { LibrarySync } from '../meta/library.sync.js';
 import { ProfileService } from '../meta/profile.service.js';
 import { PageSync } from '../page/page.sync.js';
@@ -44,6 +45,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     @Inject(ExecutionService) private readonly executions: ExecutionService,
     @Inject(InboundService) inbound: InboundService,
     @Inject(DownloadService) downloads: DownloadService,
+    @Inject(EraseService) erasures: EraseService,
     @Inject(LibrarySync) private readonly library: LibrarySync,
     @Inject(PageSync) private readonly page: PageSync,
     @Inject(ProfileService) profiles: ProfileService,
@@ -54,6 +56,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
       // De uno en uno: conserva el orden de llegada.
       [QUEUES.webhooks]: { concurrency: 1, run: (id) => inbound.process(id) },
       [QUEUES.files]: { concurrency: 2, run: (id) => downloads.run(id), giveUp: (id) => downloads.giveUp(id) },
+      [QUEUES.erasures]: { concurrency: 1, run: (id) => erasures.run(id) },
       [QUEUES.profiles]: { concurrency: 2, run: (id) => profiles.run(id) },
       [QUEUES.library]: { concurrency: 1, run: () => this.readMeta() },
     };

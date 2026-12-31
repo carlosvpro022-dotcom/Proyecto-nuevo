@@ -27,7 +27,7 @@ const SELECT = `
          (select count(*) from action_proposals p where p.conversation_id = c.id and p.state = 'pending' and p.expires_at > now()) "pendingDrafts"
     from conversations c
     cross join system_flags f
-    join contacts k on k.id = c.contact_id and k.merged_into is null
+    join contacts k on k.id = c.contact_id and k.merged_into is null and k.erased_at is null
     ${PHONE_JOIN}
     left join users u on u.id = c.assigned_to
     left join lateral (
@@ -269,7 +269,7 @@ export class ConversationsService {
         if (fields.unsupported) throw new BadRequestException(fields.unsupported);
         if (m.header.length !== fields.header || m.body.length !== fields.body) throw new BadRequestException('Rellena todas las variables');
         return {
-          type: 'template', name: m.name, language: m.language, header: m.header, body: m.body, preview: renderTemplate(t, m.header, m.body),
+          type: 'template', name: m.name, language: m.language, category: t.category, header: m.header, body: m.body, preview: renderTemplate(t, m.header, m.body),
         };
       }
       case 'file': {
@@ -310,7 +310,7 @@ export class ConversationsService {
   private async lock(q: Queryable, viewer: User, id: string) {
     const { rows } = await q.query<{ contact_id: string; channel: Channel; assigned_to: string | null; unread_count: number; is_blocked: boolean }>(
       `select c.contact_id, c.channel, c.assigned_to, c.unread_count, k.is_blocked
-         from conversations c join contacts k on k.id = c.contact_id and k.merged_into is null
+         from conversations c join contacts k on k.id = c.contact_id and k.merged_into is null and k.erased_at is null
         where ${VISIBLE} and c.id = $3 for update of c`,
       [...viewerParams(viewer), id],
     );

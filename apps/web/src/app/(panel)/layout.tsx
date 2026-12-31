@@ -4,6 +4,7 @@ import type { EmergencyStop, Me, User } from '@nexus/contracts';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { OverdueBanner } from '@/components/crm/tareas';
 import { Failure } from '@/components/ui';
 import { api, ApiError, messageOf, useResource } from '@/lib/api';
 import { UserContext } from '@/lib/user';
@@ -12,7 +13,7 @@ import { UserContext } from '@/lib/user';
 const DEPARTMENTS: Array<{ name: string; href?: string; phase?: number; staff?: boolean }> = [
   { name: 'Dashboard general', phase: 8 },
   { name: 'Atención y conversaciones', href: '/atencion' },
-  { name: 'CRM y ventas', phase: 5 },
+  { name: 'CRM y ventas', href: '/crm' },
   { name: 'Marketing y publicidad', href: '/marketing', staff: true },
   { name: 'Inteligencia artificial', phase: 6 },
   { name: 'Configuración y seguridad', href: '/configuracion' },
@@ -39,6 +40,7 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
         <Sidebar user={me.user} />
         <div className={`min-w-0 ${wide ? 'flex min-h-0 flex-1 flex-col lg:h-dvh' : ''}`}>
           <StopBanner />
+          <OverdueBanner />
           <main className={wide ? 'min-h-0 flex-1' : 'mx-auto max-w-5xl p-4 sm:p-6'}>{children}</main>
         </div>
       </div>
