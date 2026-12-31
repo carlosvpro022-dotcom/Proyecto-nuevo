@@ -40,6 +40,7 @@ const aviso = async (t, s = 60) => { for (let i = 0; i < s * 10; i += 1) { const
 const mandar = (o) => new Promise((bien, mal) => { const t = setTimeout(() => mal(new Error('el dedo no contesta a ' + o)), 90_000); hecho = (d) => { clearTimeout(t); bien(d); }; orden = o; });
 const dedo = spawn('xcodebuild', ['test-without-building', '-project', 'Dedo.xcodeproj', '-scheme', 'Dedo', '-destination', `id=${UDID}`, '-derivedDataPath', 'dd'], { cwd: join(RAIZ, 'ui'), stdio: ['ignore', 'pipe', 'pipe'] });
 for (const f of [dedo.stdout, dedo.stderr]) f.on('data', (d) => { for (const l of String(d).split('\n')) if (/error|failed|Failing/i.test(l)) console.log('DEDO', l.slice(0, 300)); });
+const abrir = async (u) => { for (let i = 0; i < 5; i += 1) { try { return execFileSync('xcrun', ['simctl', 'openurl', UDID, u], { stdio: 'pipe' }); } catch { console.log('Safari no abre todavia'); await esperar(5000); } } throw new Error('Safari no abre'); };
 let dx = 0; let dy = 0;
 const tocarEn = (x, y) => mandar(`tocar ${Math.round(x)} ${Math.round(y)}`);
 const ver = async (n, ms = 1500) => { await esperar(ms); const t = await mandar('teclado'); const { sitios, pistas, apuntes, ...e } = ultimo; console.log(`--- ${n}: ${t}\n`, JSON.stringify(e), '\n', JSON.stringify(pistas), '\n', JSON.stringify(apuntes)); };
@@ -48,14 +49,14 @@ try {
   await aviso('{');
   host.stdin.write('emparejar desatendido\n');
   const enlace = `http://127.0.0.1:8088/${new URL(await aviso('ENLACE')).hash}`;
-  execFileSync('xcrun', ['simctl', 'openurl', UDID, 'http://127.0.0.1:8088/']);
+  await abrir('http://127.0.0.1:8088/');
   for (let i = 0; i < 60 && !ultimo.hora; i += 1) await esperar(1000);
   await ver('abierta');
   // Un toque para saber donde empieza la pagina en la pantalla.
   await tocarEn(200, 500); await esperar(1000);
   if (ultimo.toque) { dx = 200 - ultimo.toque.x; dy = 500 - ultimo.toque.y; }
   console.log('desplazamiento', dx, dy);
-  execFileSync('xcrun', ['simctl', 'openurl', UDID, enlace]);
+  await abrir(enlace);
   host.stdin.write(`autorizar ${(await aviso('PIDE')).split(' ')[1]}\n`);
   for (let i = 0; i < 40 && !ultimo.viva; i += 1) await esperar(500);
   await ver('viendo', 3000);

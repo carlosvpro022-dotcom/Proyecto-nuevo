@@ -29,4 +29,4 @@ jobs:
           (cd apps/web-client && npm ci --no-audit --no-fund && npm run build)
           cargo build -p nexus-windows-host --example host_de_pruebas
       - name: Probar
-        run: xcrun simctl bootstatus $UDID -b; mkdir -p cap; node scripts/sonda-safari.mjs || true
+        run: xcrun simctl bootstatus $UDID -b; sleep 20; mkdir -p cap; node scripts/sonda-safari.mjs || true
