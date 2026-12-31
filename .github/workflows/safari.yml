@@ -4,14 +4,15 @@ permissions: { contents: read }
 concurrency: { group: "${{ github.sha }}", cancel-in-progress: true }
 jobs:
   iphone:
-    runs-on: macos-15
+    runs-on: ${{ matrix.mac }}
+    strategy: { fail-fast: false, matrix: { mac: [macos-15, macos-26, macos-14] } }
     timeout-minutes: 40
     env: { CARGO_PROFILE_DEV_DEBUG: 0 }
     defaults: { run: { working-directory: nexus-remote } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
-        with: { path: "~/.cargo/registry\nnexus-remote/target", key: "mac-${{ hashFiles('nexus-remote/Cargo.lock') }}-${{ github.sha }}", restore-keys: "mac-" }
+        with: { path: "~/.cargo/registry\nnexus-remote/target", key: "mac-${{ matrix.mac }}-${{ hashFiles('nexus-remote/Cargo.lock') }}-${{ github.sha }}", restore-keys: "mac-" }
       - name: Dedo
         run: |
           which xcodegen || brew install xcodegen
