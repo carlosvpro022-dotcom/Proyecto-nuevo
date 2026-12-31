@@ -36,7 +36,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use nexus_core::protocol::control::{ControlResponse, HostEvent, TransferState};
+use nexus_core::protocol::control::{ControlResponse, DirEntry, HostEvent, TransferState};
 use nexus_core::{Timestamp, TransferId};
 use nexus_file_transfer::error::{FileError, FileResult};
 use nexus_file_transfer::{
@@ -142,6 +142,9 @@ impl FileService {
     /// Lo que devuelva la politica de acceso, o
     /// [`FileError::WrongKind`] si la ruta no es un directorio.
     pub fn list(&self, path: &str, offset: u64) -> FileResult<ControlResponse> {
+        if path.is_empty() {
+            return Ok(self.list_roots());
+        }
         let resolved = self.policy.resolve(Path::new(path), Access::Read)?;
         // El listado ensena solo lo que de verdad se puede abrir. Un acceso
         // directo que apunte fuera de las carpetas compartidas no aparece: si
@@ -159,6 +162,60 @@ impl FileService {
             total_entries: listing.total_entries,
             scan_truncated: listing.scan_truncated,
         })
+    }
+
+    /// Las carpetas compartidas, con el nombre que les puso su dueno.
+    ///
+    /// Sin esto, quien se conecta tendria que saberse las rutas de memoria. Una que ya
+    /// no existe no sale.
+    fn list_roots(&self) -> ControlResponse {
+        let entries: Vec<_> = self
+            .policy
+            .roots()
+            .iter()
+            .filter(|root| root.path.is_dir())
+            .map(|root| DirEntry {
+                name: root.label.clone(),
+                is_dir: true,
+                size_bytes: 0,
+                modified_at: None,
+                hidden: false,
+                path: Some(root.path.to_string_lossy().into_owned()),
+            })
+            .collect();
+        ControlResponse::DirListing {
+            path: String::new(),
+            offset: 0,
+            total_entries: entries.len() as u64,
+            entries,
+            scan_truncated: false,
+        }
+    }
+
+    /// Pone en vigor otras carpetas, y corta lo que estuviera saliendo o entrando de
+    /// las que ya no estan.
+    pub fn set_policy(&mut self, policy: AccessPolicy, now: Timestamp) -> Vec<HostEvent> {
+        self.policy = policy;
+        let fuera = self
+            .tracker
+            .active()
+            .into_iter()
+            .filter(|transfer| {
+                let access = match transfer.direction {
+                    Direction::Download => Access::Read,
+                    Direction::Upload => Access::Write,
+                };
+                self.policy.resolve(&transfer.path, access).is_err()
+            })
+            .map(|transfer| transfer.id)
+            .collect();
+        self.cancel_each(fuera, now)
+    }
+
+    /// Las carpetas en vigor.
+    #[must_use]
+    pub const fn policy(&self) -> &AccessPolicy {
+        &self.policy
     }
 
     /// Abre una descarga y la deja lista para enviarse.
@@ -609,6 +666,56 @@ mod tests {
             service
                 .start_upload(&ruta(&temp.path().join("b.txt")), 1, NOW)
                 .unwrap_err(),
+            FileError::OutsideRoots
+        );
+    }
+
+    #[test]
+    fn an_empty_path_lists_the_shared_folders_by_their_name() {
+        let mut f = fixture();
+        let ControlResponse::DirListing { entries, .. } = f.service.list("", 0).expect("lista")
+        else {
+            panic!("se esperaba un listado");
+        };
+        let nombres: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(nombres, ["Documentos", "Intercambio"]);
+        // Con la ruta que se da se puede entrar.
+        let dentro = entries[0].path.as_deref().expect("lleva su ruta");
+        assert!(f.service.list(dentro, 0).is_ok());
+
+        std::fs::remove_dir_all(&f.lectura).expect("se borra");
+        let vacio = f.service.set_policy(AccessPolicy::empty(), NOW);
+        assert!(vacio.is_empty());
+        let ControlResponse::DirListing { entries, .. } = f.service.list("", 0).expect("lista")
+        else {
+            panic!("se esperaba un listado");
+        };
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_stops_being_shared_cuts_what_was_coming_out_of_it() {
+        let mut f = fixture();
+        std::fs::write(f.escritura.join("otro.txt"), b"sigue").expect("crea");
+        let informe = ruta(&f.lectura.join("informe.txt"));
+        let (_, cortada) = f.service.start_download(&informe, NOW).expect("empieza");
+        let (_, sigue) = f
+            .service
+            .start_download(&ruta(&f.escritura.join("otro.txt")), NOW)
+            .expect("empieza");
+
+        let queda = AccessPolicy::new(vec![SharedRoot::read_only("Intercambio", &f.escritura)]);
+        let avisos = f.service.set_policy(queda, NOW);
+
+        assert!(matches!(
+            avisos.as_slice(),
+            [HostEvent::TransferProgress { transfer_id, state: TransferState::Cancelled, .. }]
+                if *transfer_id == cortada.transfer_id
+        ));
+        assert!(cortada.cancelled.load(Ordering::Relaxed));
+        assert!(!sigue.cancelled.load(Ordering::Relaxed));
+        assert_eq!(
+            f.service.start_download(&informe, NOW).unwrap_err(),
             FileError::OutsideRoots
         );
     }

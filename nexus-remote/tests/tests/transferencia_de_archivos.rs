@@ -106,6 +106,8 @@ struct Recogido {
     rechazos: Vec<(String, String)>,
     /// Bytes de la descarga, en el orden en que llegaron.
     descargado: Vec<u8>,
+    /// Trozos en los que llego.
+    trozos: u32,
     /// Resumen y numero de trozos que anuncio el host al cerrar.
     cierre: Option<(u32, [u8; 32])>,
     /// Transferencias que el host declaro terminadas, con su estado.
@@ -374,7 +376,11 @@ async fn atender_archivo(
 ) -> Option<Paso> {
     let marco = Frame::parse(data).expect("el host envia marcos validos");
     match marco {
-        Frame::Data { payload, .. } => {
+        Frame::Data {
+            sequence, payload, ..
+        } => {
+            assert_eq!(sequence, recogido.trozos, "los trozos llegan en orden");
+            recogido.trozos += 1;
             recogido.descargado.extend_from_slice(&payload);
             None
         }
@@ -471,8 +477,9 @@ async fn un_archivo_va_y_vuelve_por_el_canal_cifrado() {
         // --- 1. El listado ---
         let (total, entradas) = recogido.listado.expect("deberia llegar el listado");
         assert_eq!(total, 3, "dos archivos y una subcarpeta");
+        let nombres: Vec<_> = entradas.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(
-            entradas.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            nombres,
             ["subcarpeta", "informe.bin", "notas.txt"],
             "las carpetas van primero y luego los nombres ordenados"
         );
@@ -482,7 +489,6 @@ async fn un_archivo_va_y_vuelve_por_el_canal_cifrado() {
             .expect("esta en el listado");
         assert_eq!(informe.size_bytes, carpetas.contenido.len() as u64);
         assert!(!informe.is_dir);
-
         // --- 2. Lo que no se puede ver ---
         assert!(
             recogido
@@ -505,8 +511,10 @@ async fn un_archivo_va_y_vuelve_por_el_canal_cifrado() {
         );
 
         let (trozos, digest) = recogido.cierre.expect("deberia llegar el marco de fin");
-        let esperados = carpetas.contenido.len().div_ceil(CHUNK_SIZE_BYTES) as u32;
-        assert_eq!(trozos, esperados, "el host declara los trozos que mando");
+        assert_eq!(
+            trozos, recogido.trozos,
+            "el host declara los trozos que mando"
+        );
         let calculado: [u8; 32] = Sha256::digest(&recogido.descargado).into();
         assert_eq!(
             digest, calculado,

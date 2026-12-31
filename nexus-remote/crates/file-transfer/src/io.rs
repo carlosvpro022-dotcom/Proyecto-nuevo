@@ -124,6 +124,15 @@ impl ChunkReader {
     ///
     /// [`FileError::Io`] si la lectura falla.
     pub fn next_frame(&mut self) -> FileResult<Option<Frame>> {
+        self.next_frame_up_to(CHUNK_SIZE_BYTES)
+    }
+
+    /// Como [`Self::next_frame`], con un trozo de como mucho `limit` bytes.
+    ///
+    /// # Errors
+    ///
+    /// Los mismos.
+    pub fn next_frame_up_to(&mut self, limit: usize) -> FileResult<Option<Frame>> {
         if self.closed {
             return Ok(None);
         }
@@ -135,7 +144,7 @@ impl ChunkReader {
 
         let wanted = usize::try_from(remaining.min(CHUNK_SIZE_BYTES as u64))
             .unwrap_or(CHUNK_SIZE_BYTES)
-            .min(CHUNK_SIZE_BYTES);
+            .min(limit.max(1));
         let mut buffer = vec![0_u8; wanted];
         let read = self.fill(&mut buffer)?;
 

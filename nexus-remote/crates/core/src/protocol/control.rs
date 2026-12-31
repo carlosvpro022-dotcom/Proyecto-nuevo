@@ -73,6 +73,10 @@ pub struct DirEntry {
     /// Si el host lo considera oculto.
     #[serde(default)]
     pub hidden: bool,
+    /// Ruta completa, solo en las carpetas compartidas: su nombre es el que eligio su
+    /// dueno y no dice donde estan. Lo de dentro se pide con la ruta de la carpeta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Estado de una transferencia en curso.
@@ -171,7 +175,8 @@ pub enum ControlRequest {
     /// inalcanzable. Quien pregunta avanza con `offset` hasta que la respuesta
     /// diga que no queda mas.
     ListDir {
-        /// Ruta absoluta dentro de las raices permitidas.
+        /// Ruta absoluta dentro de las raices permitidas. Vacia, pide las propias
+        /// carpetas compartidas.
         path: String,
         /// Entradas a saltar, dentro del orden completo de la carpeta.
         #[serde(default)]
@@ -706,6 +711,7 @@ mod tests {
                         size_bytes: 0,
                         modified_at: Some(Timestamp(1)),
                         hidden: false,
+                        path: None,
                     }],
                     offset: 0,
                     total_entries: 1,

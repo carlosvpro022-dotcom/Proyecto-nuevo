@@ -55,6 +55,7 @@ use tokio::task::JoinSet;
 use crate::adapt::Adaptation;
 use crate::admission::{self, Decision};
 use crate::confirmation::SharedConfirmations;
+use crate::courier::Courier;
 use crate::cut::SessionCut;
 use crate::door::{ANSWER_TIMEOUT, Caller, SessionDoor};
 use crate::files::{Download, TransferOutcome, TransferReport};
@@ -116,6 +117,13 @@ pub trait DeviceLookup: Send + Sync {
     /// `None` es no decirselo: pasan todas las peticiones, y aqui se decide
     /// igual que siempre.
     fn guests(&self) -> Option<GuestList> {
+        None
+    }
+
+    /// Las carpetas que se comparten ahora mismo.
+    ///
+    /// `None` es que este registro no lo sabe, y valen las de [`RuntimeConfig`].
+    fn shared_roots(&self) -> Option<Vec<SharedRoot>> {
         None
     }
 }
@@ -994,6 +1002,7 @@ impl HostRuntime {
                         }
                         Err(motivo) => return Ok(motivo),
                     }
+                    self.cambiar_carpetas(peer, handler.as_mut()).await;
                 }
                 Some(respuesta) = self.pairings.join_next() => {
                     answer_pairing(sig, respuesta).await;
@@ -1066,7 +1075,7 @@ impl HostRuntime {
                 .unwrap_or_else(|| self.config.monitors.clone()),
             self.injectors.create(),
         )
-        .with_shared_folders(AccessPolicy::new(self.config.shared_roots.clone()))
+        .with_shared_folders(self.carpetas())
         .with_confirmations(self.confirmations.clone())
         .with_clipboard((self.clipboards)());
 
@@ -1078,6 +1087,28 @@ impl HostRuntime {
         .await;
 
         Ok(Some(handler))
+    }
+
+    /// Lo que se comparte ahora mismo.
+    fn carpetas(&self) -> AccessPolicy {
+        AccessPolicy::new(
+            self.lookup
+                .shared_roots()
+                .unwrap_or_else(|| self.config.shared_roots.clone()),
+        )
+    }
+
+    /// Pone en vigor otras carpetas compartidas en la sesion en curso.
+    async fn cambiar_carpetas(&self, peer: &PeerSession, handler: Option<&mut SessionHandler>) {
+        let Some(handler) = handler else { return };
+        match handler.set_shared_folders(self.carpetas()) {
+            Ok(avisos) => {
+                for aviso in avisos {
+                    responder(peer, &aviso).await;
+                }
+            }
+            Err(error) => tracing::error!(%error, "no se pudo avisar de lo que se corto"),
+        }
     }
 
     /// Pone en vigor otros permisos en la sesion en curso y lo cuenta.
@@ -1868,15 +1899,40 @@ fn arrancar_descargas(
     }
 }
 
-/// Envia un archivo por el canal de archivos, trozo a trozo.
+/// Por debajo de esto no merece la pena otro trozo: ver [`leer_tanda`].
+const TROZO_MINIMO: usize = 4 * 1024;
+
+/// Lee del disco los trozos de una tanda, ya listos para enviar.
+///
+/// El ultimo nunca es minusculo, porque de uno asi no se sabe cuando llega.
+/// Devuelve tambien los bytes del archivo que llevan y si es el final.
+fn leer_tanda(
+    lector: &mut nexus_file_transfer::ChunkReader,
+    bytes: usize,
+) -> nexus_file_transfer::FileResult<(Vec<Vec<u8>>, usize, bool)> {
+    let mut trozos = Vec::new();
+    let mut leidos = 0;
+    while bytes.saturating_sub(leidos) >= TROZO_MINIMO {
+        let Some(marco) = lector.next_frame_up_to(bytes - leidos)? else {
+            return Ok((trozos, leidos, true));
+        };
+        trozos.push(marco.encode());
+        match marco {
+            Frame::Data { payload, .. } => leidos += payload.len(),
+            Frame::End { .. } | Frame::Abort { .. } => return Ok((trozos, leidos, true)),
+        }
+    }
+    Ok((trozos, leidos, false))
+}
+
+/// Envia un archivo por el canal de archivos, tanda a tanda.
 ///
 /// Corre en su propia tarea por una razon concreta: enviar dos gigabytes desde
 /// el bucle que atiende el raton dejaria el raton congelado hasta terminar.
 ///
-/// La velocidad la marca la red, no este bucle. `PeerSender::send` espera
-/// cuando el canal tiene demasiados bytes pendientes de salir, asi que leer del
-/// disco avanza al ritmo al que la red es capaz de vaciar: la memoria que usa
-/// una descarga no depende del tamano del archivo.
+/// Cada tanda espera a que haya llegado la anterior, y su tamano lo decide
+/// [`Courier`] para que la imagen no se pare. Por eso la memoria que usa una
+/// descarga tampoco depende del tamano del archivo.
 async fn enviar_archivo(
     descarga: Download,
     envia: PeerSender,
@@ -1890,89 +1946,39 @@ async fn enviar_archivo(
     } = descarga;
     let mut lector = reader;
     let mut enviados = 0_u64;
+    let mut ritmo = Courier::default();
 
-    loop {
+    let como = loop {
         if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = reportes
-                .send(TransferReport {
-                    transfer_id,
-                    sent_bytes: enviados,
-                    outcome: Some(TransferOutcome::Cancelled),
-                })
-                .await;
-            return;
+            break TransferOutcome::Cancelled;
         }
 
         // Leer del disco bloquea el hilo. En un ejecutor asincrono eso frena
         // todo lo demas que ese hilo tuviera entre manos, asi que la lectura se
         // hace en el grupo de hilos que existe para eso. El lector va y vuelve
         // porque no se puede prestar a otro hilo.
-        let resultado = tokio::task::spawn_blocking(move || {
-            let siguiente = lector.next_frame();
-            (siguiente, lector)
+        let bytes = ritmo.next_burst(Instant::now());
+        let leido = tokio::task::spawn_blocking(move || {
+            let tanda = leer_tanda(&mut lector, bytes);
+            (tanda, lector)
         })
         .await;
-
-        let (siguiente, devuelto) = match resultado {
-            Ok(par) => par,
-            Err(error) => {
-                let _ = reportes
-                    .send(TransferReport {
-                        transfer_id,
-                        sent_bytes: enviados,
-                        outcome: Some(TransferOutcome::Failed(error.to_string())),
-                    })
-                    .await;
-                return;
+        let (trozos, bytes, final_) = match leido {
+            Ok((Ok(tanda), devuelto)) => {
+                lector = devuelto;
+                tanda
             }
-        };
-        lector = devuelto;
-
-        let marco = match siguiente {
-            Ok(Some(marco)) => marco,
-            // El marco de fin ya salio en la vuelta anterior, junto con su
-            // informe: aqui no queda nada que decir.
-            Ok(None) => return,
-            Err(error) => {
-                let _ = reportes
-                    .send(TransferReport {
-                        transfer_id,
-                        sent_bytes: enviados,
-                        outcome: Some(TransferOutcome::Failed(error.to_string())),
-                    })
-                    .await;
-                return;
-            }
+            Ok((Err(error), _)) => break TransferOutcome::Failed(error.to_string()),
+            Err(error) => break TransferOutcome::Failed(error.to_string()),
         };
 
-        let (es_final, bytes) = match &marco {
-            Frame::Data { payload, .. } => (false, payload.len() as u64),
-            Frame::End { .. } | Frame::Abort { .. } => (true, 0),
-        };
-
-        if let Err(error) = envia.send(FILES_CHANNEL, &marco.encode()).await {
-            let _ = reportes
-                .send(TransferReport {
-                    transfer_id,
-                    sent_bytes: enviados,
-                    outcome: Some(TransferOutcome::Failed(error.to_string())),
-                })
-                .await;
-            return;
+        let empieza = Instant::now();
+        if let Err(error) = envia.deliver(&trozos).await {
+            break TransferOutcome::Failed(error.to_string());
         }
-        enviados = enviados.saturating_add(bytes);
-
-        if es_final {
-            // El final si espera sitio en la cola: perderlo dejaria la
-            // transferencia marcada como activa para siempre.
-            let _ = reportes
-                .send(TransferReport {
-                    transfer_id,
-                    sent_bytes: enviados,
-                    outcome: Some(TransferOutcome::Completed),
-                })
-                .await;
-            return;
+        enviados = enviados.saturating_add(bytes as u64);
+        if final_ {
+            break TransferOutcome::Completed;
         }
 
         // El progreso intermedio no espera: si la cola esta llena, mas vale
@@ -1983,7 +1989,19 @@ async fn enviar_archivo(
             sent_bytes: enviados,
             outcome: None,
         });
-    }
+        let pausa = ritmo.delivered(Instant::now(), bytes, empieza.elapsed());
+        tokio::time::sleep(pausa).await;
+    };
+
+    // El final si espera sitio en la cola: perderlo dejaria la transferencia
+    // marcada como activa para siempre.
+    let _ = reportes
+        .send(TransferReport {
+            transfer_id,
+            sent_bytes: enviados,
+            outcome: Some(como),
+        })
+        .await;
 }
 
 fn recuento(handler: Option<&SessionHandler>) -> (u64, u64) {

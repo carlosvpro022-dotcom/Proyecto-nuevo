@@ -21,6 +21,7 @@
 //! aceptar / rechazar     contesta a la sesion que este llamando
 //! cortar                 corta la sesion en curso
 //! revocar                retira la autorizacion a todos los dispositivos
+//! compartir <json>       comparte estas carpetas: `[["Nombre", "/ruta"], ...]`
 //! copiar <json>          deja ese texto en el portapapeles; `null` lo vacia
 //! solo-ver-y-tocar       les quita los demas permisos
 //! quieta / mover         para el texto en movimiento, o lo deja seguir
@@ -44,6 +45,7 @@ use nexus_clipboard::{Clipboard, ClipboardError, ClipboardResult, check_text};
 use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
 use nexus_core::{DeviceId, Permission, PermissionSet, SessionId, Timestamp};
+use nexus_file_transfer::SharedRoot;
 use nexus_input::{InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
@@ -332,6 +334,17 @@ fn atender_ordenes(
             }
             ("pantallas", cuales) => {
                 *PANTALLAS.lock().unwrap_or_else(PoisonError::into_inner) = pantallas(cuales);
+            }
+            ("compartir", carpetas) => {
+                let carpetas: Vec<(String, String)> =
+                    serde_json::from_str(carpetas).unwrap_or_default();
+                let carpetas: Vec<_> = carpetas
+                    .into_iter()
+                    .map(|(nombre, ruta)| SharedRoot::read_only(nombre, ruta))
+                    .collect();
+                if let Err(error) = host.set_shared_roots(&carpetas) {
+                    eprintln!("[ordenes] {error}");
+                }
             }
             ("copiar", texto) => match serde_json::from_str(texto) {
                 Ok(texto) => *COPIADO.lock().unwrap_or_else(PoisonError::into_inner) = texto,

@@ -38,9 +38,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bytes::BytesMut;
+use futures_util::FutureExt;
 use nexus_security::DtlsFingerprint;
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, Notify, mpsc};
 
 use rtc::interceptor::{CongestionControlBuilder, Slot, TwccSenderBuilder};
 use rtc::media::Sample;
@@ -114,6 +115,12 @@ const VIDEO_FMTP: &str = "level-asymmetry-allowed=1;packetization-mode=1;profile
 
 /// Tipo de carga que corresponde a esos parametros.
 const VIDEO_PAYLOAD_TYPE: u8 = 125;
+
+/// Bytes sin confirmar con los que una tanda se da por llegada: dos paquetes.
+const DRAINED_BYTES: u32 = 2_400;
+
+/// Lo que se espera a saber de una tanda.
+const DRAINED_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Tope de bytes que un canal puede tener pendientes de salir.
 ///
@@ -352,7 +359,14 @@ pub enum PeerEvent {
     },
 }
 
-type ChannelMap = Arc<Mutex<HashMap<String, Arc<dyn DataChannel>>>>;
+type ChannelMap = Arc<Mutex<HashMap<String, Registered>>>;
+
+/// Un canal abierto.
+struct Registered {
+    channel: Arc<dyn DataChannel>,
+    /// Avisa cuando lo enviado ya ha llegado.
+    drained: Arc<Notify>,
+}
 
 /// La pista de la pantalla que se recibe, en el extremo que mira.
 type RemoteScreen = Arc<Mutex<Option<Arc<dyn TrackRemote>>>>;
@@ -567,10 +581,23 @@ async fn register_channel(
         }
     };
 
-    channels
-        .lock()
-        .await
-        .insert(label.clone(), Arc::clone(&channel));
+    // Solo importa con los archivos. Si no se puede pedir, no se avisa y quien espera
+    // se cansa: van mas despacio, pero llegan.
+    if label == FILES_CHANNEL
+        && let Err(error) = channel
+            .set_buffered_amount_low_threshold(DRAINED_BYTES)
+            .await
+    {
+        tracing::warn!("no se sabra cuando llegan los archivos: {error}");
+    }
+    let drained = Arc::new(Notify::new());
+    channels.lock().await.insert(
+        label.clone(),
+        Registered {
+            channel: Arc::clone(&channel),
+            drained: Arc::clone(&drained),
+        },
+    );
 
     let events = events.clone();
     let channels = Arc::clone(channels);
@@ -587,6 +614,10 @@ async fn register_channel(
                     label: label.clone(),
                     data: message.data.to_vec(),
                 },
+                DataChannelEvent::OnBufferedAmountLow => {
+                    drained.notify_one();
+                    continue;
+                }
                 _ => continue,
             };
 
@@ -771,13 +802,46 @@ impl PeerSender {
             .lock()
             .await
             .get(label)
-            .map(Arc::clone)
+            .map(|registered| Arc::clone(&registered.channel))
             .ok_or_else(|| TransportError::ChannelUnavailable(label.to_owned()))?;
 
         channel
             .send(BytesMut::from(data))
             .await
             .map_err(|e| TransportError::Peer(e.to_string()))
+    }
+
+    /// Envia una tanda por el canal de archivos y espera a que llegue.
+    ///
+    /// Se da por llegada cuando el otro extremo confirma todo menos el ultimo par de
+    /// paquetes, cuya confirmacion puede retrasarse a proposito. Si no se sabe nada en
+    /// [`DRAINED_PATIENCE`], se vuelve igualmente. Si el ultimo trozo cabe en ese par
+    /// de paquetes, como el del final de un archivo, no se espera.
+    ///
+    /// # Errors
+    ///
+    /// Los de [`Self::send`].
+    pub async fn deliver(&self, frames: &[Vec<u8>]) -> TransportResult<()> {
+        let drained = self
+            .channels
+            .lock()
+            .await
+            .get(FILES_CHANNEL)
+            .map(|registered| Arc::clone(&registered.drained))
+            .ok_or_else(|| TransportError::ChannelUnavailable(FILES_CHANNEL.to_owned()))?;
+        // Un aviso anterior no vale para esta. Si salta mientras se envia, tampoco es
+        // el bueno: cada trozo vuelve a llenar la cola y habra otro.
+        for frame in frames {
+            let _ = drained.notified().now_or_never();
+            self.send(FILES_CHANNEL, frame).await?;
+        }
+        if frames
+            .last()
+            .is_some_and(|last| last.len() > DRAINED_BYTES as usize)
+        {
+            let _ = tokio::time::timeout(DRAINED_PATIENCE, drained.notified()).await;
+        }
+        Ok(())
     }
 
     /// Indica si un canal esta registrado.

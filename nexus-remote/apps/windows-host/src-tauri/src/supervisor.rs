@@ -373,6 +373,14 @@ impl crate::runtime::DeviceLookup for StoreLookup {
             .ok()
     }
 
+    fn shared_roots(&self) -> Option<Vec<nexus_file_transfer::SharedRoot>> {
+        // No poder leerlas no es que no haya cambiado nada: ante la duda, ninguna.
+        Some(servicio(&self.0).shared_roots().unwrap_or_else(|error| {
+            tracing::error!(%error, "no se pudo leer que carpetas se comparten");
+            Vec::new()
+        }))
+    }
+
     fn get(&self, device_id: DeviceId) -> Option<nexus_security::registry::DeviceRecord> {
         let host = self
             .0

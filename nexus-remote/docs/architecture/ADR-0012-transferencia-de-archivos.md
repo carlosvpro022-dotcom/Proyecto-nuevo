@@ -45,7 +45,8 @@ conserva los límites de cada mensaje, así que el tamaño del marco es el del
 mensaje: no existe el error clásico de creerse una longitud que no se
 corresponde con los bytes recibidos.
 
-El trozo es de **63 KiB**, que no es un número redondo por un motivo concreto:
+El trozo es de **63 KiB** como mucho (desde el [ADR-0024](ADR-0024-archivos-en-el-telefono.md)
+varía, para que la descarga no estorbe), que no es un número redondo por un motivo concreto:
 un mensaje del canal de datos no puede pasar de 65 536 bytes, que es el valor
 por omisión que fija el [RFC 8841] para SCTP y el que aplican tanto esta
 biblioteca como la pila WebRTC de los navegadores y de iOS. El trozo tiene que

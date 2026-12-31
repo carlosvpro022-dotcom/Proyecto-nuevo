@@ -805,7 +805,10 @@ impl HostService {
 
         let json = serde_json::to_string(&limpias)
             .map_err(|error| HostError::InvalidInput(error.to_string()))?;
-        self.store.set_setting(SETTING_SHARED_ROOTS, &json)
+        self.store.set_setting(SETTING_SHARED_ROOTS, &json)?;
+        // Quitar una carpeta tiene que valer tambien para la sesion que la este usando.
+        self.registry_changed();
+        Ok(())
     }
 
     /// Carpetas que este equipo comparte.

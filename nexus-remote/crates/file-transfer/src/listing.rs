@@ -201,6 +201,7 @@ fn describe(entry: &std::fs::DirEntry) -> Option<DirEntry> {
         size_bytes: if is_dir { 0 } else { metadata.len() },
         modified_at: modified_at(&metadata),
         hidden: is_hidden(&name, &metadata),
+        path: None,
     })
 }
 

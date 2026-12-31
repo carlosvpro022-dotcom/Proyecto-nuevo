@@ -8,7 +8,8 @@ import { execFileSync, spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 
 const RAIZ = resolve(import.meta.dirname, '..');
@@ -48,6 +49,11 @@ const servidor = createServer(async (peticion, respuesta) => {
   }
 });
 await new Promise((r) => servidor.listen(0, '127.0.0.1', r));
+
+const GRANDE = 100 * 1024 * 1024;
+const carpeta = await mkdtemp(join(tmpdir(), 'nexus-red-'));
+await writeFile(join(carpeta, 'grande.bin'), '');
+await truncate(join(carpeta, 'grande.bin'), GRANDE);
 
 red(50);
 const host = spawn(join(RAIZ, 'target/debug/examples/host_de_pruebas'), [], {
@@ -175,6 +181,22 @@ try {
   contar('50 Mbps', buena);
   comprobar(buena.ancho === 1280, 'la imagen va entera');
 
+  console.log('Se descarga un archivo a 20 Mbps');
+  red(20);
+  host.stdin.write(`compartir ${JSON.stringify([['Carpeta', carpeta]])}\n`);
+  await esperar(500);
+  // Aqui el puntero es un raton y el menu lo abre el boton.
+  await page.evaluate(() => document.querySelector('#ver-archivos').click());
+  await page.locator('#archivos li button').first().click();
+  await page.locator('#archivos li button', { hasText: 'grande.bin' }).click();
+  const baja = await mirar(6);
+  const parte = await page.locator('#archivos progress').evaluate((b) => b.value);
+  contar('mientras', baja);
+  comprobar(baja.fps >= 10 && baja.retraso < 400 && baja.parada < 1000,
+    `la imagen no se para (${baja.parada} ms la pausa mas larga)`);
+  comprobar(parte * GRANDE > 1e6, `y el archivo avanza (${(parte * GRANDE / 6e6).toFixed(1)} MB/s)`);
+  await page.locator('#archivos-cerrar').click();
+
   for (const mbps of [5, 1]) {
     console.log(`La red baja a ${mbps} Mbps`);
     red(mbps);
@@ -209,6 +231,7 @@ try {
 } finally {
   await navegador.close();
   servidor.close();
+  await rm(carpeta, { recursive: true });
   host.kill('SIGKILL');
   const { NEXUS_REGISTRO: archivo } = process.env;
   if (archivo) writeFileSync(archivo, registro.join(''));

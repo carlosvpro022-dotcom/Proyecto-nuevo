@@ -600,7 +600,7 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
             // atributo de archivo oculto.
             state: Working,
             stage: 5,
-            detail: "Listar, descargar y subir funcionan, con el contenido verificado por SHA-256; falta un cliente que lo use y falta sobrescribir con confirmacion.",
+            detail: "Listar, descargar y subir funcionan, con el contenido verificado por SHA-256. Desde el telefono, de momento, solo descargar; falta sobrescribir con confirmacion.",
         },
         FeatureStatus {
             key: "clipboard",
@@ -610,7 +610,7 @@ fn funciones_avanzadas() -> Vec<FeatureStatus> {
             // se han compilado en cruce, nunca ejecutado en Windows.
             state: Unverified,
             stage: 5,
-            detail: "Escribirlo se ha comprobado en Windows Server; un texto que no quepa se rechaza en lugar de recortarse. Falta un cliente que lo use.",
+            detail: "Escribirlo se ha comprobado en Windows Server; un texto que no quepa se rechaza en lugar de recortarse. La pagina del telefono lo usa al pulsar un boton, pero falta que vaya bien en Safari.",
         },
         FeatureStatus {
             key: "power",

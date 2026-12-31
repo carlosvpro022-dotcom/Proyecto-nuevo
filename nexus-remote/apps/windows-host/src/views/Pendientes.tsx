@@ -115,9 +115,9 @@ export function Files({
 
       <Card title="Lo que todavia no hay">
         <Notice tone="warn">
-          Falta desde donde explorar estas carpetas: el cliente web todavia no
-          tiene esa pantalla y el de iPhone y iPad no existe. El motor de este
-          lado ya esta, pero sin cliente no hay nada que lo use.
+          Desde la pagina del telefono se pueden mirar estas carpetas y
+          descargar de ellas, archivos de hasta 200 MB. Subir archivos al PC
+          todavia no tiene boton alli, aunque este lado ya sabe hacerlo.
         </Notice>
         <ul style={{ marginTop: "var(--space-4)", color: "var(--text-secondary)" }}>
           <li>Sobrescribir un archivo, pidiendo confirmacion en este PC.</li>

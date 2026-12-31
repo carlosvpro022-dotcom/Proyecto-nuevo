@@ -196,6 +196,19 @@ impl SessionHandler {
         self
     }
 
+    /// Pone en vigor otras carpetas compartidas. Devuelve los avisos de lo que se corta.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Protocol`] si un aviso no se puede codificar.
+    pub fn set_shared_folders(&mut self, policy: AccessPolicy) -> HostResult<Vec<String>> {
+        if *self.files.policy() == policy {
+            return Ok(Vec::new());
+        }
+        let cortadas = self.files.set_policy(policy, Timestamp::now());
+        cortadas.into_iter().map(Self::event).collect()
+    }
+
     /// Recoge una descarga aceptada para ponerla en marcha.
     ///
     /// Quien llama tiene que vaciar esta cola despues de cada

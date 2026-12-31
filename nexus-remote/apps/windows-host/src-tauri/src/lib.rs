@@ -32,6 +32,7 @@ pub mod adapt;
 pub mod admission;
 pub mod commands;
 pub mod confirmation;
+pub mod courier;
 pub mod cut;
 pub mod door;
 pub mod error;
