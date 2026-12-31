@@ -516,10 +516,7 @@ async fn un_archivo_va_y_vuelve_por_el_canal_cifrado() {
             "el host declara los trozos que mando"
         );
         let calculado: [u8; 32] = Sha256::digest(&recogido.descargado).into();
-        assert_eq!(
-            digest, calculado,
-            "el resumen que anuncia el host tiene que cuadrar con lo recibido"
-        );
+        assert_eq!(digest, calculado, "el resumen cuadra con lo recibido");
 
         // --- 4. La subida aterriza en la carpeta compartida ---
         let copia = carpetas.escritura.join("copia.bin");
