@@ -122,7 +122,7 @@ DuckDNS, un certificado de Let's Encrypt, una red móvil real y un servidor TURN
 | Calidad adaptativa | Hecha el 30/12/2026 (P-09). |
 | Archivos en el teléfono | Subir. Descargar, hecho el 31/12/2026. Copiar y pegar no va bien en Safari. Reiniciar y apagar, excluido por el propietario. Pantallas y portapapeles, hechos el 31/12/2026. |
 | Reiniciar y apagar a distancia | Una confirmación fuerte que se pueda dar desde el teléfono. |
-| Audio | Hecho el 31/12/2026 ([ADR-0025](architecture/ADR-0025-sonido-del-pc.md)). Falta oírlo en Safari. |
+| Audio | Hecho el 31/12/2026 ([ADR-0025](architecture/ADR-0025-sonido-del-pc.md)). El propietario lo oye en su iPad. |
 | Codificar con la tarjeta gráfica | Todo. Hoy es solo procesador. |
 | Cliente nativo de iPhone y iPad | Todo. |
 | TURN | La configuración está escrita; nunca se ha ejecutado. |

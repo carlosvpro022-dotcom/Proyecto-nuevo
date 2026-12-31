@@ -38,9 +38,16 @@ El resto del tiempo no pierde nada. Al caer de golpe a 1 Mbps se corta cerca de 
 En el PC del propietario, el 31/12/2026, con `medir_sonido`: sin nada sonando no llega ninguna
 muestra, y un tono de 440 Hz y muy bajo volumen se captura con su frecuencia y su volumen.
 
+En Safari, el 31/12/2026: en un iPhone simulado el sonido llega y se reproduce, también con el
+teclado abierto, y **el propietario lo oye en su iPad**. En un iPhone de verdad no está confirmado.
+
+El botón estaba dentro del menú y no se encontraba: ahora es un altavoz en la barra. A los tres
+segundos de encenderlo, la página dice si llega sonido, si en el PC no suena nada o si el
+navegador no lo reproduce.
+
 ## Consecuencias
 
 - Compilar pide `cmake` y un compilador de C.
 - Una película con protección anticopia puede salir muda: lo decide Windows.
 - La imagen y el sonido no se cuadran entre sí.
-- Falta oírlo en Safari.
+- Cada vez que se abre la página hay que encenderlo: el navegador exige una pulsación.
