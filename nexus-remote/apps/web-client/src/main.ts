@@ -405,20 +405,33 @@ menu.addEventListener("click", (evento) => {
     abrirMenu(false);
   }
 });
-// Sin quitarle el foco al teclado, que en el telefono se cerraria.
-for (const zona of [verMenu, menu, aviso]) {
-  zona.addEventListener("pointerdown", (evento) => evento.preventDefault());
+// Sin quitarle el foco al teclado, que en el telefono se cerraria. Safari lo quita en
+// `mousedown`, que llega al levantar el dedo aunque se haya parado `pointerdown`.
+for (const zona of [verMenu, verTeclado, menu, aviso]) {
+  for (const tipo of ["pointerdown", "mousedown"]) {
+    zona.addEventListener(tipo, (evento) => evento.preventDefault());
+  }
 }
-// En `pointerdown` y sin perder el foco: un `click` llega cuando el campo ya lo
-// ha perdido, y el teclado del telefono se cerraria y volveria a abrir.
-verTeclado.addEventListener("pointerdown", (evento) => {
-  evento.preventDefault();
-  if (document.activeElement === teclado) {
-    teclado.blur();
-  } else {
+/** Si hay un teclado en pantalla: tapa buena parte de la pagina. */
+const tecladoALaVista = (): boolean =>
+  document.activeElement === teclado &&
+  (!window.visualViewport || window.innerHeight - window.visualViewport.height > 100);
+const alternarTeclado = (conDedo: boolean): void => {
+  // Con el foco puesto y sin teclado, el telefono lo cerro por su cuenta: soltar el foco
+  // y volver a darlo es lo que lo abre otra vez.
+  const abierto = conDedo ? tecladoALaVista() : document.activeElement === teclado;
+  teclado.blur();
+  if (!abierto) {
     teclado.focus({ preventScroll: true });
   }
+};
+// Con el dedo, al levantarlo y sin dejar que llegue el `click`: si se abriera al tocar,
+// lo que Safari hace despues con la pulsacion lo cerraria.
+verTeclado.addEventListener("touchend", (evento) => {
+  evento.preventDefault();
+  alternarTeclado(true);
 });
+verTeclado.addEventListener("click", () => alternarTeclado(false));
 
 /** Un nombre que la persona reconozca en el panel del PC. */
 function nombreDelDispositivo(): string {
