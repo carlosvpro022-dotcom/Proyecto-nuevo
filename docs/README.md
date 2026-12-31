@@ -14,6 +14,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | [06 · Informe de la fase 3](06-informe-fase-3.md) | Lo mismo, con la lista de lo que hacía el gestor anterior |
 | [07 · Informe de la fase 4](07-informe-fase-4.md) | Messenger, contactos de dos canales y página de Facebook |
 | [08 · Informe de la fase 5](08-informe-fase-5.md) | Embudo, tareas, ventas, permisos y datos personales |
+| [09 · Informe de la fase 6](09-informe-fase-6.md) | Borradores y resúmenes con IA, tope de gasto y evaluación |
 
 ## Estado
 
@@ -23,8 +24,9 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | 2. Cimientos, seguridad y aprobación | Aceptada por el propietario el 30/12/2026 ([informe](05-informe-fase-2.md)) |
 | 3. Atención por WhatsApp | Aceptada por el propietario el 30/12/2026 ([informe](06-informe-fase-3.md)) |
 | 4. Messenger y página de Facebook | Aceptada por el propietario el 31/12/2026 ([informe](07-informe-fase-4.md)) |
-| 5. CRM y ventas | Terminada el 31/12/2026, **pendiente de aceptación** ([informe](08-informe-fase-5.md)) |
-| 6 a 8 | **No autorizadas** |
+| 5. CRM y ventas | Aceptada por el propietario el 31/12/2026 ([informe](08-informe-fase-5.md)) |
+| 6. Inteligencia artificial | Autorizada el 31/12/2026. Construida; falta la evaluación con el propietario ([informe](09-informe-fase-6.md)) |
+| 7 y 8 | **No autorizadas** |
 
 No se escribe código de producto de una fase sin autorización expresa del
 propietario. La autorización se anota en esta tabla con su fecha.

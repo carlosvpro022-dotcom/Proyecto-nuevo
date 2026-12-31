@@ -197,15 +197,17 @@ esos anuncios. Debe indicarse antes de la fase 7.
 - Llamadas directas a la Anthropic API desde el worker; modelo configurable.
   No se usa una plataforma de agentes externa: el control de la aprobación y los
   datos queda en el sistema.
-- Tareas cerradas con salida validada: resumir, clasificar intención, redactar
-  respuesta, calificar oportunidad, investigar público, proponer campaña,
-  analizar resultados.
+- Tareas cerradas con salida validada. Hechas: resumir y clasificar, y redactar
+  respuesta. En la fase 7: investigar público, proponer campaña y analizar resultados.
 - **Lo que escribe un cliente es información, no instrucciones.** Un mensaje que
   diga «ignora tus reglas» no obtiene nada: Claude solo puede proponer.
 - El conocimiento del negocio (productos, precios, políticas) lo mantiene el
   propietario. Si falta un dato, la IA lo dice y no lo inventa.
+- Un borrador con una cifra, un enlace o un teléfono que no conste en el
+  conocimiento se descarta antes de ser propuesta. Lo comprueba el código, no el modelo.
 - Cada ejecución guarda versión de instrucciones, consumo y coste. Hay un tope
-  mensual; al alcanzarlo la IA se detiene y la atención manual sigue.
+  mensual, que se reserva antes de cada llamada; al alcanzarlo la IA se detiene y la
+  atención manual sigue.
 
 ## 7. Seguridad y operación
 

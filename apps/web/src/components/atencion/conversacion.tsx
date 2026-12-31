@@ -4,6 +4,8 @@ import { CHANNELS, type Channel, type Conversation, type Message, type Proposal 
 import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { OpportunityLinks } from '@/components/crm/oportunidad';
+import { AiStrip } from '@/components/ia/conversacion';
+import { AiMark, Basis } from '@/components/ia/fuentes';
 import { Button, ChannelChip, Dialog, Failure, when } from '@/components/ui';
 import { api, messageOf, useAction, useResource } from '@/lib/api';
 import { dayTitle, windowOf } from '@/lib/format';
@@ -73,8 +75,9 @@ export function ConversationView({ id, onBack }: { id: string; onBack: () => voi
 
   return (
     <div className="flex h-full min-h-0">
-      <section aria-label={`Conversación con ${c.contact.name}`} className="flex min-w-0 flex-1 flex-col">
+      <section aria-label={`Conversación con ${c.contact.name}`} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
         <Header conversation={c} onBack={onBack} onChange={reloadAll} onCard={() => setShowCard(!showCard)} />
+        <AiStrip id={id} />
         <Failure>{action.error ?? messagesError}</Failure>
         <Thread channel={c.channel} messages={messages} older={older} loadOlder={loadOlder} actions={actions} />
         {drafts?.map((d) => (
@@ -169,7 +172,7 @@ function Thread(props: { channel: Channel; messages: Message[] | undefined; olde
       }}
       role="log"
       aria-label="Mensajes"
-      className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-100 p-4"
+      className="min-h-44 flex-1 space-y-2 overflow-y-auto bg-slate-100 p-4"
     >
       {!messages && <p role="status">Cargando…</p>}
       {older && (
@@ -276,6 +279,11 @@ function Header(props: { conversation: Conversation; onBack: () => void; onChang
         <button type="button" className="text-marca underline" onClick={onCard}>
           Ficha
         </button>
+        {user.role === 'propietario' && (
+          <Link href={`/ia/evaluacion?c=${c.id}`} className="text-marca underline">
+            Usar para evaluar la IA
+          </Link>
+        )}
         <button type="button" className="text-marca underline" onClick={() => patch({ isPinned: !c.isPinned })}>
           {c.isPinned ? 'Dejar de fijar' : 'Fijar'}
         </button>
@@ -311,9 +319,14 @@ function Draft({ draft: d, onChange, onEdit }: { draft: Proposal; onChange: () =
   return (
     <section aria-label="Borrador por aprobar" className="border-t border-amber-300 bg-amber-50 p-3 text-sm">
       <p className="text-xs text-amber-950">
-        Borrador preparado por {d.origin === 'ai' ? 'la inteligencia artificial' : d.summary}. No se ha enviado. Caduca: {when(d.expiresAt)}
+        {d.origin === 'ai' && <AiMark />} Borrador preparado por {d.origin === 'ai' ? 'la inteligencia artificial' : d.summary}. No se ha enviado. Caduca: {when(d.expiresAt)}
       </p>
       <p className="my-2 max-h-32 overflow-y-auto whitespace-pre-wrap">{text}</p>
+      {d.basis && (
+        <div className="mb-2 max-h-40 overflow-y-auto">
+          <Basis basis={d.basis} />
+        </div>
+      )}
       <Failure>{error}</Failure>
       <div className="flex flex-wrap gap-2">
         <Button disabled={busy} onClick={() => act(() => api('POST', `/proposals/${d.id}/approve`, { payloadHash: d.payloadHash }))}>

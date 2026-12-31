@@ -3,6 +3,7 @@
 import { canApprove, isProposalKind, moneyText, PROPOSAL_KINDS, type Proposal, type ProposalState } from '@nexus/contracts';
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
+import { Basis } from '@/components/ia/fuentes';
 import { Button, Failure, Input, when } from '@/components/ui';
 import { api, useAction } from '@/lib/api';
 import { useUser } from '@/lib/user';
@@ -66,6 +67,11 @@ export function ProposalItem({ proposal: p, onChange }: { proposal: Proposal; on
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{state}</span>
       </div>
       <div className="mt-3 rounded-md bg-slate-50 p-3 text-sm">{p.kind.startsWith('pagina.') ? <PageContent proposal={p} /> : <Content proposal={p} />}</div>
+      {p.basis && (
+        <div className="mt-2">
+          <Basis basis={p.basis} />
+        </div>
+      )}
       {p.conversationId && (
         <Link href={`/atencion?c=${p.conversationId}`} className="mt-2 inline-block text-sm text-marca underline">
           Abrir la conversación

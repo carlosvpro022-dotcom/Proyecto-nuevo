@@ -2,6 +2,7 @@ import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShut
 import { Queue, Worker, type ConnectionOptions } from 'bullmq';
 import { CONFIG, type Config } from '../../common/config.js';
 import { Db } from '../../common/db.js';
+import { AiRunner } from '../ai/ai.runner.js';
 import { ExecutionService } from '../approvals/execution.service.js';
 import { InboundService } from '../conversations/inbound.service.js';
 import { DownloadService } from '../files/download.service.js';
@@ -49,6 +50,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     @Inject(LibrarySync) private readonly library: LibrarySync,
     @Inject(PageSync) private readonly page: PageSync,
     @Inject(ProfileService) profiles: ProfileService,
+    @Inject(AiRunner) ai: AiRunner,
   ) {
     this.connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
     this.handlers = {
@@ -59,6 +61,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
       [QUEUES.erasures]: { concurrency: 1, run: (id) => erasures.run(id) },
       [QUEUES.profiles]: { concurrency: 2, run: (id) => profiles.run(id) },
       [QUEUES.library]: { concurrency: 1, run: () => this.readMeta() },
+      [QUEUES.ai]: { concurrency: 2, run: (id) => ai.run(id), giveUp: (id) => ai.giveUp(id) },
     };
   }
 

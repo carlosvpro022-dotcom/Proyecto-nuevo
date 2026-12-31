@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { CommonModule } from './common/common.module.js';
-import { loadMetaConfig, META_CONFIG } from './common/config.js';
+import { AI_CONFIG, loadAiConfig, loadMetaConfig, META_CONFIG } from './common/config.js';
+import { AiRunner } from './modules/ai/ai.runner.js';
+import { ClaudeClient } from './modules/ai/claude.client.js';
 import { ExecutionService } from './modules/approvals/execution.service.js';
 import { InboundService } from './modules/conversations/inbound.service.js';
 import { InboxService } from './modules/conversations/inbox.service.js';
@@ -20,11 +22,14 @@ import { GraphWriter } from './modules/outbound/graph.writer.js';
 import { WhatsAppGateway } from './modules/outbound/whatsapp.gateway.js';
 import { PageSync } from './modules/page/page.sync.js';
 
-/** Ejecuta lo aprobado y procesa lo recibido. No atiende peticiones. Es quien tiene la credencial de Meta. */
+/** Ejecuta lo aprobado y procesa lo recibido. No atiende peticiones. Es quien tiene las credenciales de Meta y de Anthropic. */
 @Module({
   imports: [CommonModule],
   providers: [
     { provide: META_CONFIG, useFactory: () => loadMetaConfig() },
+    { provide: AI_CONFIG, useFactory: () => loadAiConfig() },
+    ClaudeClient,
+    AiRunner,
     ExecutionService,
     InboundService,
     InboxService,

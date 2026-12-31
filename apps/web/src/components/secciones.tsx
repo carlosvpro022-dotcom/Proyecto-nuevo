@@ -17,15 +17,21 @@ const AREAS = {
     { href: '/crm/ventas', label: 'Ventas' },
     { href: '/crm/ajustes', label: 'Productos y etapas', staff: true },
   ],
+  'Inteligencia artificial': [
+    { href: '/ia', label: 'Actividad' },
+    { href: '/ia/conocimiento', label: 'Conocimiento' },
+    { href: '/ia/evaluacion', label: 'Evaluación', owner: true },
+    { href: '/ia/ajustes', label: 'Ajustes', staff: true },
+  ],
 };
 
 export function Sections({ area = 'Atención' }: { area?: keyof typeof AREAS }) {
   const pathname = usePathname();
-  const agent = useUser().role === 'asesor';
-  const tabs: Array<{ href: string; label: string; staff?: boolean }> = AREAS[area];
+  const { role } = useUser();
+  const tabs: Array<{ href: string; label: string; staff?: boolean; owner?: boolean }> = AREAS[area];
   return (
     <nav aria-label={area} className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2">
-      {tabs.filter((t) => !t.staff || !agent).map((t) => (
+      {tabs.filter((t) => (!t.staff || role !== 'asesor') && (!t.owner || role === 'propietario')).map((t) => (
         <Link
           key={t.href}
           href={t.href}

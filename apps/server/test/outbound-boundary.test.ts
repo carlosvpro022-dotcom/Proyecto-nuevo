@@ -45,6 +45,11 @@ const RULES: Array<{ what: string; pattern: RegExp; allowed: string[] }> = [
     ],
   },
   {
+    what: 'llamar a Anthropic',
+    pattern: /@anthropic-ai\/|api\.anthropic\.com/,
+    allowed: ['apps/server/src/modules/ai/claude.client.ts', 'apps/server/src/common/config.ts'],
+  },
+  {
     what: 'registrar una ejecución',
     pattern: /insert\s+into\s+(?:nexus\.)?outbound_executions/i,
     allowed: ['apps/server/src/modules/approvals/execution.service.ts'],
@@ -83,13 +88,20 @@ describe('frontera de salida', () => {
     expect(source).not.toMatch(/method|body\s*:|POST|PUT|PATCH|DELETE/);
   });
 
+  it('6.4 · la IA no tiene a mano nada que apruebe, ejecute o envíe', () => {
+    const files = sources('apps/server/src/modules/ai');
+    expect(files.length).toBeGreaterThan(5);
+    const forbidden = /ProposalsService|ExecutionService|\/outbound\/|insert into approvals|\btools\s*:|state\s*=\s*'(?:approved|executing|executed)'/;
+    expect(files.filter((f) => forbidden.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
+  });
+
   it('4.5 · no hay nada de Instagram: ni permisos, ni tablas, ni pantallas', () => {
     const files = [...sources('apps'), ...sources('packages'), ...fs.readdirSync(path.join(ROOT, 'db/migrations')).map((f) => `db/migrations/${f}`)];
     expect(files.some((f) => f.endsWith('0003_messenger_y_pagina.sql'))).toBe(true);
     expect(files.filter((f) => /instagram|\big_/i.test(f + fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
   });
 
-  it('la API no carga la pasarela ni el lector de Meta', () => {
+  it('la API no carga la pasarela, el lector de Meta ni el cliente de Anthropic', () => {
     const seen = new Set<string>();
     const visit = (file: string) => {
       if (seen.has(file)) return;
@@ -99,6 +111,6 @@ describe('frontera de salida', () => {
     };
     visit(path.join(ROOT, 'apps/server/src/main.api.ts'));
     expect(seen.size).toBeGreaterThan(10);
-    expect([...seen].filter((f) => /\/outbound\/|graph\.reader/.test(f))).toEqual([]);
+    expect([...seen].filter((f) => /\/outbound\/|graph\.reader|claude\.client/.test(f))).toEqual([]);
   });
 });

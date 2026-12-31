@@ -11,5 +11,7 @@ export const QUEUES = {
   profiles: 'perfiles',
   /** Plantillas, catálogo, publicaciones y estado de la conexión. */
   library: 'biblioteca',
+  /** Lo que se pide a la IA. */
+  ai: 'inteligencia',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];

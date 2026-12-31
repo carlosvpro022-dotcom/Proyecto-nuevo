@@ -90,6 +90,8 @@ const EXPORT = `
                         'origen', o.source, 'notas', o.notes, 'motivo_perdida', o.lost_reason, 'fecha', o.created_at)) from o),
     'tareas', (select jsonb_agg(jsonb_build_object('titulo', t.title, 'para', t.due_at, 'hecha', t.done_at)) from tasks t
                 where t.contact_id in (select id from p) or t.opportunity_id in (select id from o)),
+    'analisis_automaticos', (select jsonb_agg(jsonb_build_object('fecha', r.finished_at, 'resultado', r.result) order by r.created_at)
+                               from ai_runs r join v on v.id = r.conversation_id where r.result is not null),
     'ventas', (select jsonb_agg(jsonb_build_object('fecha', s.sold_at, 'importe_minimo', s.total_minor, 'moneda', s.currency, 'anulada', s.cancelled_at,
                  'productos', (select jsonb_agg(jsonb_build_object('nombre', i.name, 'cantidad', i.quantity, 'precio_minimo', i.unit_price_minor))
                                  from sale_items i where i.sale_id = s.id))) from sales s join p on p.id = s.contact_id)

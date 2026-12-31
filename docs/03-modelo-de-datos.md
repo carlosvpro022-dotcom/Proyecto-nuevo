@@ -139,7 +139,7 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 |---|---|---|
 | `users` | Personas, rol, estado | Vinculada al inicio de sesión de Supabase |
 | `business_profile` | Datos del negocio, zona horaria, moneda | Una sola fila |
-| `spend_limits` | Topes diario, mensual y por campaña; tope de IA | Solo los cambia el propietario |
+| `spend_limits` | Tope mensual de IA. Los de publicidad, en la fase 7 | Solo los cambia el propietario |
 | `system_flags` | Parada de emergencia, funciones activas | Cada cambio se audita |
 | `audit_log` | Quién, qué, cuándo, antes y después | Solo inserción |
 | `contacts` | Persona: nombre, notas, bloqueo | Fusionable si llega por dos canales |
@@ -165,7 +165,11 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 | `contact_merges` | Uniones de fichas de dos canales, con el antes y el después | Se pueden deshacer |
 | `message_campaigns`, `message_campaign_recipients` | Envíos por WhatsApp a varios | Estado por destinatario; se puede reanudar |
 | `action_proposals`, `approvals`, `outbound_executions` | §3 | §3 |
-| `ai_runs`, `prompt_versions`, `knowledge_items` | Actividad, instrucciones y conocimiento de la IA | |
+| `ai_settings` | Encendida, modelo y qué se hace solo | Una sola fila; nace apagada |
+| `ai_runs` | Cada ejecución: motivo, consumo, coste y fuentes | Una en espera por conversación y tarea. Solo empieza si cabe en el tope |
+| `prompt_versions` | Instrucciones exactas de cada ejecución | Solo inserción |
+| `knowledge_items` | Lo que la IA puede dar por cierto | Lo escribe el propietario |
+| `ai_cases` | Conversaciones anonimizadas para evaluar | Se borran con la persona de la que salieron |
 | `webhook_events` | Evento original de Meta | Único por huella; se depura por plazo |
 | `jobs_outbox` | Trabajos por encolar | Se escribe en la misma transacción que el dato |
 

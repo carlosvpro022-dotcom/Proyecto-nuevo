@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { isOptOut, type Channel } from '@nexus/contracts';
 import type { Queryable } from '../../common/db.js';
+import { enqueueAi, withdrawAiDrafts } from '../ai/enqueue.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ConsentsService } from '../crm/consents.service.js';
 import { QUEUES } from '../jobs/queues.js';
@@ -59,7 +60,21 @@ export class InboxService {
       await this.consents.record(q, 'system', { contactId: m.contactId, channel: m.channel, granted: false, source: 'mensaje', evidence: m.body?.slice(0, 200), at: m.at });
       return;
     }
-    if (written && Date.now() - m.at.getTime() < DAY) await this.draft(q, m, conversationId, !rows[0]!.others);
+    if (!written || Date.now() - m.at.getTime() >= DAY) return;
+    const byRule = await this.draft(q, m, conversationId, !rows[0]!.others);
+    await this.askAi(q, m, conversationId, byRule);
+  }
+
+  /** Si la IA está apagada, sin conectar o en su tope, no se apunta nada y todo sigue igual. */
+  private async askAi(q: Queryable, m: Incoming, conversationId: string, byRule: boolean): Promise<void> {
+    const { rows } = await q.query<{ draft: boolean; analysis: boolean }>(
+      `select s.auto_draft draft, s.auto_analysis analysis from ai_settings s, contacts k
+        where k.id = $1 and not k.is_blocked and ai_unavailable() is null`,
+      [m.contactId],
+    );
+    if (!rows[0] || m.type === 'reaction') return;
+    if (rows[0].analysis) await enqueueAi(q, { conversationId }, 'analizar', null);
+    if (rows[0].draft && !byRule) await enqueueAi(q, { conversationId }, 'responder', null);
   }
 
   /** Algo que el equipo escribió desde Facebook. Se anota para que la conversación se entienda. */
@@ -67,6 +82,7 @@ export class InboxService {
     const conversationId = await openConversation(q, m.contactId, m.channel);
     await this.save(q, conversationId, m, 'out');
     await q.query('update conversations set last_message_at = greatest(last_message_at, $2) where id = $1', [conversationId, m.at]);
+    await withdrawAiDrafts(q, conversationId, 'Respondió una persona desde Facebook');
   }
 
   private async save(q: Queryable, conversationId: string, m: Incoming, direction: 'in' | 'out'): Promise<void> {
@@ -82,12 +98,12 @@ export class InboxService {
   }
 
   /** Las reglas nunca envían: dejan un borrador para que lo apruebe una persona. */
-  private async draft(q: Queryable, m: Incoming, conversationId: string, isFirst: boolean): Promise<void> {
+  private async draft(q: Queryable, m: Incoming, conversationId: string, isFirst: boolean): Promise<boolean> {
     const { rows } = await q.query<{ blocked: boolean }>('select is_blocked blocked from contacts where id = $1', [m.contactId]);
-    if (rows[0]?.blocked) return;
+    if (rows[0]?.blocked) return false;
     const rule = await pickRule(q, { contactId: m.contactId, text: m.body, isFirst });
     const to = rule && (await addressOf(q, m.contactId, m.channel));
-    if (!rule || !to) return;
+    if (!rule || !to) return false;
     const payload: MessagePayload = { conversationId, to, message: { type: 'text', text: rule.replyText } };
     const created = await q.query<{ id: string }>(
       `insert into action_proposals (kind, origin, summary, payload, state, expires_at)
@@ -95,6 +111,7 @@ export class InboxService {
       [`${m.channel}.mensaje`, `Regla «${rule.name}»`, payload, new Date(m.at.getTime() + DAY)],
     );
     await this.audit.record(q, 'system', 'propuesta.creada', { entity: 'proposal', id: created.rows[0]!.id }, { rule: rule.id });
+    return true;
   }
 
   private async file(q: Queryable, f: IncomingFile): Promise<string> {

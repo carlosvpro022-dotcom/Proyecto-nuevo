@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { CommonModule } from './common/common.module.js';
 import { loadWebhookConfig, WEBHOOK_CONFIG } from './common/config.js';
+import { AiController } from './modules/ai/ai.controller.js';
+import { AiService } from './modules/ai/ai.service.js';
 import { ProposalsController } from './modules/approvals/proposals.controller.js';
 import { ProposalsService } from './modules/approvals/proposals.service.js';
 import { AuditController } from './modules/audit/audit.controller.js';
@@ -43,9 +45,10 @@ import { UsersService } from './modules/users/users.service.js';
   controllers: [
     AuthController, UsersController, ProposalsController, SettingsController, AuditController, HealthController,
     WebhookController, ConversationsController, ContactsController, RulesController, FilesController, LibraryController, EventsController,
-    PageController, CrmController, PersonalDataController,
+    PageController, CrmController, PersonalDataController, AiController,
   ],
   providers: [
+    AiService,
     AuthClient,
     AuthService,
     Throttle,

@@ -7,6 +7,7 @@ import {
 import { Db, type Queryable } from '../../common/db.js';
 import { obstacleTo } from '../approvals/obstacles.js';
 import { ProposalsService } from '../approvals/proposals.service.js';
+import { withdrawAiDrafts } from '../ai/enqueue.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
 import { LibraryService } from '../meta/library.service.js';
 import { SettingsService } from '../settings/settings.service.js';
@@ -199,6 +200,7 @@ export class ConversationsService {
       if (!to) throw new ConflictException('No hay forma de escribir a este contacto');
       const payload: MessagePayload = { conversationId: id, to, message };
       await this.proposals.sendNow(q, actor, input.id, `${c.channel}.mensaje`, 'Mensaje escrito por una persona', payload);
+      if (message.type !== 'reaction') await withdrawAiDrafts(q, id, 'Respondió una persona');
       await this.audit.record(q, actor, 'mensaje.enviado', { entity: 'proposal', id: input.id }, { type: message.type, conversationId: id });
       return { id: input.id };
     });

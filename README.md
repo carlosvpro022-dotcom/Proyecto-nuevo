@@ -56,6 +56,14 @@ WhatsApp no ofrece grupos ni historial anterior a la conexión. Usar a la vez el
 WhatsApp Business del móvil solo es posible por el alta especial de Meta («coexistencia»), que
 esta versión no cubre: antes de conectar un número en uso, compruébalo.
 
+## Conectar la inteligencia artificial
+
+`ANTHROPIC_API_KEY`, de una cuenta en [platform.claude.com](https://platform.claude.com), **solo para
+el worker**: en producción la API no arranca si la encuentra. Conviene fijar también allí un límite de gasto.
+
+Después, en Inteligencia artificial: primero el conocimiento, luego la evaluación y, en Ajustes, el
+tope mensual y el interruptor. Sin credencial, sin tope o apagada, todo lo demás funciona igual.
+
 ## Importar contactos
 
 En Contactos → Importar, un CSV cuya primera fila tenga la columna «Teléfono» y, si se quiere,

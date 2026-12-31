@@ -33,7 +33,7 @@ export type WebhookConfig = z.infer<typeof webhookSchema>;
 export const WEBHOOK_CONFIG = Symbol('WEBHOOK_CONFIG');
 
 export function loadWebhookConfig(env: NodeJS.ProcessEnv = process.env): WebhookConfig {
-  const leaked = ['WHATSAPP_ACCESS_TOKEN', 'FACEBOOK_PAGE_ACCESS_TOKEN'].find((name) => env[name]);
+  const leaked = ['WHATSAPP_ACCESS_TOKEN', 'FACEBOOK_PAGE_ACCESS_TOKEN', 'ANTHROPIC_API_KEY'].find((name) => env[name]);
   if (env['NODE_ENV'] === 'production' && leaked) throw new Error(`${leaked} solo debe estar en el worker, no en la API`);
   return parse(webhookSchema, env);
 }
@@ -73,6 +73,24 @@ export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig
     },
     page: page && { token: page.FACEBOOK_PAGE_ACCESS_TOKEN, id: page.FACEBOOK_PAGE_ID },
   };
+}
+
+/** Credencial de Anthropic. Solo la tiene el worker. Null: sin conectar. */
+export interface AiConfig {
+  key: string;
+  url: string;
+  timeoutMs?: number;
+}
+export const AI_CONFIG = Symbol('AI_CONFIG');
+
+export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig | null {
+  const real = 'https://api.anthropic.com';
+  const url = env['ANTHROPIC_URL'] || real;
+  if (url !== real && env['NODE_ENV'] !== 'development' && env['NODE_ENV'] !== 'test') {
+    throw new Error('ANTHROPIC_URL solo se admite en desarrollo y pruebas');
+  }
+  if (!env['ANTHROPIC_API_KEY']) return null;
+  return { key: parse(z.object({ ANTHROPIC_API_KEY: z.string().min(20) }), env).ANTHROPIC_API_KEY, url };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {

@@ -15,7 +15,7 @@ const DEPARTMENTS: Array<{ name: string; href?: string; phase?: number; staff?: 
   { name: 'Atención y conversaciones', href: '/atencion' },
   { name: 'CRM y ventas', href: '/crm' },
   { name: 'Marketing y publicidad', href: '/marketing', staff: true },
-  { name: 'Inteligencia artificial', phase: 6 },
+  { name: 'Inteligencia artificial', href: '/ia' },
   { name: 'Configuración y seguridad', href: '/configuracion' },
 ];
 

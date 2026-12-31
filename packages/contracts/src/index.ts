@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import type { AiBasis } from './ai.js';
 
 export * from './conversations.js';
 export * from './page.js';
 export * from './crm.js';
+export * from './ai.js';
 
 // ─── Personas ───────────────────────────────────────────────────────────────
 
@@ -109,6 +111,8 @@ export interface Proposal {
   conversationId: string | null;
   contactName: string | null;
   origin: 'human' | 'ai' | 'rule';
+  /** En qué se basa, cuando la preparó la IA. */
+  basis: AiBasis | null;
   summary: string;
   payload: Record<string, unknown>;
   payloadHash: string;

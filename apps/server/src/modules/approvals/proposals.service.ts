@@ -14,6 +14,8 @@ const SELECT = `
          p.created_by "createdBy", c.name "createdByName",
          ap.name "approvedByName", a.approved_at "approvedAt",
          e.external_id "externalId", coalesce(e.error, p.cancel_reason) error,
+         (select jsonb_build_object('sources', r.sources, 'missing', r.result -> 'missing', 'warnings', r.result -> 'warnings', 'suspicious', r.result -> 'suspicious')
+            from ai_runs r where r.proposal_id = p.id and r.result is not null) basis,
          p.expires_at "expiresAt", p.created_at "createdAt"
     from action_proposals p
     left join users c on c.id = p.created_by
@@ -60,7 +62,7 @@ export class ProposalsService {
     return this.find(this.db, viewer, id);
   }
 
-  /** Vía de las personas. La IA y las reglas propondrán por aquí con su origen. */
+  /** Vía de las personas. Las reglas y la IA dejan las suyas desde el worker. */
   async propose(actor: Actor & { user: User }, input: CreateProposal): Promise<Proposal> {
     return this.db.tx(async (q) => {
       const { rows } = await q.query<{ id: string }>(

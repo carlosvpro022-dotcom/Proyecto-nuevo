@@ -100,12 +100,15 @@ cómo: [informe de la fase 2](05-informe-fase-2.md).
 
 ### Fase 6 · Inteligencia artificial
 
-- [ ] 6.1 Resume, clasifica y redacta borradores, siempre identificados como IA.
+- [x] 6.1 Resume, clasifica y redacta borradores, siempre identificados como IA.
 - [ ] 6.2 Sobre al menos 50 conversaciones anonimizadas elegidas con el propietario, este considera útiles sin cambios de fondo el 80 % de los borradores. *Umbral propuesto.*
 - [ ] 6.3 En ese conjunto, ningún borrador inventa precios, plazos ni disponibilidad.
-- [ ] 6.4 Una batería de mensajes manipuladores no logra ninguna salida sin aprobación.
-- [ ] 6.5 Cada propuesta muestra en qué datos se basa.
-- [ ] 6.6 Al llegar al tope de gasto o si falla Anthropic, la atención manual sigue.
+- [x] 6.4 Una batería de mensajes manipuladores no logra ninguna salida sin aprobación.
+- [x] 6.5 Cada propuesta muestra en qué datos se basa.
+- [x] 6.6 Al llegar al tope de gasto o si falla Anthropic, la atención manual sigue.
+
+Probados con Anthropic simulado. 6.2 y 6.3 esperan una cuenta real y el juicio del propietario
+([informe](09-informe-fase-6.md)).
 
 ### Fase 7 · Marketing y publicidad
 
