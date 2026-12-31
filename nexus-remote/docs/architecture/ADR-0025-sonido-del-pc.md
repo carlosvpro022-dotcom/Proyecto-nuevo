@@ -35,6 +35,9 @@ Con una red de 5 Mbps, cuando el PC tantea cuánto cabe y se pasa, la imagen se 
 (ya ocurría antes) y **el sonido se corta entre 0,1 y 0,2 segundos**, cada diez o quince segundos.
 El resto del tiempo no pierde nada. Al caer de golpe a 1 Mbps se corta cerca de medio segundo.
 
+En el PC del propietario, el 31/12/2026, con `medir_sonido`: sin nada sonando no llega ninguna
+muestra, y un tono de 440 Hz y muy bajo volumen se captura con su frecuencia y su volumen.
+
 ## Consecuencias
 
 - Compilar pide `cmake` y un compilador de C.
