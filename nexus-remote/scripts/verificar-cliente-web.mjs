@@ -449,6 +449,13 @@ try {
   const pasos = await page.evaluate(() => globalThis.nexus.pasos);
   await writeFile(join(CAPTURAS, 'pasos.txt'), `${pasos.join('\n')}\n`);
 
+  host.ordenar('raton no');
+  await new Promise((r) => setTimeout(r, 200));
+  await page.touchscreen.tap(...centro);
+  comprobar(await esperarHasta(async () => (await page.locator('#aviso').innerText()).includes('no deja mover')),
+    'si Windows no acepta el raton, se dice');
+  host.ordenar('raton si');
+
   console.log('Sin servidor');
   await page.evaluate(() => globalThis.ultimoSocket.close());
   comprobar(

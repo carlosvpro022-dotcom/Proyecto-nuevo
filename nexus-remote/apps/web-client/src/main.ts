@@ -142,6 +142,10 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     },
     sonido: (flujo) => sonido.poner(flujo),
     sinSonido: (aviso) => sonido.apagar(aviso),
+    // La marca de donde se toca la pone esta pagina: sin esto parece que el cursor se
+    // mueve, y los clics caen donde se quedo el de verdad.
+    sinRaton: () =>
+      avisar("Windows no deja mover el ratón. Suele ser un juego con antitrampas: ciérrelo en el PC."),
     volviendo: () => {
       // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
       document.body.classList.add("volviendo");

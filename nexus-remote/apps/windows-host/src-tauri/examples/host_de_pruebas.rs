@@ -25,6 +25,7 @@
 //! copiar <json>          deja ese texto en el portapapeles; `null` lo vacia
 //! solo-ver-y-tocar       les quita los demas permisos
 //! quieta / mover         para el texto en movimiento, o lo deja seguir
+//! raton no / raton si    Windows deja de aceptar el raton, o lo acepta otra vez
 //! sonido <como>          `suena` (440 Hz a la izquierda, 1000 a la derecha), `calla`,
 //!                        `cambia` de altavoces, o `falta` porque no hay
 //! ```
@@ -50,7 +51,7 @@ use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
 use nexus_core::monitor::{MonitorInfo, MonitorLayout};
 use nexus_core::{DeviceId, Permission, PermissionSet, SessionId, Timestamp};
 use nexus_file_transfer::SharedRoot;
-use nexus_input::{InputInjector, InputResult, ResolvedInput};
+use nexus_input::{InputError, InputInjector, InputResult, ResolvedInput};
 use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
 use nexus_windows_host::HostService;
@@ -219,6 +220,9 @@ impl ScreenCapturer for TextoEnMovimiento {
 /// coordenadas de pantalla.
 struct EntradaEscrita;
 
+/// Si se hace como Windows con un juego que no deja mover el raton desde fuera.
+static SIN_RATON: AtomicBool = AtomicBool::new(false);
+
 impl InjectorSource for EntradaEscrita {
     fn create(&self) -> Box<dyn InputInjector + Send> {
         Box::new(Self)
@@ -231,6 +235,9 @@ impl InputInjector for EntradaEscrita {
     }
 
     fn inject(&mut self, input: &ResolvedInput) -> InputResult<()> {
+        if SIN_RATON.load(Ordering::Relaxed) {
+            return Err(InputError::SystemRejected("prueba".to_owned()));
+        }
         println!("ENTRADA {input:?}");
         Ok(())
     }
@@ -411,6 +418,7 @@ fn atender_ordenes(
                     corte.cut(sesion);
                 }
             }
+            ("raton", como) => SIN_RATON.store(como == "no", Ordering::Relaxed),
             ("pantallas", cuales) => {
                 *PANTALLAS.lock().unwrap_or_else(PoisonError::into_inner) = pantallas(cuales);
             }

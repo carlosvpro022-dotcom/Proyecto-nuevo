@@ -145,6 +145,8 @@ export interface Observador {
   sonido(flujo: MediaStream): void;
   /** El PC ya no envia el sonido, y por que. */
   sinSonido(aviso: string): void;
+  /** Windows no acepta el raton que se le manda desde aqui. */
+  sinRaton(): void;
   /** Se ve otra pantalla del PC, o hay mas o menos que antes. */
   pantallas(vista: PantallaVista): void;
   /** El PC demostro quien es y se le puede hablar. */
@@ -574,6 +576,10 @@ export class Sesion {
         consulta.bien(respuesta);
       }
     }
+    if (respuesta?.["code"] === "injection_failed" && this.deRaton.has(Number(carga?.["id"]))) {
+      this.deRaton.clear();
+      this.observador.sinRaton();
+    }
     if (respuesta?.["result"] === "monitors") {
       this.recibirPantallas(respuesta["layout"] as Pantalla[]);
     }
@@ -779,9 +785,19 @@ export class Sesion {
     }
   }
 
+  /** Ordenes de raton mandadas hace poco, por si el PC dice que alguna no pudo ser. */
+  private readonly deRaton = new Set<number>();
+
   private mandarEntrada(canal: RTCDataChannel, evento: Record<string, unknown>): void {
     const id = this.siguienteId;
     this.siguienteId += 1;
+    if (String(evento["kind"]).startsWith("pointer_")) {
+      // El PC solo contesta si algo va mal: basta con recordar los ultimos.
+      if (this.deRaton.size > 500) {
+        this.deRaton.clear();
+      }
+      this.deRaton.add(id);
+    }
     canal.send(
       JSON.stringify({
         v: 1,
