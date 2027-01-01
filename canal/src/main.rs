@@ -81,6 +81,15 @@ async fn agente(q: &str) {
     if q == "canal-intruso" {
         anota(q, &format!("entrar al del supervisor: {:?}", connect(SUP, &Expected::Service("sonda-nucleo".into()), Duration::from_secs(2)).await.map(|_| "ENTRO").map_err(|x| x.to_string())));
     } else { tokio::time::sleep(Duration::from_secs(3)).await; }
+    if q == "canal-intruso" {
+        // Espera a que exista y prueba a crear otra igual, para ponerse en lugar del nucleo.
+        for _ in 0..200 {
+            let r = tokio::net::windows::named_pipe::ServerOptions::new().first_pipe_instance(true).create(format!(r"\\.\pipe\{AGE}"));
+            if let Err(x) = r { anota(q, &format!("el canal del agente ya existe ({x})")); break; }
+            drop(r); tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anota(q, &format!("crear otra igual: {:?}", tokio::net::windows::named_pipe::ServerOptions::new().create(format!(r"\\.\pipe\{AGE}")).map(|_| "PUDO").map_err(|x| x.to_string())));
+    }
     let p = paso!(q, "entrar al del agente", connect(AGE, &Expected::Service("sonda-nucleo".into()), T).await);
     let mut c = Channel::<_, M, M>::new(p, 1024);
     anota(q, &format!("saludar: {:?}", c.send(&M::Hola { pid: std::process::id(), cuenta: yo() }).await.map_err(|x| x.to_string())));
