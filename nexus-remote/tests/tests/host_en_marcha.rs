@@ -26,12 +26,12 @@ use nexus_core::protocol::control::{ControlMessage, ControlRequest};
 use nexus_core::protocol::input::{InputEvent, KeyState, PointerButton};
 use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
 use nexus_core::{DeviceId, Permission, PermissionSet, RequestId, SessionId};
+use nexus_host_core::runtime::RuntimeEvent;
 use nexus_input::ResolvedInput;
 use nexus_security::registry::DeviceRecord;
 use nexus_security::{AuthRole, DeviceIdentity, SessionBinding};
 use nexus_transport::client::SignalingClient;
 use nexus_transport::peer::{INPUT_CHANNEL, PeerEvent, PeerRole, PeerSession};
-use nexus_windows_host::runtime::RuntimeEvent;
 
 const TIMEOUT: Duration = Duration::from_secs(45);
 

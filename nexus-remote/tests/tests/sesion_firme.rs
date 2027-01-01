@@ -19,12 +19,12 @@ use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
 use nexus_core::{
     CloseReason, DeviceId, Permission, PermissionSet, RequestId, SessionId, Timestamp,
 };
+use nexus_host_core::HostService;
+use nexus_host_core::runtime::RuntimeEvent;
 use nexus_security::DeviceIdentity;
 use nexus_security::registry::DeviceRecord;
 use nexus_transport::client::SignalingClient;
 use nexus_transport::peer::{CONTROL_CHANNEL, LinkPhase, PeerEvent, PeerRole, PeerSession};
-use nexus_windows_host::HostService;
-use nexus_windows_host::runtime::RuntimeEvent;
 
 const TIMEOUT: Duration = Duration::from_secs(45);
 

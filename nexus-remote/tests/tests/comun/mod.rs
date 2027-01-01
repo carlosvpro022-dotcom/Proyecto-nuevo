@@ -254,13 +254,13 @@ impl nexus_input::InputInjector for InyectorCompartido {
 /// una sola prueba, porque varias lo necesitan y todas tienen que ejercitar el
 /// mismo bucle, no una copia parecida.
 pub struct HostDeProducto {
-    eventos: tokio::sync::mpsc::Receiver<nexus_windows_host::runtime::RuntimeEvent>,
+    eventos: tokio::sync::mpsc::Receiver<nexus_host_core::runtime::RuntimeEvent>,
     /// Inyector del host, para comprobar que una orden llego al equipo.
-    pub inyector: nexus_windows_host::runtime::RecordingInjectors,
+    pub inyector: nexus_host_core::runtime::RecordingInjectors,
     /// El timbre: quien llama sin acceso desatendido espera aqui respuesta.
-    pub puerta: nexus_windows_host::door::SessionDoor,
+    pub puerta: nexus_host_core::door::SessionDoor,
     /// El boton de cortar la sesion en curso.
-    pub corte: nexus_windows_host::cut::SessionCut,
+    pub corte: nexus_host_core::cut::SessionCut,
     parar: Option<tokio::sync::oneshot::Sender<()>>,
     tarea: tokio::task::JoinHandle<()>,
     id: DeviceId,
@@ -324,7 +324,7 @@ impl HostDeProducto {
         server: &TestServer,
         emparejados: Vec<nexus_security::registry::DeviceRecord>,
         pantalla: nexus_core::monitor::MonitorLayout,
-        fuente: Arc<dyn nexus_windows_host::screen::CapturerSource>,
+        fuente: Arc<dyn nexus_host_core::screen::CapturerSource>,
     ) -> Self {
         Self::arrancar_con(server, emparejados, Vec::new(), Some((pantalla, fuente))).await
     }
@@ -335,7 +335,7 @@ impl HostDeProducto {
         emparejados: Vec<nexus_security::registry::DeviceRecord>,
         direccion: &str,
     ) -> Self {
-        let mut registro = nexus_windows_host::runtime::InMemoryLookup::new();
+        let mut registro = nexus_host_core::runtime::InMemoryLookup::new();
         for record in emparejados {
             registro.insert(record);
         }
@@ -372,10 +372,10 @@ impl HostDeProducto {
         carpetas: Vec<nexus_file_transfer::SharedRoot>,
         pantalla: Option<(
             nexus_core::monitor::MonitorLayout,
-            Arc<dyn nexus_windows_host::screen::CapturerSource>,
+            Arc<dyn nexus_host_core::screen::CapturerSource>,
         )>,
     ) -> Self {
-        let mut registro = nexus_windows_host::runtime::InMemoryLookup::new();
+        let mut registro = nexus_host_core::runtime::InMemoryLookup::new();
         for record in emparejados {
             registro.insert(record);
         }
@@ -397,7 +397,7 @@ impl HostDeProducto {
     /// emparejados, se emparejan pidiendolo por la red.
     pub async fn arrancar_con_servicio(
         server: &TestServer,
-        servicio: &Arc<std::sync::Mutex<nexus_windows_host::HostService>>,
+        servicio: &Arc<std::sync::Mutex<nexus_host_core::HostService>>,
     ) -> Self {
         let mut host = Device::host("PC del salon");
         host.identity = servicio
@@ -406,9 +406,9 @@ impl HostDeProducto {
             .duplicate_identity()
             .expect("la misma identidad");
         host.info.id = host.identity.device_id();
-        let registro = Arc::new(nexus_windows_host::supervisor::StoreLookup::new(
-            Arc::clone(servicio),
-        ));
+        let registro = Arc::new(nexus_host_core::supervisor::StoreLookup::new(Arc::clone(
+            servicio,
+        )));
         let emparejador = Arc::clone(&registro);
         Self::poner_en_marcha(
             server,
@@ -425,23 +425,23 @@ impl HostDeProducto {
     async fn poner_en_marcha(
         server: &TestServer,
         host: Device,
-        registro: Arc<dyn nexus_windows_host::runtime::DeviceLookup>,
-        emparejador: Option<Arc<dyn nexus_windows_host::runtime::PairingDesk>>,
+        registro: Arc<dyn nexus_host_core::runtime::DeviceLookup>,
+        emparejador: Option<Arc<dyn nexus_host_core::runtime::PairingDesk>>,
         carpetas: Vec<nexus_file_transfer::SharedRoot>,
         pantalla: Option<(
             nexus_core::monitor::MonitorLayout,
-            Arc<dyn nexus_windows_host::screen::CapturerSource>,
+            Arc<dyn nexus_host_core::screen::CapturerSource>,
         )>,
         direccion: Option<String>,
     ) -> Self {
-        let puerta = nexus_windows_host::door::SessionDoor::new();
-        let corte = nexus_windows_host::cut::SessionCut::new();
-        let inyector = nexus_windows_host::runtime::RecordingInjectors::default();
+        let puerta = nexus_host_core::door::SessionDoor::new();
+        let corte = nexus_host_core::cut::SessionCut::new();
+        let inyector = nexus_host_core::runtime::RecordingInjectors::default();
         let (tx, eventos) = tokio::sync::mpsc::channel(64);
         let (parar, apagado) = tokio::sync::oneshot::channel();
 
-        let runtime = nexus_windows_host::runtime::HostRuntime::new(
-            nexus_windows_host::runtime::RuntimeConfig {
+        let runtime = nexus_host_core::runtime::HostRuntime::new(
+            nexus_host_core::runtime::RuntimeConfig {
                 url: server.url.clone(),
                 device: host.info.clone(),
                 enrollment_token: Some(TOKEN.to_owned()),
@@ -492,7 +492,7 @@ impl HostDeProducto {
         // Esperar a que se declare disponible antes de devolverlo: si no, el
         // controlador pediria sesion contra un host que aun no existe.
         match yo.siguiente_evento().await {
-            nexus_windows_host::runtime::RuntimeEvent::Available { has_relay, .. } => {
+            nexus_host_core::runtime::RuntimeEvent::Available { has_relay, .. } => {
                 assert!(has_relay);
             }
             otro => panic!("el host deberia declararse disponible, llego {otro:?}"),
@@ -506,7 +506,7 @@ impl HostDeProducto {
     }
 
     /// Siguiente cosa que el host cuenta de si mismo.
-    pub async fn siguiente_evento(&mut self) -> nexus_windows_host::runtime::RuntimeEvent {
+    pub async fn siguiente_evento(&mut self) -> nexus_host_core::runtime::RuntimeEvent {
         tokio::time::timeout(STEP_TIMEOUT, self.eventos.recv())
             .await
             .expect("el host deberia dar senales de vida")
@@ -514,7 +514,7 @@ impl HostDeProducto {
     }
 
     /// Lo que el host haya contado ya y nadie haya leido, sin esperar.
-    pub fn evento_pendiente(&mut self) -> Option<nexus_windows_host::runtime::RuntimeEvent> {
+    pub fn evento_pendiente(&mut self) -> Option<nexus_host_core::runtime::RuntimeEvent> {
         self.eventos.try_recv().ok()
     }
 
@@ -642,7 +642,7 @@ pub async fn enviar_candidato(
 /// podria probar de ninguna otra forma en esta maquina.
 pub struct PantallaSintetica(pub nexus_core::monitor::MonitorLayout);
 
-impl nexus_windows_host::screen::CapturerSource for PantallaSintetica {
+impl nexus_host_core::screen::CapturerSource for PantallaSintetica {
     fn create(
         &self,
     ) -> Result<Box<dyn nexus_capture::ScreenCapturer>, nexus_capture::error::CaptureError> {

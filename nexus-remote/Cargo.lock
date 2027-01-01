@@ -2601,6 +2601,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-host-core"
+version = "0.1.0"
+dependencies = [
+ "nexus-audio",
+ "nexus-capture",
+ "nexus-clipboard",
+ "nexus-core",
+ "nexus-file-transfer",
+ "nexus-input",
+ "nexus-keyvault",
+ "nexus-power",
+ "nexus-security",
+ "nexus-transport",
+ "nexus-video",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "nexus-input"
 version = "0.1.0"
 dependencies = [
@@ -2618,12 +2645,12 @@ dependencies = [
  "nexus-capture",
  "nexus-core",
  "nexus-file-transfer",
+ "nexus-host-core",
  "nexus-input",
  "nexus-security",
  "nexus-signaling",
  "nexus-transport",
  "nexus-video",
- "nexus-windows-host",
  "openh264",
  "rtc",
  "serde_json",
@@ -2733,26 +2760,18 @@ dependencies = [
  "nexus-clipboard",
  "nexus-core",
  "nexus-file-transfer",
+ "nexus-host-core",
  "nexus-input",
  "nexus-keyvault",
- "nexus-power",
  "nexus-security",
  "nexus-signaling",
- "nexus-transport",
- "nexus-video",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.11.1",
- "sysinfo",
  "tauri",
  "tauri-build",
- "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
- "zeroize",
 ]
 
 [[package]]

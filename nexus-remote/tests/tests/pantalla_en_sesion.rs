@@ -402,7 +402,7 @@ struct CaprichosoYQuieto {
     intentos: std::sync::atomic::AtomicU32,
 }
 
-impl nexus_windows_host::screen::CapturerSource for CaprichosoYQuieto {
+impl nexus_host_core::screen::CapturerSource for CaprichosoYQuieto {
     fn create(
         &self,
     ) -> Result<Box<dyn nexus_capture::ScreenCapturer>, nexus_capture::error::CaptureError> {

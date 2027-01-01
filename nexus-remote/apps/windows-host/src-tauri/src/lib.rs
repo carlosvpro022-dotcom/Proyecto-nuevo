@@ -1,60 +1,24 @@
-//! # Host de NEXUS REMOTE para Windows
+//! # La ventana de NEXUS REMOTE en el PC
 //!
-//! Comparte la pantalla de este PC y acepta control desde los dispositivos
-//! Apple previamente autorizados.
+//! Panel de escritorio sobre Tauri: ensena el estado, empareja, revoca y corta. Lo que
+//! hace el trabajo esta en `nexus-host-core`, que no sabe nada de esta ventana y puede
+//! arrancarlo tambien un servicio (ADR-0026).
 //!
-//! ## Que funciona hoy
-//!
-//! - Identidad criptografica propia, persistente entre arranques
-//!   ([`identity`]).
-//! - Emparejamiento por QR, con la huella comparada y aprobada por una persona
-//!   en el PC ([`host`]).
-//! - Aceptar o no cada sesion de un dispositivo sin acceso desatendido
-//!   ([`door`]).
-//! - Lista blanca de dispositivos en `SQLite`, con permisos por dispositivo,
-//!   revocacion e historial de sesiones ([`store`]).
-//! - Autenticacion mutua de un dispositivo ya emparejado contra esa lista.
-//! - Informacion real del equipo ([`system`]).
-//! - Panel de escritorio sobre Tauri que muestra todo lo anterior
-//!   ([`commands`]).
-//!
-//! ## Que falta y en que etapa
-//!
-//! El comando [`commands::feature_matrix`] devuelve la lista completa y la
-//! interfaz la usa para no mostrar botones que no hacen nada. En resumen:
-//! captura de pantalla y control de entrada en la etapa 2, conexion con el
-//! servidor propio y WebRTC en la etapa 3, audio, archivos, portapapeles y
-//! administracion del equipo en la etapa 5.
+//! El comando [`commands::feature_matrix`] dice que funciona y que falta, y la interfaz
+//! lo usa para no mostrar botones que no hacen nada.
 
 #![forbid(unsafe_code)]
 
-pub mod adapt;
-pub mod admission;
 pub mod commands;
-pub mod courier;
-pub mod cut;
-pub mod door;
-pub mod error;
-pub mod files;
-pub mod host;
-pub mod identity;
-pub mod instance;
-pub mod runtime;
-pub mod screen;
-pub mod session;
-pub mod signaling;
-pub mod sound;
-pub mod store;
-pub mod supervisor;
-pub mod system;
-mod uplink;
 
-pub use error::{HostError, HostResult, UiError};
-pub use host::HostService;
-pub use store::Store;
-
-/// Nombre del directorio de datos dentro de la carpeta de la aplicacion.
-pub const DATA_DIR_NAME: &str = "NexusRemote";
+pub use nexus_host_core::{
+    DATA_DIR_NAME, HostError, HostResult, HostService, Store, UiError, data_directory,
+};
+// El nucleo vive en `nexus-host-core`. Aqui se sigue llamando como siempre.
+pub use nexus_host_core::{
+    adapt, admission, courier, cut, door, error, files, host, identity, instance, runtime, screen,
+    session, signaling, sound, store, supervisor, system,
+};
 
 /// Cada cuanto se mira si otra copia pidio ver esta ventana.
 const SHOW_POLL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -170,40 +134,4 @@ fn show_when_asked(app: tauri::AppHandle, instance: instance::Instance) {
             }
         }
     });
-}
-
-/// Directorio donde el host guarda su identidad y su base de datos.
-///
-/// En Windows es `%APPDATA%\NexusRemote`. En Linux, usado solo para
-/// desarrollo, `$XDG_DATA_HOME/NexusRemote` o `~/.local/share/NexusRemote`.
-#[must_use]
-pub fn data_directory() -> std::path::PathBuf {
-    let base = if cfg!(windows) {
-        std::env::var_os("APPDATA").map(std::path::PathBuf::from)
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| std::path::PathBuf::from(home).join(".local/share"))
-            })
-    };
-
-    base.unwrap_or_else(std::env::temp_dir).join(DATA_DIR_NAME)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_data_directory_ends_with_the_app_folder() {
-        let dir = data_directory();
-        assert!(
-            dir.ends_with(DATA_DIR_NAME),
-            "ruta inesperada: {}",
-            dir.display()
-        );
-        assert!(dir.is_absolute(), "deberia ser absoluta: {}", dir.display());
-    }
 }

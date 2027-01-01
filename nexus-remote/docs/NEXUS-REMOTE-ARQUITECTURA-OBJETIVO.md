@@ -40,7 +40,7 @@ que captura y maneja.
 | | Decisión |
 | --- | --- |
 | **D1** | Fase 1 autorizada. **Cada fase siguiente necesita su propia autorización expresa** |
-| **D2** | Dos servicios separados: **sin decidir**. Hace falta antes de la fase 2 |
+| **D2** | Dos servicios separados: **sí** (31/12/2026), con la fase 2 autorizada |
 | **D3** | El PIN o la contraseña de Windows **se teclea desde el iPhone** en la pantalla de inicio de sesión. Nunca se guarda, se registra ni pasa por archivos temporales |
 | **D4** | Reiniciar y apagar a distancia: **excluidos por completo**. No se implementan en ninguna fase sin una nueva autorización expresa |
 | **D5** | Habrá un Mac prestado con Xcode para compilar y probar el cliente nativo. La cuota anual de Apple está sin decidir |
@@ -554,12 +554,12 @@ abierto, y se repite cuando cambia.
 | --- | --- | --- |
 | [0015](architecture/ADR-0015-lista-de-conocidos.md) Lista de conocidos en el servidor (escrito) | 1 | Revisa 0011 |
 | [0016](architecture/ADR-0016-sesion-independiente-del-servidor.md) Sesión independiente de la señalización (escrito) | 1 | — |
-| 0017 Dos servicios y agentes | 2 | Completa 0002 |
-| 0018 Canal local autenticado | 2 | — |
-| 0019 Captura en el escritorio seguro | 4 | — |
+| [0026](architecture/ADR-0026-dos-servicios-y-agentes.md) Dos servicios y agentes (escrito) | 2 | Completa 0002 |
+| [0027](architecture/ADR-0027-canal-local.md) Canal local autenticado (escrito) | 2 | — |
+| Captura en el escritorio seguro | 4 | — |
 | ~~0020 Confirmación con Face ID~~ | — | Retirado: era para reiniciar y apagar |
-| 0021 Claves P-256 | 6 | Amplía 0004 |
-| 0022 IPv6, STUN y CGNAT | 5 | Revisa 0006 |
+| Claves P-256 | 6 | Amplía 0004 |
+| IPv6, STUN y CGNAT | 5 | Revisa 0006 |
 
 ---
 
@@ -623,4 +623,6 @@ Todo esto es la fase 0 y no cambia nada en el PC:
 Las páginas de Microsoft, Cloudflare y GitHub se han consultado a través del buscador,
 porque este entorno no puede abrirlas; la de Apple sobre el Secure Enclave se ha leído
 completa. **No se ha encontrado documentación** de si DPAPI funciona con la cuenta virtual
-de un servicio, ni de la captura actual en `Winlogon`. Ambas se comprueban en la fase 2.
+de un servicio. Se comprobó en la fase 2 que sí
+([ADR-0026](architecture/ADR-0026-dos-servicios-y-agentes.md)). La captura actual en
+`Winlogon` no se ha probado: ahí se usarán Desktop Duplication y GDI, que sí funcionan.

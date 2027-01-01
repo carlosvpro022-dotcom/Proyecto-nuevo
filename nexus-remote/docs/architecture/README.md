@@ -34,3 +34,5 @@ de otra manera**, que es lo que se pierde con el tiempo.
 | [0023](ADR-0023-copiar-y-pegar.md) | Copiar y pegar texto entre el teléfono y el PC | Aceptada |
 | [0024](ADR-0024-archivos-en-el-telefono.md) | Ver y descargar archivos del PC en el teléfono | Aceptada |
 | [0025](ADR-0025-sonido-del-pc.md) | Oír en el teléfono lo que suena en el PC | Aceptada |
+| [0026](ADR-0026-dos-servicios-y-agentes.md) | Dos servicios y un agente en cada escritorio | Aceptada, sin construir |
+| [0027](ADR-0027-canal-local.md) | Un canal dentro del PC que sabe quién hay al otro lado | Aceptada |

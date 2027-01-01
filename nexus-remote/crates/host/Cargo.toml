@@ -1,0 +1,38 @@
+[package]
+name = "nexus-host-core"
+description = "El host de NEXUS REMOTE, sin ventana"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+nexus-audio = { version = "0.1.0", path = "../audio" }
+nexus-capture = { version = "0.1.0", path = "../capture" }
+nexus-clipboard = { version = "0.1.0", path = "../clipboard" }
+nexus-core = { version = "0.1.0", path = "../core" }
+nexus-file-transfer = { version = "0.1.0", path = "../file-transfer" }
+nexus-input = { version = "0.1.0", path = "../input" }
+nexus-keyvault = { version = "0.1.0", path = "../keyvault" }
+nexus-power = { version = "0.1.0", path = "../power" }
+nexus-security = { version = "0.1.0", path = "../security" }
+nexus-transport = { version = "0.1.0", path = "../transport" }
+nexus-video = { version = "0.1.0", path = "../video" }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sysinfo = "0.38.4"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
+tracing = "0.1.44"
+zeroize = "1.9.1"
+
+[dev-dependencies]
+sha2 = "0.11.1"
+tempfile = "3.27.0"
+
+[lints]
+workspace = true

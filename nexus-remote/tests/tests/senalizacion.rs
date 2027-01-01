@@ -400,7 +400,7 @@ async fn la_comprobacion_del_host_informa_de_lo_que_encuentra() {
     let server = TestServer::start().await;
     let host = Device::host("PC del salon");
 
-    let probe = nexus_windows_host::signaling::probe(
+    let probe = nexus_host_core::signaling::probe(
         &server.url,
         &host.info,
         &host.capabilities,
@@ -424,7 +424,7 @@ async fn la_comprobacion_explica_que_falta_el_testigo_de_alta() {
     let server = TestServer::start().await;
     let host = Device::host("PC del salon");
 
-    let probe = nexus_windows_host::signaling::probe(
+    let probe = nexus_host_core::signaling::probe(
         &server.url,
         &host.info,
         &host.capabilities,
@@ -447,7 +447,7 @@ async fn la_comprobacion_explica_un_servidor_que_no_responde() {
     let host = Device::host("PC del salon");
 
     // Puerto cerrado en la propia maquina: falla al instante y sin DNS.
-    let probe = nexus_windows_host::signaling::probe(
+    let probe = nexus_host_core::signaling::probe(
         "ws://127.0.0.1:1/v1/signaling",
         &host.info,
         &host.capabilities,
@@ -472,7 +472,7 @@ async fn la_comprobacion_avisa_cuando_no_hay_relay() {
     let server = TestServer::start().await;
     let host = Device::host("PC del salon");
 
-    let probe = nexus_windows_host::signaling::probe(
+    let probe = nexus_host_core::signaling::probe(
         &server.url,
         &host.info,
         &host.capabilities,

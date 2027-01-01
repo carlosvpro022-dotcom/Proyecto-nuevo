@@ -25,7 +25,7 @@ nexus-security = { path = "../crates/security" }
 nexus-transport = { path = "../crates/transport" }
 nexus-video = { path = "../crates/video" }
 nexus-signaling = { path = "../server/signaling" }
-nexus-windows-host = { path = "../apps/windows-host/src-tauri" }
+nexus-host-core = { path = "../crates/host" }
 bytes = "1.10.1"
 openh264 = "0.9.9"
 rtc = "0.21.1"

@@ -125,6 +125,8 @@ nexus-remote/
 │   ├── core/               protocolo, permisos, estados      ← el contrato
 │   ├── security/           identidad, emparejamiento, defensas
 │   ├── transport/          WebRTC, ICE, enlace de señalización
+│   ├── host/               lo que el PC hace, sin ventana
+│   ├── local-channel/      hablar entre procesos del PC
 │   ├── capture/            captura de pantalla y control de ritmo
 │   ├── video/              escalado, H.264 y troceado en RTP
 │   ├── input/              ratón y teclado
@@ -147,7 +149,7 @@ nexus-remote/
 │   ├── turn/               configuración de Coturn
 │   └── deployment/         pendiente
 ├── docs/
-│   ├── architecture/       decisiones y por qué (16 ADR)
+│   ├── architecture/       decisiones y por qué (27 ADR)
 │   ├── security/           qué protege y qué no
 │   └── deployment/         guías
 ├── scripts/                preparar entorno, verificar, empaquetar

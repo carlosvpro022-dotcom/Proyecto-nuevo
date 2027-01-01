@@ -10,7 +10,7 @@
 //! - La conexion entre los dos extremos es WebRTC de verdad: ICE descubre un
 //!   camino, DTLS cifra, y los datos van por un canal SCTP.
 //! - El manejador que recibe la orden al final es el del producto
-//!   (`nexus_windows_host::session::SessionHandler`), no una copia escrita para
+//!   (`nexus_host_core::session::SessionHandler`), no una copia escrita para
 //!   la prueba: comprueba el permiso, resuelve a coordenadas absolutas y
 //!   entrega al inyector.
 //!
@@ -31,6 +31,7 @@ use nexus_core::protocol::control::{ControlMessage, ControlRequest};
 use nexus_core::protocol::input::{InputEvent, KeyState, PointerButton};
 use nexus_core::protocol::signaling::{ClientToServer, ServerToClient};
 use nexus_core::{DeviceId, PermissionSet, RequestId, SessionId};
+use nexus_host_core::session::SessionHandler;
 use nexus_input::ResolvedInput;
 use nexus_security::{
     AuthRole, BindingProof, DeviceIdentity, DevicePublicKey, SecurityError, SessionBinding,
@@ -39,7 +40,6 @@ use nexus_transport::client::SignalingClient;
 use nexus_transport::peer::{
     CONTROL_CHANNEL, INPUT_CHANNEL, LinkPhase, PeerEvent, PeerRole, PeerSession,
 };
-use nexus_windows_host::session::SessionHandler;
 
 /// Tope total de la prueba. ICE y DTLS tardan, pero no tanto.
 const TIMEOUT: Duration = Duration::from_secs(45);

@@ -11,11 +11,11 @@ use std::sync::{Arc, Mutex};
 use comun::{Device, HostDeProducto, STEP_TIMEOUT, TestServer, esperar};
 use nexus_core::protocol::signaling::{ClientToServer, PairingOutcome, ServerToClient};
 use nexus_core::{DeviceId, PairingId, PermissionSet, Timestamp};
+use nexus_host_core::HostService;
+use nexus_host_core::host::PairingRequest;
+use nexus_host_core::runtime::RuntimeEvent;
 use nexus_security::DeviceIdentity;
 use nexus_transport::client::SignalingClient;
-use nexus_windows_host::HostService;
-use nexus_windows_host::host::PairingRequest;
-use nexus_windows_host::runtime::RuntimeEvent;
 
 type Servicio = Arc<Mutex<HostService>>;
 
