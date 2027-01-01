@@ -1,0 +1,82 @@
+NEXUS REMOTE - prueba en su propio PC
+=====================================
+
+Sirve para comprobar que la captura, el raton y el teclado funcionan en su
+equipo. No hace falta dominio ni abrir puertos. Haga esto primero. Para entrar
+desde el iPhone, vea el final.
+
+ARRANCAR
+
+1. Descomprima la carpeta entera y haga doble clic en iniciar.bat.
+   Windows avisara de que no conoce al autor, porque los programas no estan
+   firmados: "Mas informacion" y "Ejecutar de todas formas".
+2. Se abren una ventana negra, con la direccion y el testigo, y la aplicacion.
+
+CONFIGURAR (la direccion, solo la primera vez)
+
+3. En Configuracion, pegue la direccion del servidor y guarde:
+      ws://127.0.0.1:8443/v1/signaling
+4. En Panel, pegue el testigo de la ventana negra y pulse "Empezar a atender".
+   El testigo cambia cada vez que arranca iniciar.bat.
+
+EMPAREJAR EL NAVEGADOR DE ESTE PC
+
+5. En Conexion remota, pulse "Empezar" y despues "Copiar el enlace".
+6. Pegue el enlace en Chrome o Edge, en este mismo PC.
+7. Compare la huella del navegador con la del aviso de la aplicacion. Si son
+   identicas, pulse "Coincide, autorizar".
+8. Acepte la sesion en el aviso siguiente.
+
+QUE DEBERIA PASAR
+
+Ver su propia pantalla dentro del navegador, repetida como en dos espejos
+enfrentados. Al mover el raton sobre esa imagen se mueve el de verdad: es normal
+que se note raro, porque el PC se esta controlando a si mismo.
+
+SI ALGO FALLA
+
+Ejecute nexus-diagnostico.exe y mande su informe, junto con el mensaje exacto y
+el numero del paso.
+Si la aplicacion no llega a abrirse, instale "WebView2 Runtime" de Microsoft
+(Windows 11 ya lo trae).
+
+
+ENTRAR DESDE EL IPHONE
+======================
+
+Cuando lo anterior funcione. Hay dos formas:
+- Con Tailscale en el PC y en el iPhone, con la misma cuenta. El nombre es el que
+  Tailscale da a este PC y acaba en .ts.net. No hay que tocar el router.
+- Con un nombre gratis de duckdns.org y tres puertos abiertos en su router.
+La guia completa esta en docs/deployment/en-el-mismo-pc.md del proyecto.
+
+1. Cierre la ventana negra de la prueba.
+2. Abra configurar-servidor.bat y conteste. Al final le dice que puertos abrir y
+   que escribir en la aplicacion.
+3. Abra iniciar-servidor.bat y dejelo abierto.
+4. Abra comprobar-servidor.bat: dice que falta, si falta algo.
+5. En la aplicacion, ponga lo que le indico el paso 2. Pegue el testigo, pulse
+   "Empezar a atender" y marque "Empezar a atender al abrir la aplicacion".
+6. En Conexion remota pulse "Empezar" y escanee el QR con el iPhone.
+
+La carpeta "datos" guarda la configuracion. El testigo y el token de DuckDNS van
+cifrados con su cuenta de Windows. No la copie a otro sitio ni la comparta.
+
+
+QUE ATIENDA SIN VENTANAS ABIERTAS
+=================================
+
+Cuando ya entre desde el iPhone con Tailscale. Hasta aqui, si se cierra la ventana
+negra o la aplicacion, el PC deja de atender. Instalado como servicio, arranca con
+Windows y se levanta solo si se cae.
+
+1. Cierre la aplicacion y la ventana negra.
+2. Abra instalar-servicios.bat y acepte el permiso de Windows.
+3. Compruebe que la lista de dispositivos es la suya.
+
+No hay que volver a emparejar. Para actualizar, repita lo mismo con la carpeta
+nueva. Para volver atras, quitar-servicios.bat. La ventana de NEXUS REMOTE queda en
+el menu Inicio. Para dar acceso a otro dispositivo, le pedira abrirla como
+administrador.
+
+Hagalo delante del PC: si algo falla, puede quedarse sin acceso remoto.
