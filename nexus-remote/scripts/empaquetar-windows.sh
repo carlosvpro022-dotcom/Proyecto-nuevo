@@ -35,8 +35,11 @@ ln -sf "$(realpath "$(x86_64-w64-mingw32-g++ -print-file-name=libstdc++.a)")" "$
 # paquete.
 pruebas=()
 [ "${1:-}" != --pruebas ] || pruebas=(nucleo_de_pruebas pedir casa_usada tailscale_de_mentira)
+#
+# Se suma a `RUSTFLAGS`, no se pone en la variable propia de Windows: si las dos existen,
+# cargo solo mira la primera.
 programas=(nexus-host nexus-signaling nexus-supervisor nexus-entrada nexus-agente nexus-nucleo nexus-instalador)
-CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-L native=$PWD/$estaticas" \
+RUSTFLAGS="${RUSTFLAGS:-} -L native=$PWD/$estaticas" \
   cargo build --release --target "$objetivo" --features tauri/custom-protocol \
   -p nexus-windows-host -p nexus-signaling -p nexus-supervisor -p nexus-entrada \
   -p nexus-agent -p nexus-nucleo -p nexus-installer \
