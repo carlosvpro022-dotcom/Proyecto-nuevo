@@ -66,6 +66,32 @@ impl SoundControl {
         })
     }
 
+    /// Empieza a estos kilobits por segundo, ya decididos en otro proceso.
+    #[must_use]
+    pub fn at(kbps: u32) -> Arc<Self> {
+        Arc::new(Self {
+            stop: AtomicBool::new(false),
+            kbps: AtomicU32::new(kbps.clamp(6, 510)),
+        })
+    }
+
+    /// Cambia los kilobits por segundo, ya decididos en otro proceso.
+    pub fn set_kbps(&self, kbps: u32) {
+        self.kbps.store(kbps.clamp(6, 510), Ordering::Relaxed);
+    }
+
+    /// Kilobits por segundo de ahora.
+    #[must_use]
+    pub fn kbps(&self) -> u32 {
+        self.kbps.load(Ordering::Relaxed)
+    }
+
+    /// Si se pidio parar.
+    #[must_use]
+    pub fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
     /// Ajusta la tasa a lo que cabe por la red.
     pub fn adapt(&self, network_kbps: Option<u32>) {
         self.kbps

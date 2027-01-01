@@ -43,6 +43,7 @@ use nexus_file_transfer::{
     Accepted, Access, AccessPolicy, ChunkReader, ChunkWriter, Direction, Frame, TransferTracker,
     list_dir_where,
 };
+use serde::{Deserialize, Serialize};
 
 /// Bytes que tienen que pasar antes de volver a informar del progreso.
 ///
@@ -246,7 +247,8 @@ impl Files for FileService {
 }
 
 /// Lo que la tarea de envio cuenta de vuelta al servicio.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransferReport {
     /// Transferencia afectada.
     pub transfer_id: TransferId,
@@ -262,7 +264,7 @@ pub struct TransferReport {
 }
 
 /// Final de una transferencia vista por la tarea que la movia.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TransferOutcome {
     /// Se envio el archivo completo.
     Completed,

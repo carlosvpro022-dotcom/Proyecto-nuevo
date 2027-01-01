@@ -2546,6 +2546,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "nexus-agent"
+version = "0.1.0"
+dependencies = [
+ "nexus-capture",
+ "nexus-clipboard",
+ "nexus-core",
+ "nexus-file-transfer",
+ "nexus-host-core",
+ "nexus-input",
+ "nexus-local-channel",
+ "nexus-power",
+ "serde",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nexus-audio"
 version = "0.1.0"
 dependencies = [
@@ -2632,6 +2650,7 @@ name = "nexus-input"
 version = "0.1.0"
 dependencies = [
  "nexus-core",
+ "serde",
  "thiserror 2.0.21",
  "windows",
 ]
@@ -2768,6 +2787,7 @@ dependencies = [
 name = "nexus-windows-host"
 version = "0.1.0"
 dependencies = [
+ "nexus-agent",
  "nexus-audio",
  "nexus-capture",
  "nexus-clipboard",

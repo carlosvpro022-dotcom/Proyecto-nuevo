@@ -313,6 +313,13 @@ jobs:
         run: node scripts/verificar-archivos.mjs
       - name: Oir el PC
         run: node scripts/verificar-sonido.mjs
+      - name: Lo mismo, con el escritorio en manos de un agente
+        env:
+          NEXUS_PRUEBAS_AGENTE: 1
+        run: |
+          for cual in cliente-web pantallas portapapeles archivos sonido; do
+            node "scripts/verificar-$cual.mjs"
+          done
       - name: Los guiones con una red privada
         run: node scripts/verificar-red-privada.mjs "$(command -v pwsh)"
       - name: Dos redes con sus routers

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 nexus-core = { version = "0.1.0", path = "../core" }
+serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 
 [lints]

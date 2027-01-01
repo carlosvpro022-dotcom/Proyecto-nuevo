@@ -167,15 +167,14 @@ impl Expected {
 
 /// El extremo que espera.
 ///
-/// Atiende a uno cada vez. La tuberia del siguiente se crea antes de soltar la del
-/// anterior: su nombre nunca queda libre, asi que nadie puede ocuparlo entre visitas.
+/// La tuberia del siguiente se crea antes de entregar la de quien llego: su nombre nunca
+/// queda libre, asi que nadie puede ocuparlo entre visitas.
 /// No se reutiliza la misma porque `mio` 1.2.4 conserva el cierre de la visita anterior.
 #[derive(Debug)]
 pub struct Listener {
     pipe: NamedPipeServer,
     name: String,
     access: SecurityDescriptor,
-    occupied: bool,
 }
 
 impl Listener {
@@ -192,42 +191,44 @@ impl Listener {
             pipe: create(name, &access, true)?,
             name: name.to_owned(),
             access,
-            occupied: false,
         })
     }
 
     /// Espera a que llegue quien debe, y despide a cualquier otro.
     ///
-    /// Despide tambien al visitante anterior si seguia conectado: lo que este no
-    /// hubiera leido puede perderse.
+    /// Lo que devuelve es de quien llama y dura lo que quiera. La tuberia del siguiente
+    /// ya existe entonces: el nombre nunca queda libre.
     ///
     /// # Errors
     ///
-    /// Si falla la tuberia. Un extrano no es un error: se anota y se sigue.
-    pub async fn accept(&mut self, expected: &Expected) -> ChannelResult<&mut NamedPipeServer> {
+    /// Si no se puede preparar la del siguiente. Un extrano, o alguien que entra y se
+    /// va, no es un error: se anota y se sigue.
+    pub async fn accept(&mut self, expected: &Expected) -> ChannelResult<NamedPipeServer> {
         loop {
-            if self.occupied {
-                self.pipe = create(&self.name, &self.access, false)?;
-                self.occupied = false;
-            }
-            self.pipe.connect().await?;
-            self.occupied = true;
-            match self.visitor().and_then(|pid| expected.check(pid)) {
-                Ok(()) => return Ok(&mut self.pipe),
+            let arrived = self.pipe.connect().await;
+            let next = create(&self.name, &self.access, false)?;
+            let pipe = std::mem::replace(&mut self.pipe, next);
+            let checked = arrived
+                .map_err(ChannelError::from)
+                .and_then(|()| visitor(&pipe))
+                .and_then(|pid| expected.check(pid));
+            match checked {
+                Ok(()) => return Ok(pipe),
                 Err(error) => {
                     tracing::warn!(canal = %self.name, %error, "visita rechazada");
                 }
             }
         }
     }
+}
 
-    fn visitor(&self) -> ChannelResult<u32> {
-        let mut pid = 0;
-        // SAFETY: la tuberia es nuestra y sigue abierta.
-        unsafe { GetNamedPipeClientProcessId(HANDLE(self.pipe.as_raw_handle()), &raw mut pid) }
-            .map_err(io::Error::from)?;
-        Ok(pid)
-    }
+/// El proceso que abrio el otro extremo.
+fn visitor(pipe: &NamedPipeServer) -> ChannelResult<u32> {
+    let mut pid = 0;
+    // SAFETY: la tuberia es nuestra y sigue abierta.
+    unsafe { GetNamedPipeClientProcessId(HANDLE(pipe.as_raw_handle()), &raw mut pid) }
+        .map_err(io::Error::from)?;
+    Ok(pid)
 }
 
 /// Una tuberia nueva con ese nombre. `first` exige que no hubiera ninguna.

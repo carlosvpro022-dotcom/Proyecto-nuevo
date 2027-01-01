@@ -30,6 +30,9 @@
 //!                        `cambia` de altavoces, o `falta` porque no hay
 //! ```
 //!
+//! Con `NEXUS_PRUEBAS_AGENTE`, el escritorio se maneja a traves de un agente, como hara
+//! el servicio, en lugar de directamente.
+//!
 //! Escribe una linea JSON en la salida con la URL, el identificador y la clave
 //! publica del host. Despues, `ENTRADA ...` por cada orden de raton o teclado,
 //! `COPIADO <json>` por cada texto que llega al portapapeles, `SONIDO empieza` y
@@ -42,6 +45,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use nexus_agent::wire::LANES;
+use nexus_agent::{AgentLanes, CoreLanes, RemoteDesktop, Stream};
 use nexus_audio::{AudioBuffer, AudioCapturer, AudioError, AudioFormat, AudioResult};
 use nexus_capture::capturer::ScreenCapturer;
 use nexus_capture::error::CaptureError;
@@ -56,11 +61,40 @@ use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
 use nexus_windows_host::HostService;
 use nexus_windows_host::cut::SessionCut;
-use nexus_windows_host::desktop::LocalDesktop;
+use nexus_windows_host::desktop::{Desktop, LocalDesktop};
 use nexus_windows_host::door::SessionDoor;
 use nexus_windows_host::runtime::{HostRuntime, InjectorSource, RuntimeConfig, RuntimeEvent};
 use nexus_windows_host::screen::CapturerSource;
 use nexus_windows_host::supervisor::StoreLookup;
+
+/// El escritorio de pruebas, directamente o a traves de un agente.
+fn escritorio() -> Arc<dyn Desktop> {
+    let propio = Arc::new(LocalDesktop {
+        injectors: Arc::new(EntradaEscrita),
+        capturers: Arc::new(PantallaSintetica),
+        clipboards: || Box::new(PortapapelesEscrito),
+        sounds: || Box::new(Tonos::default()),
+    });
+    if std::env::var_os("NEXUS_PRUEBAS_AGENTE").is_none() {
+        return propio;
+    }
+    let (suyas, nuestras): (Vec<Stream>, Vec<Stream>) = (0..LANES.len())
+        .map(|_| {
+            let (a, b) = tokio::io::duplex(64 * 1024);
+            (Box::new(a) as Stream, Box::new(b) as Stream)
+        })
+        .unzip();
+    let vias = |v: Vec<Stream>| v.try_into().ok().expect("son cinco");
+    let remoto = RemoteDesktop::new().expect("hilos del agente");
+    let puerta = remoto.attacher();
+    let nuestras = CoreLanes::new(vias(nuestras));
+    remoto
+        .runtime()
+        .spawn(async move { puerta.attach(nuestras).await });
+    tokio::spawn(nexus_agent::serve(propio, AgentLanes::new(vias(suyas))));
+    eprintln!("[host] el escritorio va por un agente");
+    Arc::new(remoto)
+}
 
 /// Testigo de alta del servidor que se arranca aqui.
 const TESTIGO: &str = "testigo-de-alta-del-host-de-pruebas-del-cliente-web";
@@ -548,12 +582,7 @@ async fn main() {
         },
         identity,
         Arc::clone(&registro) as _,
-        Arc::new(LocalDesktop {
-            injectors: Arc::new(EntradaEscrita),
-            capturers: Arc::new(PantallaSintetica),
-            clipboards: || Box::new(PortapapelesEscrito),
-            sounds: || Box::new(Tonos::default()),
-        }),
+        escritorio(),
         eventos,
     )
     .with_pairing(registro)

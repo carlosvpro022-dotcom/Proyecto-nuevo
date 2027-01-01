@@ -14,10 +14,13 @@ use nexus_core::protocol::input::{
     InputEvent, KeyCode, KeyState, Modifiers, PointerButton, ScrollDelta,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::{InputError, InputResult};
 
 /// Orden de entrada ya validada y en coordenadas absolutas.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum ResolvedInput {
     /// Mover el cursor a un punto del escritorio virtual.
     MoveCursor {

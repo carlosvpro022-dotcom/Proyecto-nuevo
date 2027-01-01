@@ -1,0 +1,29 @@
+[package]
+name = "nexus-agent"
+description = "El escritorio de una persona, manejado desde un servicio que no tiene escritorio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+nexus-clipboard = { version = "0.1.0", path = "../clipboard" }
+nexus-core = { version = "0.1.0", path = "../core" }
+nexus-file-transfer = { version = "0.1.0", path = "../file-transfer" }
+nexus-host-core = { version = "0.1.0", path = "../host" }
+nexus-input = { version = "0.1.0", path = "../input" }
+nexus-local-channel = { version = "0.1.0", path = "../local-channel" }
+nexus-power = { version = "0.1.0", path = "../power" }
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+nexus-capture = { version = "0.1.0", path = "../capture" }
+tempfile = "3.27.0"
+
+[lints]
+workspace = true
