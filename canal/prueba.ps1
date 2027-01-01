@@ -1,3 +1,4 @@
+$ErrorActionPreference = 'Continue'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Esto solo se ejecuta en GitHub' }
 "Usuario: $(whoami)"
 $mal = 0
