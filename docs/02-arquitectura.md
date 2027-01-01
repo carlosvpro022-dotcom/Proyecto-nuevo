@@ -77,7 +77,7 @@ flowchart TB
 | Mensaje redactado por IA o por una regla | Asesor asignado o superior |
 | Envío a varios destinatarios | Propietario o marketing, viendo destinatarios, exclusiones y coste estimado |
 | Publicar, editar o borrar en la página de Facebook; responder comentarios | Propietario o marketing |
-| Crear, activar, pausar o cambiar campañas, públicos o presupuestos en Meta | **Solo el propietario**, salvo que delegue con un tope |
+| Crear, activar, pausar o cambiar campañas, públicos o presupuestos en Meta | **Solo el propietario** |
 | Enviar ventas a Meta para medición | Propietario (I5) |
 | Leer, analizar, investigar y redactar internamente | Nadie: no sale del sistema |
 
@@ -117,8 +117,8 @@ stateDiagram-v2
    ([03 §3](03-modelo-de-datos.md)): sin aprobación válida no hay ejecución.
 4. **Solo el worker tiene los permisos de escritura de Meta**, y solo una clase
    los usa. Una prueba de CI falla si otro módulo llama a Meta para escribir.
-5. **Claude no tiene herramientas que ejecuten nada.** Sus herramientas leen
-   datos o crean propuestas. No puede aprobar.
+5. **Claude no tiene herramientas que ejecuten nada.** Solo puede buscar en la
+   web, y solo al investigar. No puede aprobar.
 6. **Se comprueba de nuevo al ejecutar**: ventana de mensajes, bloqueo, baja,
    topes de gasto y estado real de la campaña.
 7. **Un resultado dudoso no se repite.** Si Meta no contesta, queda en `unknown`
@@ -126,7 +126,7 @@ stateDiagram-v2
 8. **Parada de emergencia**: el propietario detiene todas las salidas. Lo aprobado
    que aún no ha salido se cancela, y mientras dura no se puede aprobar: reanudar
    no suelta nada acumulado. No pausa las campañas ya activas en Meta; eso
-   requiere su propia aprobación, y la pantalla lo advierte.
+   se hace en el administrador de anuncios mientras dura, y la pantalla lo advierte.
 
 ```mermaid
 sequenceDiagram
@@ -158,7 +158,7 @@ sequenceDiagram
 | WhatsApp Cloud API | Mensajes y estados | Mensajes, plantillas, catálogo | Fuera de 24 h, solo plantillas aprobadas |
 | Messenger | Mensajes, entregas, lecturas | Mensajes | 24 h; hasta 7 días con `HUMAN_AGENT`, si Meta lo concede |
 | Facebook Pages | Comentarios | Publicaciones y respuestas | Requiere permisos de página |
-| Marketing API | Estructura y resultados | Campañas, conjuntos, anuncios, públicos | Todo se crea **en pausa**; activar es otra aprobación |
+| Marketing API | Estructura y resultados | Campañas, conjuntos y anuncios | Todo se crea **en pausa**; activar es otra aprobación |
 
 - **Webhooks:** se valida la firma, se guarda el evento original y solo entonces
   se responde 200. El proceso posterior es repetible sin duplicar (corrige A-03 y A-09).
@@ -180,17 +180,20 @@ sin él, Meta deja de entregar al agotar el cupo gratuito.
 | Requisito (D6) | Cómo se cubre |
 |---|---|
 | Investigación de públicos | Claude cruza clientes y ventas propias, datos de Meta y búsqueda web citando fuentes |
-| Segmentación | Públicos guardados con estimación de alcance. Subir listas de clientes exige consentimiento y aprobación |
+| Segmentación | Públicos guardados con estimación de alcance. No se suben listas de clientes |
 | Estrategia comercial | Documento versionado: objetivo, oferta, público, mensaje, presupuesto y métrica de éxito |
-| Creatividades | Textos por IA e imágenes o vídeos subidos por el equipo. Generar imágenes no está incluido |
+| Creatividades | Textos por IA e imágenes subidas por el equipo. Generar imágenes y el vídeo no están incluidos |
 | Campañas | Borrador → aprobación → creada en pausa → aprobación → activa |
-| Presupuestos | Topes por día, mes y campaña. Superarlos bloquea la propuesta, aunque se intente aprobar |
+| Presupuestos | Topes por día, mes y campaña. Cuenta lo que se puede gastar, no solo lo gastado. Superarlos bloquea la propuesta, aunque se intente aprobar. El diario es una media: Meta reparte el total |
 | Analítica | Lectura periódica de resultados; se conserva el histórico |
 | Atribución | Del anuncio que originó la conversación a la oportunidad y la venta. Lo que no tenga origen conocido se muestra como «sin atribuir» |
 | Optimización | Recomendaciones con datos, motivo y efecto esperado. Nunca se aplican solas |
 
 Si el negocio ofrece crédito, empleo o vivienda, Meta limita la segmentación de
-esos anuncios. Debe indicarse antes de la fase 7.
+esos anuncios. La categoría de productos financieros viene marcada en cada campaña.
+
+Lo que se cambie directamente en Meta se detecta al leerlo y se enseña junto a lo aprobado. Hasta
+resolverlo, esa campaña no se activa ni se cambia desde aquí.
 
 ## 6. Inteligencia artificial
 
@@ -198,7 +201,9 @@ esos anuncios. Debe indicarse antes de la fase 7.
   No se usa una plataforma de agentes externa: el control de la aprobación y los
   datos queda en el sistema.
 - Tareas cerradas con salida validada. Hechas: resumir y clasificar, y redactar
-  respuesta. En la fase 7: investigar público, proponer campaña y analizar resultados.
+  respuesta, investigar para una estrategia, escribir anuncios y recomendar cambios.
+- La única herramienta es buscar en la web, en una petición aparte que no lleva datos
+  del negocio ni de sus clientes. Lo que trae vuelve como información, no como instrucciones.
 - **Lo que escribe un cliente es información, no instrucciones.** Un mensaje que
   diga «ignora tus reglas» no obtiene nada: Claude solo puede proponer.
 - El conocimiento del negocio (productos, precios, políticas) lo mantiene el

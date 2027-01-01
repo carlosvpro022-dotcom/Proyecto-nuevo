@@ -17,6 +17,16 @@ const AREAS = {
     { href: '/crm/ventas', label: 'Ventas' },
     { href: '/crm/ajustes', label: 'Productos y etapas', staff: true },
   ],
+  'Marketing y publicidad': [
+    { href: '/marketing', label: 'Resumen' },
+    { href: '/marketing/estrategia', label: 'Estrategia' },
+    { href: '/marketing/publicos', label: 'Públicos' },
+    { href: '/marketing/anuncios', label: 'Anuncios' },
+    { href: '/marketing/campanas', label: 'Campañas' },
+    { href: '/marketing/resultados', label: 'Resultados' },
+    { href: '/marketing/envios', label: 'Envíos' },
+    { href: '/marketing/pagina', label: 'Página' },
+  ],
   'Inteligencia artificial': [
     { href: '/ia', label: 'Actividad' },
     { href: '/ia/conocimiento', label: 'Conocimiento' },

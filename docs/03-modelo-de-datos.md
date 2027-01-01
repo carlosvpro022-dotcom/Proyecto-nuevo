@@ -64,37 +64,37 @@ erDiagram
 
 ```mermaid
 erDiagram
-  strategies ||--o{ ad_campaigns : "orienta"
-  audiences ||--o{ ad_sets : "segmenta"
-  ad_campaigns ||--|{ ad_sets : "agrupa"
-  ad_sets ||--|{ ads : "contiene"
+  strategies ||--o{ strategy_versions : "guarda"
+  strategies |o--o{ ad_campaigns : "orienta"
+  audiences ||--o{ ad_campaigns : "segmenta"
+  ad_campaigns ||--|{ ads : "contiene"
   creatives ||--o{ ads : "se muestra en"
-  ads ||--o{ ad_insights_daily : "mide"
+  ads |o--o{ ad_insights_daily : "mide"
   ads |o--o{ attribution_touches : "origina"
+  ad_campaigns |o--o{ ad_recommendations : "recibe"
   contacts ||--o{ attribution_touches : "llega por"
-  opportunities |o--o{ attribution_touches : "se vincula a"
-  sales ||--o{ sale_attributions : "se atribuye"
-  attribution_touches ||--o{ sale_attributions : "aporta"
   page_posts ||--o{ page_comments : "recibe"
   message_campaigns ||--|{ message_campaign_recipients : "se dirige a"
 
   ad_campaigns {
     text external_id UK "vacío hasta crearse en Meta"
-    text objective
-    bigint daily_budget_minor
-    text desired_state
-    text remote_state "lo que dice Meta"
-  }
-  ad_sets {
-    jsonb targeting
-    text_array placements "sin instagram"
+    text adset_external_id "un conjunto por campaña"
+    bigint budget_minor "total, con fecha de fin"
+    text_array placements "solo Facebook"
+    jsonb expected "lo aprobado"
+    jsonb observed "lo que dice Meta"
+    jsonb drift "en qué difieren"
   }
   attribution_touches {
-    text source "anuncio, publicación, orgánico, manual"
+    text message_ref UK "el mensaje que lo trajo"
+    text ad_external_id
     text click_id "ctwa_clid"
     timestamptz occurred_at
   }
 ```
+
+La venta no guarda su anuncio: se calcula al leer, con el último en los 90 días anteriores
+(`ad_touch`). Así una corrección o una unión de fichas cambia el resultado sin rehacer nada.
 
 ### Aprobación, IA y seguridad
 
@@ -126,6 +126,8 @@ aunque el código de la aplicación falle.
 | La parada de emergencia manda | Se comprueba, con bloqueo, al insertar la ejecución |
 | El rastro no se reescribe | El usuario `nexus_app` no puede borrar ninguna fila ni modificar aprobaciones o auditoría |
 | Lo comercial exige permiso | Una plantilla que no sea de servicio no sale sin permiso anotado, ni después de una baja. Se comprueba al ejecutar, con el contacto bloqueado |
+| Los topes de publicidad mandan | Se comprueban al aprobar y al ejecutar, con la fila de topes bloqueada. Sin topes no se aprueba |
+| Un envío a varios es una aprobación | Cada mensaje cuelga de ella y solo entra si la persona está en la lista aprobada y el texto es el aprobado |
 | Única excepción: datos personales | `erase_contact` vacía el contenido de las propuestas **cerradas** de una persona. Quedan la huella de lo aprobado, quién y cuándo. No funciona con un envío a medias o dudoso |
 
 Los siete casos que debe superar en CI (`apps/server/test/lock.test.ts`): sin
@@ -139,7 +141,7 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 |---|---|---|
 | `users` | Personas, rol, estado | Vinculada al inicio de sesión de Supabase |
 | `business_profile` | Datos del negocio, zona horaria, moneda | Una sola fila |
-| `spend_limits` | Tope mensual de IA. Los de publicidad, en la fase 7 | Solo los cambia el propietario |
+| `spend_limits` | Topes de IA (mes) y de publicidad (campaña, mes y día) | Solo los cambia el propietario |
 | `system_flags` | Parada de emergencia, funciones activas | Cada cambio se audita |
 | `audit_log` | Quién, qué, cuándo, antes y después | Solo inserción |
 | `contacts` | Persona: nombre, notas, bloqueo | Fusionable si llega por dos canales |
@@ -156,14 +158,16 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 | `tasks` | Seguimientos con responsable y fecha | «Vencida» se calcula al leer |
 | `products` | Catálogo propio | |
 | `sales`, `sale_items` | Ventas cerradas | El importe es la suma de sus líneas y no se modifica. Anular no borra |
-| `strategies` | Estrategia comercial versionada | |
-| `audiences`, `creatives` | Públicos y piezas | |
-| `ad_campaigns`, `ad_sets`, `ads` | Copia local de Meta y estado deseado | Rechaza ubicación `instagram` |
-| `ad_insights_daily` | Resultados por anuncio y día | Única por anuncio y día; se actualiza |
-| `attribution_touches`, `sale_attributions` | Origen y reparto de ventas | La suma por venta no supera el 100 % |
+| `strategies`, `strategy_versions` | Estrategia comercial versionada | Un disparador guarda cada versión |
+| `audiences`, `creatives` | Públicos y piezas | Se retiran, no se borran |
+| `meta_lookups` | Consultas a las listas y al alcance de Meta | Las contesta el worker |
+| `ad_campaigns`, `ads` | Lo aprobado, lo que hay en Meta y en qué difieren | Lista cerrada de ubicaciones de Facebook. Solo se borra un borrador |
+| `ad_insights_daily`, `ad_account_daily` | Resultados por anuncio y día, y total de la cuenta | Única por día; se actualiza |
+| `ad_recommendations` | Recomendaciones de reglas y de la IA | No cabe una sin datos, motivo y efecto |
+| `attribution_touches` | Desde qué anuncio escribió cada persona | Única por mensaje. Al borrar a la persona queda solo el anuncio y la fecha |
 | `page_posts`, `page_comments` | Copia local de la página de Facebook | Lo que se publica, cambia, borra o responde es siempre una propuesta |
 | `contact_merges` | Uniones de fichas de dos canales, con el antes y el después | Se pueden deshacer |
-| `message_campaigns`, `message_campaign_recipients` | Envíos por WhatsApp a varios | Estado por destinatario; se puede reanudar |
+| `message_campaigns`, `message_campaign_recipients` | Envíos por WhatsApp a varios | Lista cerrada al aprobar; estado por destinatario; se puede reanudar |
 | `action_proposals`, `approvals`, `outbound_executions` | §3 | §3 |
 | `ai_settings` | Encendida, modelo y qué se hace solo | Una sola fila; nace apagada |
 | `ai_runs` | Cada ejecución: motivo, consumo, coste y fuentes | Una en espera por conversación y tarea. Solo empieza si cabe en el tope |

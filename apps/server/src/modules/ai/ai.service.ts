@@ -1,12 +1,13 @@
 import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   AI_REASONS, KNOWLEDGE_MAX_CHARS, transcriptText, type AiCase, type AiCaseInput, type AiConversation, type AiReason, type AiRun, type AiSettings, type AiSettingsInput,
-  type AiTask, type KnowledgeInput, type KnowledgeItem, type User, type Verdict,
+  type ConversationTask, type KnowledgeInput, type KnowledgeItem, type MarketingAi, type MarketingAiInput, type User, type Verdict,
 } from '@nexus/contracts';
 import { Db, type Queryable } from '../../common/db.js';
 import { obstacleTo } from '../approvals/obstacles.js';
 import { AuditService, type Actor } from '../audit/audit.service.js';
 import { viewerParams, VISIBLE } from '../conversations/access.js';
+import { QUEUES } from '../jobs/queues.js';
 import { enqueueAi } from './enqueue.js';
 import { anonymize } from './minimize.js';
 
@@ -50,7 +51,7 @@ export class AiService {
   async runs(): Promise<AiRun[]> {
     const { rows } = await this.db.query<AiRun>(
       `select r.id, r.task, r.state, r.reason, u.name "requestedByName", r.conversation_id "conversationId",
-              r.conversation_id is null "isCase", r.model, p.hash "promptVersion", r.input_tokens "inputTokens", r.output_tokens "outputTokens",
+              r.conversation_id is null and r.input is null "isCase", r.model, p.hash "promptVersion", r.input_tokens "inputTokens", r.output_tokens "outputTokens",
               r.cost_micros "costMicros", r.cost_is_estimate "costIsEstimate", r.created_at at
          from ai_runs r left join users u on u.id = r.requested_by left join prompt_versions p on p.id = r.prompt_version_id
         order by r.created_at desc limit 100`,
@@ -106,7 +107,7 @@ export class AiService {
     return rows[0]!;
   }
 
-  async request(actor: Actor & { user: User }, id: string, task: AiTask): Promise<{ id: string }> {
+  async request(actor: Actor & { user: User }, id: string, task: ConversationTask): Promise<{ id: string }> {
     return this.db.tx(async (q) => {
       await this.visible(q, actor.user, id);
       await this.assertAvailable(q);
@@ -118,6 +119,28 @@ export class AiService {
         if (obstacle) throw new ConflictException(obstacle);
       }
       return { id: await enqueueAi(q, { conversationId: id }, task, actor.id) };
+    });
+  }
+
+  // ─── En marketing ───
+
+  async marketing(): Promise<MarketingAi> {
+    const { rows } = await this.db.query<MarketingAi>(
+      `select ai_unavailable() unavailable, coalesce((select jsonb_agg(x) from (
+                select distinct on (task) id, task, state, reason, input, result, sources, created_at at from ai_runs where input is not null order by task, created_at desc) x), '[]') runs`,
+    );
+    return rows[0]!;
+  }
+
+  async requestMarketing(actor: Actor, v: MarketingAiInput): Promise<{ id: string }> {
+    return this.db.tx(async (q) => {
+      await q.query(`select pg_advisory_xact_lock(hashtext('nexus:ia:marketing'))`);
+      await this.assertAvailable(q);
+      if ((await q.query(`select 1 from ai_runs where task = $1 and input is not null and state in ('queued', 'running')`, [v.task])).rowCount) throw new ConflictException('Ya lo está haciendo');
+      if (v.task === 'redactar' && !(await q.query('select 1 from strategies where id = $1', [v.strategyId])).rowCount) throw new NotFoundException('Esa estrategia ya no existe');
+      const { rows } = await q.query<{ id: string }>('insert into ai_runs (task, input, requested_by) values ($1, $2, $3) returning id', [v.task, v, actor.id]);
+      await q.query('insert into jobs_outbox (queue, ref_id) values ($1, $2)', [QUEUES.ai, rows[0]!.id]);
+      return rows[0]!;
     });
   }
 

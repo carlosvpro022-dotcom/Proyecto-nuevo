@@ -20,15 +20,15 @@ export class LibraryController {
     return this.library.read();
   }
 
-  /** Pide al worker que vuelva a leer Meta. */
+  /** Pide al worker que vuelva a leer Meta. Si acaba de hacerlo, la lectura espera unos segundos; no se pierde. */
   @Post('sync')
   @Roles(...ROLES)
   @HttpCode(202)
   async sync() {
     await this.db.query(
-      `insert into jobs_outbox (queue, ref_id)
-       select $1, $2 where not exists (
-         select 1 from jobs_outbox where queue = $1 and created_at > now() - interval '30 seconds')`,
+      `insert into jobs_outbox (queue, ref_id, run_at)
+       select $1, $2, greatest(now(), (select max(run_at) from jobs_outbox where queue = $1) + interval '10 seconds')
+        where not exists (select 1 from jobs_outbox where queue = $1 and done_at is null and failed_at is null)`,
       [QUEUES.library, randomUUID()],
     );
     return { ok: true };

@@ -33,7 +33,7 @@ export type WebhookConfig = z.infer<typeof webhookSchema>;
 export const WEBHOOK_CONFIG = Symbol('WEBHOOK_CONFIG');
 
 export function loadWebhookConfig(env: NodeJS.ProcessEnv = process.env): WebhookConfig {
-  const leaked = ['WHATSAPP_ACCESS_TOKEN', 'FACEBOOK_PAGE_ACCESS_TOKEN', 'ANTHROPIC_API_KEY'].find((name) => env[name]);
+  const leaked = ['WHATSAPP_ACCESS_TOKEN', 'FACEBOOK_PAGE_ACCESS_TOKEN', 'META_ADS_ACCESS_TOKEN', 'ANTHROPIC_API_KEY'].find((name) => env[name]);
   if (env['NODE_ENV'] === 'production' && leaked) throw new Error(`${leaked} solo debe estar en el worker, no en la API`);
   return parse(webhookSchema, env);
 }
@@ -49,12 +49,18 @@ const pageSchema = z.object({
   FACEBOOK_PAGE_ACCESS_TOKEN: z.string().min(20),
   FACEBOOK_PAGE_ID: z.string().regex(/^\d+$/),
 });
+/** La cuenta publicitaria. Los anuncios salen a nombre de la página. */
+const adsSchema = pageSchema.extend({
+  META_ADS_ACCESS_TOKEN: z.string().min(20),
+  META_AD_ACCOUNT_ID: z.string().regex(/^\d+$/, 'solo los números, sin «act_»'),
+});
 export interface MetaConfig {
   graphUrl: string;
   whatsapp: { token: string; phoneNumberId: string; accountId: string } | null;
   page: { token: string; id: string } | null;
+  ads: { token: string; account: string } | null;
 }
-export type MetaAccount = 'whatsapp' | 'page';
+export type MetaAccount = 'whatsapp' | 'page' | 'ads';
 export const META_CONFIG = Symbol('META_CONFIG');
 
 export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig {
@@ -66,12 +72,14 @@ export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig
   }
   const wa = env['WHATSAPP_ACCESS_TOKEN'] ? parse(whatsappSchema, env) : null;
   const page = env['FACEBOOK_PAGE_ACCESS_TOKEN'] ? parse(pageSchema, env) : null;
+  const ads = env['META_ADS_ACCESS_TOKEN'] ? parse(adsSchema, env) : null;
   return {
     graphUrl,
     whatsapp: wa && {
       token: wa.WHATSAPP_ACCESS_TOKEN, phoneNumberId: wa.WHATSAPP_PHONE_NUMBER_ID, accountId: wa.WHATSAPP_BUSINESS_ACCOUNT_ID,
     },
     page: page && { token: page.FACEBOOK_PAGE_ACCESS_TOKEN, id: page.FACEBOOK_PAGE_ID },
+    ads: ads && { token: ads.META_ADS_ACCESS_TOKEN, account: `act_${ads.META_AD_ACCOUNT_ID}` },
   };
 }
 

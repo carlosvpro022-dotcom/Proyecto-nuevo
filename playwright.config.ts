@@ -30,6 +30,8 @@ const env = {
   WHATSAPP_BUSINESS_ACCOUNT_ID: '222',
   FACEBOOK_PAGE_ACCESS_TOKEN: 'credencial-de-pagina-1234567890',
   FACEBOOK_PAGE_ID: '444',
+  META_ADS_ACCESS_TOKEN: 'credencial-de-anuncios-1234567890',
+  META_AD_ACCOUNT_ID: '555',
   ANTHROPIC_URL: 'http://127.0.0.1:4558',
   ANTHROPIC_API_KEY: 'credencial-de-ia-de-prueba-123',
   META_APP_SECRET: 'secreto-de-prueba',

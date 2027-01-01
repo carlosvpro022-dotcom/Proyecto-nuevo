@@ -9,6 +9,9 @@ import { DownloadService } from '../files/download.service.js';
 import { EraseService } from '../files/erase.service.js';
 import { LibrarySync } from '../meta/library.sync.js';
 import { ProfileService } from '../meta/profile.service.js';
+import { AdsSync } from '../marketing/ads.sync.js';
+import { LookupsRunner } from '../marketing/lookups.runner.js';
+import { SendsRunner } from '../marketing/sends.runner.js';
 import { PageSync } from '../page/page.sync.js';
 import { QUEUES, type QueueName } from './queues.js';
 
@@ -51,6 +54,9 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     @Inject(PageSync) private readonly page: PageSync,
     @Inject(ProfileService) profiles: ProfileService,
     @Inject(AiRunner) ai: AiRunner,
+    @Inject(AdsSync) private readonly ads: AdsSync,
+    @Inject(LookupsRunner) lookups: LookupsRunner,
+    @Inject(SendsRunner) sends: SendsRunner,
   ) {
     this.connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
     this.handlers = {
@@ -61,6 +67,8 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
       [QUEUES.erasures]: { concurrency: 1, run: (id) => erasures.run(id) },
       [QUEUES.profiles]: { concurrency: 2, run: (id) => profiles.run(id) },
       [QUEUES.library]: { concurrency: 1, run: () => this.readMeta() },
+      [QUEUES.sends]: { concurrency: 1, run: (id) => sends.run(id) },
+      [QUEUES.lookups]: { concurrency: 2, run: (id) => lookups.run(id) },
       [QUEUES.ai]: { concurrency: 2, run: (id) => ai.run(id), giveUp: (id) => ai.giveUp(id) },
     };
   }
@@ -93,6 +101,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
   private async readMeta(): Promise<void> {
     await this.library.run();
     await this.page.run();
+    await this.ads.run();
   }
 
   async relay(): Promise<void> {

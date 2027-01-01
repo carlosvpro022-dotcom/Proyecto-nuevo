@@ -112,16 +112,18 @@ Probados con Anthropic simulado. 6.2 y 6.3 esperan una cuenta real y el juicio d
 
 ### Fase 7 · Marketing y publicidad
 
-- [ ] 7.1 Recorrido completo: investigación, estrategia, público, creatividad, campaña, resultados.
-- [ ] 7.2 Toda campaña nace en pausa; crear y activar son dos aprobaciones.
-- [ ] 7.3 Superar un tope de gasto se impide incluso si alguien aprueba.
-- [ ] 7.4 La aprobación muestra gasto máximo, fechas, público, ubicaciones y anuncio tal como se verá.
-- [ ] 7.5 Se rechaza cualquier propuesta con ubicación en Instagram.
-- [ ] 7.6 Un cambio hecho directamente en Meta se detecta y se muestra.
+- [x] 7.1 Recorrido completo: investigación, estrategia, público, creatividad, campaña, resultados.
+- [x] 7.2 Toda campaña nace en pausa; crear y activar son dos aprobaciones.
+- [x] 7.3 Superar un tope de gasto se impide incluso si alguien aprueba.
+- [x] 7.4 La aprobación muestra gasto máximo, fechas, público, ubicaciones y anuncio tal como se verá.
+- [x] 7.5 Se rechaza cualquier propuesta con ubicación en Instagram.
+- [x] 7.6 Un cambio hecho directamente en Meta se detecta y se muestra.
 - [ ] 7.7 Los totales de gasto coinciden con el administrador de anuncios en el mismo periodo y zona horaria.
-- [ ] 7.8 Una venta se sigue hasta su anuncio, y las que no tienen origen aparecen sin atribuir.
-- [ ] 7.9 Las recomendaciones incluyen datos, motivo y efecto esperado, y no se aplican solas.
-- [ ] 7.10 Un envío masivo excluye bajas y contactos sin consentimiento, y se reanuda sin repetir.
+- [x] 7.8 Una venta se sigue hasta su anuncio, y las que no tienen origen aparecen sin atribuir.
+- [x] 7.9 Las recomendaciones incluyen datos, motivo y efecto esperado, y no se aplican solas.
+- [x] 7.10 Un envío masivo excluye bajas y contactos sin consentimiento, y se reanuda sin repetir.
+
+Probados con Meta simulada. 7.7 espera una cuenta publicitaria real ([informe](10-informe-fase-7.md)).
 
 ### Fase 8 · Dashboard, endurecimiento y puesta en marcha
 

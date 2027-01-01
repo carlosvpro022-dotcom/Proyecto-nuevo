@@ -25,6 +25,18 @@ const MAX_TOKENS = 6_000;
 const TIMEOUT_MS = 90_000;
 const RETRY_MS = 2_000;
 
+const MAX_SEARCHES = 5;
+const SEARCH_MICROS = 10_000;
+const SEARCH_TIMEOUT_MS = 170_000;
+/** Cuánto texto trae una búsqueda no se sabe antes: es una reserva holgada, no un máximo exacto. */
+const SEARCH_TOKENS = 150_000;
+
+export interface WebSource {
+  title: string;
+  url: string;
+  text: string;
+}
+
 export interface Ask<S extends z.ZodType> {
   model: string;
   system: string;
@@ -42,8 +54,9 @@ export type Answer<T> = { ok: true; value: T; spent: Spent } | { ok: false; reas
 const NOTHING: Spent = { inputTokens: 0, outputTokens: 0, cachedTokens: 0, micros: 0 };
 
 /**
- * El único sitio que habla con Anthropic. La petición no declara herramientas:
- * lo único que puede volver es un texto con la forma pedida.
+ * El único sitio que habla con Anthropic. Las peticiones no declaran
+ * herramientas: lo único que puede volver es un texto con la forma pedida.
+ * La excepción es `search`, que solo busca en la web y no lleva datos del negocio.
  */
 @Injectable()
 export class ClaudeClient {
@@ -57,6 +70,42 @@ export class ClaudeClient {
 
   get connected(): boolean {
     return this.client !== null;
+  }
+
+  /** Reserva para una búsqueda en la web. */
+  searchCeiling(model: string): number {
+    return Math.ceil((SEARCH_TOKENS * CACHE_WRITE + MAX_TOKENS * 5) * priceOf(model).in + MAX_SEARCHES * SEARCH_MICROS);
+  }
+
+  /** Busca y devuelve lo que puede citarse, cada fragmento con su dirección. Las direcciones las da el buscador, no el modelo. */
+  async search(model: string, system: string, user: string): Promise<Answer<WebSource[]>> {
+    if (!this.client) return { ok: false, reason: 'sin_conectar', spent: NOTHING };
+    try {
+      const message = await this.client.beta.messages.create({
+        model, max_tokens: MAX_TOKENS, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default', system,
+        messages: [{ role: 'user', content: user }], output_config: { effort: 'low' },
+        tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: MAX_SEARCHES }],
+      }, { timeout: SEARCH_TIMEOUT_MS });
+      const spent = costOf(model, message);
+      spent.micros += (message.usage.server_tool_use?.web_search_requests ?? 0) * SEARCH_MICROS;
+      if (message.stop_reason === 'refusal') return { ok: false, reason: 'rechazada', spent };
+      const found = new Map<string, WebSource>();
+      for (const block of message.content) {
+        if (block.type !== 'text') continue;
+        for (const c of block.citations ?? []) {
+          if (c.type !== 'web_search_result_location' || !/^https?:\/\//.test(c.url)) continue;
+          const source = found.get(c.url) ?? { title: c.title ?? c.url, url: c.url, text: '' };
+          if (!source.text.includes(c.cited_text)) source.text = `${source.text} ${c.cited_text}`.trim().slice(0, 1_500);
+          found.set(c.url, source);
+        }
+      }
+      // Aunque se cortara, lo ya citado vale.
+      return { ok: true, value: [...found.values()].slice(0, 20), spent };
+    } catch (e) {
+      const failure = explain(e);
+      console.error('[ia] búsqueda', e instanceof Anthropic.APIError ? `${e.name} ${e.status ?? ''}`.trim() : (e as Error).name);
+      return { ok: false, reason: failure.reason, spent: failure.billed ? 'unknown' : NOTHING };
+    }
   }
 
   /** Lo máximo que puede costar: un token nunca ocupa menos de un byte, y el modelo de relevo cobra aparte. */

@@ -37,6 +37,8 @@ export interface InboundMessage {
   button?: { text?: string };
   interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
   order?: { text?: string };
+  /** Solo en el mensaje que abre la conversación desde un anuncio. */
+  referral?: { source_type?: string; source_id?: string; headline?: string; ctwa_clid?: string };
   system?: { body?: string; type?: string; wa_id?: string; user_id?: string; previous_user_id?: string };
 }
 export interface InboundStatus {

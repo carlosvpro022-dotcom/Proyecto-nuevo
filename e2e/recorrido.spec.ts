@@ -66,7 +66,7 @@ test('instalar, invitar, aprobar y detener', async ({ browser }, info) => {
   await expect(agent.getByLabel('Contraseña')).toBeVisible();
 
   await owner.getByRole('button', { name: 'Ver registro' }).click();
-  await expect(owner.getByRole('cell', { name: 'parada.activada' })).toBeVisible();
+  await expect(owner.getByRole('cell', { name: 'parada.activada' }).first()).toBeVisible();
   await owner.screenshot({ path: info.outputPath('configuracion.png'), fullPage: true });
   await owner.getByRole('link', { name: 'Aprobaciones' }).click();
   await expect(owner.getByRole('article', { name: 'Frenado' })).toBeVisible();

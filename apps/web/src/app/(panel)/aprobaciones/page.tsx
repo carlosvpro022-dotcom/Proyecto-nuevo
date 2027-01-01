@@ -18,7 +18,7 @@ export default function ApprovalsPage() {
         {!creating && <Button onClick={() => setCreating(true)}>Nueva propuesta de prueba</Button>}
       </div>
       <p className="rounded-md bg-blue-50 px-3 py-2 text-sm text-blue-900">
-        Aquí llegan los borradores de las reglas, lo que se quiere publicar en Facebook y los envíos cuyo resultado está en duda. Lo marcado como «simulado» sirve para practicar y no
+        Aquí llegan los borradores de las reglas, lo que se quiere publicar en Facebook, las campañas, los envíos a varias personas y todo lo que salió con un resultado en duda. Lo marcado como «simulado» sirve para practicar y no
         sale a ningún sitio.
       </p>
       {creating && <NewProposal onDone={() => (setCreating(false), void reload())} />}

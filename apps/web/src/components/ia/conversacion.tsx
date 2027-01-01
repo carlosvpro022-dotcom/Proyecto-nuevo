@@ -1,6 +1,6 @@
 'use client';
 
-import { AI_INTENTS, AI_INTEREST, AI_REASONS, AI_TASKS, type AiConversation, type AiTask } from '@nexus/contracts';
+import { AI_INTENTS, AI_INTEREST, AI_REASONS, AI_TASKS, type AiConversation, type ConversationTask } from '@nexus/contracts';
 import { useState } from 'react';
 import { Button, Failure, when } from '@/components/ui';
 import { api, useAction } from '@/lib/api';
@@ -14,12 +14,12 @@ export function AiStrip({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   if (!data || (data.unavailable === 'apagada' && !data.analysis)) return null;
   const { analysis: a, noDraft: n } = data;
-  const ask = (task: AiTask) =>
+  const ask = (task: ConversationTask) =>
     void run(async () => {
       await api('POST', `/ai/conversations/${id}/runs`, { task });
       await reload();
     });
-  const working = (task: AiTask) => data.working.includes(task);
+  const working = (task: ConversationTask) => data.working.includes(task);
   const problem = n && (n.reason ? AI_REASONS[n.reason] : n.blocked.length ? `Descarté el borrador porque decía ${n.blocked.map((b) => `«${b}»`).join(', ')}, que no consta en el conocimiento` : 'Este mensaje no necesita respuesta');
 
   return (

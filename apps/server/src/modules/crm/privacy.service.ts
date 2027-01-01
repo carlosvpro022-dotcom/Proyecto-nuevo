@@ -82,6 +82,10 @@ const EXPORT = `
     'etiquetas', (select jsonb_agg(distinct l.name) from contact_labels x join labels l on l.id = x.label_id join p on p.id = x.contact_id),
     'permisos', (select jsonb_agg(jsonb_build_object('canal', x.channel, 'permiso', x.granted, 'origen', x.source, 'detalle', x.evidence, 'fecha', x.at) order by x.id)
                    from consents x join p on p.id = x.contact_id),
+    'anuncios_desde_los_que_escribio', (select jsonb_agg(jsonb_build_object('canal', t.channel, 'anuncio', coalesce(t.ad_title, t.ad_external_id), 'clic', t.click_id, 'fecha', t.occurred_at) order by t.occurred_at)
+                   from attribution_touches t join p on p.id = t.contact_id),
+    'envios_a_varios', (select jsonb_agg(jsonb_build_object('envio', s.name, 'fecha', r.updated_at, 'estado', r.state, 'motivo', r.reason) order by r.updated_at)
+                   from message_campaign_recipients r join message_campaigns s on s.id = r.campaign_id join p on p.id = r.contact_id),
     'mensajes', (select jsonb_agg(jsonb_build_object('fecha', m.sent_at, 'canal', v.channel, 'de', case m.direction when 'in' then 'la persona' else 'el negocio' end,
                    'tipo', m.type, 'texto', m.body, 'detalle', case when m.direction = 'in' then m.payload end, 'reaccion', m.customer_reaction, 'adjunto', m.file_id)
                    order by m.sent_at, m.seq) from messages m join v on v.id = m.conversation_id),

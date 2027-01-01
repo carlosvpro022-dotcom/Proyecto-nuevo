@@ -1,6 +1,7 @@
 // Una Meta de mentira: contesta como la Graph API y firma los avisos igual.
 import { createHmac, randomUUID } from 'node:crypto';
 import http from 'node:http';
+import { FakeAds } from './ads.js';
 
 export interface Sent {
   path: string;
@@ -21,6 +22,7 @@ const TEMPLATES = [
     components: [{ type: 'BODY', text: 'Hola {{1}}, tu pedido {{2}} está listo.' }, { type: 'FOOTER', text: 'Gracias' }],
   },
   { name: 'oferta', language: 'es', status: 'APPROVED', category: 'MARKETING', components: [{ type: 'BODY', text: 'Esta semana, 20 % menos' }] },
+  { name: 'campana', language: 'es', status: 'APPROVED', category: 'MARKETING', components: [{ type: 'BODY', text: 'Hola {{1}}, esta semana hay {{2}}' }] },
   { name: 'rechazada', language: 'es', status: 'REJECTED', category: 'MARKETING', components: [{ type: 'BODY', text: 'No' }] },
   {
     name: 'con_foto', language: 'es', status: 'APPROVED', category: 'MARKETING',
@@ -29,6 +31,7 @@ const TEMPLATES = [
 ];
 
 export class FakeMeta {
+  readonly ads = new FakeAds();
   readonly sent: Sent[] = [];
   readonly uploads: string[] = [];
   readonly media = new Map<string, { mime: string; bytes: Buffer }>();
@@ -65,8 +68,12 @@ export class FakeMeta {
 
     if (path === '/_enviados') return reply(200, this.messages);
     if (path === '/_pagina') return reply(200, this.page);
+    if (path === '/_anuncios') return reply(200, { items: [...this.ads.items.values()], calls: this.ads.calls });
     // Los adjuntos de Messenger se descargan sin credencial, y no hay que mandarla.
     if (!req.headers.authorization?.startsWith('Bearer ') && !path.startsWith('/descarga/fb-')) return reply(401, { error: { message: 'Falta la credencial', code: 190 } });
+    if (!req.headers['content-type']?.startsWith('multipart/')) {
+      if (await this.ads.handle(req.method!, path, url.searchParams, raw.length ? JSON.parse(raw.toString()) : null, res)) return;
+    }
     if (req.method === 'POST' && path === '/111/messages') {
       const sent = { path, body: JSON.parse(raw.toString()), id: `wamid.${randomUUID()}` };
       this.sent.push(sent);

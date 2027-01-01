@@ -83,8 +83,25 @@ revisarlos.
 
 Webhook de tipo Page: dirección `https://TU-DOMINIO/api/webhooks/facebook`, el mismo
 `META_VERIFY_TOKEN` y los campos `messages`, `message_echoes`, `message_deliveries`,
-`message_reads`, `message_reactions`, `messaging_postbacks` y `feed`. Después hay que suscribir la
+`message_reads`, `message_reactions`, `messaging_postbacks`, `messaging_referrals` (de qué anuncio
+viene alguien) y `feed`. Después hay que suscribir la
 página a la aplicación (`POST /{página}/subscribed_apps` con esos campos).
 
 Responder en Messenger entre 24 h y 7 días exige que Meta conceda «Human Agent». Cuando lo haga,
-el propietario lo marca en Marketing y publicidad → Conexión.
+el propietario lo marca en Marketing y publicidad → Página.
+
+## Conectar la cuenta publicitaria
+
+Necesita antes la página. Sin estos datos se preparan estrategias y anuncios, pero no campañas.
+
+| Variable | Dónde está | Quién la necesita |
+|---|---|---|
+| `META_AD_ACCOUNT_ID` | Administrador de anuncios → Configuración: solo las cifras | Solo el worker |
+| `META_ADS_ACCESS_TOKEN` | Usuario del sistema con acceso a la cuenta y a la página | **Solo el worker** |
+
+Permisos: `ads_management` y `ads_read`. La cuenta tiene que estar en la moneda y la zona horaria del
+negocio, con un método de pago. Conviene fijar en Meta un límite de gasto de la cuenta: es la única
+protección frente a lo que se haga allí directamente.
+
+Después, en Marketing y publicidad, el propietario fija los tres topes. Sin ellos no se crea ni se
+activa nada.

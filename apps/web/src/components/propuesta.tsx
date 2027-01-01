@@ -4,6 +4,7 @@ import { canApprove, isProposalKind, moneyText, PROPOSAL_KINDS, type Proposal, t
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { Basis } from '@/components/ia/fuentes';
+import { AdContent, SendContent } from '@/components/marketing/anuncio';
 import { Button, Failure, Input, when } from '@/components/ui';
 import { api, useAction } from '@/lib/api';
 import { useUser } from '@/lib/user';
@@ -66,7 +67,7 @@ export function ProposalItem({ proposal: p, onChange }: { proposal: Proposal; on
         </div>
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${style}`}>{state}</span>
       </div>
-      <div className="mt-3 rounded-md bg-slate-50 p-3 text-sm">{p.kind.startsWith('pagina.') ? <PageContent proposal={p} /> : <Content proposal={p} />}</div>
+      <div className="mt-3 rounded-md bg-slate-50 p-3 text-sm"><Body proposal={p} /></div>
       {p.basis && (
         <div className="mt-2">
           <Basis basis={p.basis} />
@@ -133,6 +134,12 @@ export function ProposalItem({ proposal: p, onChange }: { proposal: Proposal; on
       )}
     </article>
   );
+}
+
+function Body({ proposal: p }: { proposal: Proposal }) {
+  if (p.kind.startsWith('pagina.')) return <PageContent proposal={p} />;
+  if (p.kind.startsWith('anuncio.')) return <AdContent proposal={p} />;
+  return p.kind === 'masivo.enviar' ? <SendContent proposal={p} /> : <Content proposal={p} />;
 }
 
 function Content({ proposal }: { proposal: Proposal }) {

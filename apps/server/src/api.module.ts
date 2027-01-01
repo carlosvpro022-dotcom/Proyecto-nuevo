@@ -28,6 +28,11 @@ import { TasksService } from './modules/crm/tasks.service.js';
 import { FilesController } from './modules/files/files.controller.js';
 import { StorageClient } from './modules/files/storage.client.js';
 import { HealthController } from './modules/health/health.controller.js';
+import { CampaignsService } from './modules/marketing/campaigns.service.js';
+import { MarketingController } from './modules/marketing/marketing.controller.js';
+import { PlansService } from './modules/marketing/plans.service.js';
+import { ResultsService } from './modules/marketing/results.service.js';
+import { SendsService } from './modules/marketing/sends.service.js';
 import { LibraryController } from './modules/meta/library.controller.js';
 import { LibraryService } from './modules/meta/library.service.js';
 import { WebhookController } from './modules/meta/webhook.controller.js';
@@ -45,7 +50,7 @@ import { UsersService } from './modules/users/users.service.js';
   controllers: [
     AuthController, UsersController, ProposalsController, SettingsController, AuditController, HealthController,
     WebhookController, ConversationsController, ContactsController, RulesController, FilesController, LibraryController, EventsController,
-    PageController, CrmController, PersonalDataController, AiController,
+    PageController, CrmController, PersonalDataController, AiController, MarketingController,
   ],
   providers: [
     AiService,
@@ -62,6 +67,10 @@ import { UsersService } from './modules/users/users.service.js';
     StorageClient,
     LibraryService,
     PageService,
+    PlansService,
+    CampaignsService,
+    ResultsService,
+    SendsService,
     ConsentsService,
     ImportService,
     OpportunitiesService,

@@ -20,6 +20,11 @@ import { OutboundGateway } from './modules/outbound/outbound.gateway.js';
 import { FacebookGateway } from './modules/outbound/facebook.gateway.js';
 import { GraphWriter } from './modules/outbound/graph.writer.js';
 import { WhatsAppGateway } from './modules/outbound/whatsapp.gateway.js';
+import { AdsGateway } from './modules/outbound/ads.gateway.js';
+import { MarketingAssistant } from './modules/ai/marketing.assistant.js';
+import { AdsSync } from './modules/marketing/ads.sync.js';
+import { LookupsRunner } from './modules/marketing/lookups.runner.js';
+import { SendsRunner } from './modules/marketing/sends.runner.js';
 import { PageSync } from './modules/page/page.sync.js';
 
 /** Ejecuta lo aprobado y procesa lo recibido. No atiende peticiones. Es quien tiene las credenciales de Meta y de Anthropic. */
@@ -29,6 +34,7 @@ import { PageSync } from './modules/page/page.sync.js';
     { provide: META_CONFIG, useFactory: () => loadMetaConfig() },
     { provide: AI_CONFIG, useFactory: () => loadAiConfig() },
     ClaudeClient,
+    MarketingAssistant,
     AiRunner,
     ExecutionService,
     InboundService,
@@ -41,11 +47,15 @@ import { PageSync } from './modules/page/page.sync.js';
     GraphReader,
     LibrarySync,
     PageSync,
+    AdsSync,
+    LookupsRunner,
+    SendsRunner,
     ProfileService,
     JobsRunner,
     GraphWriter,
     WhatsAppGateway,
     FacebookGateway,
+    AdsGateway,
     { provide: OutboundGateway, useClass: ChannelGateway },
   ],
 })

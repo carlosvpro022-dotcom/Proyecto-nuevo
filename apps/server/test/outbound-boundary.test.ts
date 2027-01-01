@@ -91,8 +91,13 @@ describe('frontera de salida', () => {
   it('6.4 · la IA no tiene a mano nada que apruebe, ejecute o envíe', () => {
     const files = sources('apps/server/src/modules/ai');
     expect(files.length).toBeGreaterThan(5);
-    const forbidden = /ProposalsService|ExecutionService|\/outbound\/|insert into approvals|\btools\s*:|state\s*=\s*'(?:approved|executing|executed)'/;
-    expect(files.filter((f) => forbidden.test(fs.readFileSync(path.join(ROOT, f), 'utf8')))).toEqual([]);
+    const forbidden = /ProposalsService|ExecutionService|\/outbound\/|insert into approvals|state\s*=\s*'(?:approved|executing|executed)'/;
+    const read = (f: string) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+    expect(files.filter((f) => forbidden.test(read(f)))).toEqual([]);
+    // La única herramienta es buscar en la web, en una petición aparte que no lleva datos del negocio.
+    expect(files.flatMap((f) => [...read(f).matchAll(/\btools\s*:.*/g)].map((m) => `${path.basename(f)} ${m[0]}`))).toEqual([
+      "claude.client.ts tools: [{ type: 'web_search_20260318', name: 'web_search', max_uses: MAX_SEARCHES }],",
+    ]);
   });
 
   it('4.5 · no hay nada de Instagram: ni permisos, ni tablas, ni pantallas', () => {

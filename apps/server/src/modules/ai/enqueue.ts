@@ -1,4 +1,4 @@
-import type { AiTask } from '@nexus/contracts';
+import type { ConversationTask } from '@nexus/contracts';
 import type { Queryable } from '../../common/db.js';
 import { QUEUES } from '../jobs/queues.js';
 
@@ -6,7 +6,7 @@ import { QUEUES } from '../jobs/queues.js';
 const PAUSE_SECONDS = Number(process.env['NODE_ENV'] === 'test' ? 0 : 8);
 
 /** Deja apuntado el trabajo en la misma transacción que el dato que lo provoca. */
-export async function enqueueAi(q: Queryable, target: { conversationId: string } | { caseId: string }, task: AiTask, requestedBy: string | null): Promise<string> {
+export async function enqueueAi(q: Queryable, target: { conversationId: string } | { caseId: string }, task: ConversationTask, requestedBy: string | null): Promise<string> {
   const conversationId = 'conversationId' in target ? target.conversationId : null;
   const caseId = 'caseId' in target ? target.caseId : null;
   const { rows } = await q.query<{ id: string }>(

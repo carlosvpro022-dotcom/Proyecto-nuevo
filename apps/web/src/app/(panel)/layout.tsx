@@ -105,7 +105,7 @@ function StopBanner() {
   if (!data?.active) return null;
   return (
     <div role="status" className="bg-red-700 px-6 py-3 text-sm text-white">
-      <strong>Parada de emergencia activa.</strong> No sale nada del sistema. Motivo: {data.reason}
+      <strong>Parada de emergencia activa.</strong> No sale nada del sistema. Motivo: {data.reason}. Las campañas que ya estaban activas siguen gastando: para pararlas, entra en el administrador de anuncios de Meta.
     </div>
   );
 }

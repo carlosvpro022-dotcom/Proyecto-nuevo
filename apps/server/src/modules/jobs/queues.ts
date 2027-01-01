@@ -11,6 +11,10 @@ export const QUEUES = {
   profiles: 'perfiles',
   /** Plantillas, catálogo, publicaciones y estado de la conexión. */
   library: 'biblioteca',
+  /** Mensajes de un envío a varios, por tandas. */
+  sends: 'masivos',
+  /** Preguntas a Meta sobre ciudades, intereses y tamaño de un público. */
+  lookups: 'consultas',
   /** Lo que se pide a la IA. */
   ai: 'inteligencia',
 } as const;

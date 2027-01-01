@@ -5,6 +5,7 @@ import { ExecutionService } from '../approvals/execution.service.js';
 import { QUEUES } from '../jobs/queues.js';
 import { resolveContact } from './identity.js';
 import { InboxService, type Incoming } from './inbox.service.js';
+import { recordTouch } from './touches.js';
 
 /** Lo que usamos de los avisos de la página. Todo es opcional: lo escribe un tercero. */
 export interface PageWebhook {
@@ -22,11 +23,19 @@ interface MessagingEvent {
     metadata?: string;
     reply_to?: { mid?: string };
     attachments?: Attachment[];
+    referral?: Referral;
   };
-  postback?: { mid?: string; title?: string };
+  postback?: { mid?: string; title?: string; referral?: Referral };
+  /** Quien ya tenía conversación la reabre desde un anuncio. */
+  referral?: Referral;
   reaction?: { mid?: string; action?: string; emoji?: string };
   delivery?: { watermark?: number };
   read?: { watermark?: number };
+}
+interface Referral {
+  source?: string;
+  ad_id?: string;
+  ads_context_data?: { ad_title?: string };
 }
 interface Attachment {
   type?: string;
@@ -76,6 +85,13 @@ export class FacebookInbound {
 
     const echo = e.message?.is_echo === true;
     const person = echo ? e.recipient?.id : e.sender?.id;
+    const referral = e.referral ?? e.message?.referral ?? e.postback?.referral;
+    if (person && !echo && referral?.source === 'ADS') {
+      await recordTouch(q, {
+        contactId: await resolveContact(q, 'messenger', { userId: person }), channel: 'messenger', ref: e.message?.mid ?? e.postback?.mid ?? `anuncio-${person}-${e.timestamp}`,
+        adId: referral.ad_id, title: referral.ads_context_data?.ad_title, at: time(e.timestamp),
+      });
+    }
     const mid = e.message?.mid ?? e.postback?.mid ?? (e.postback ? `postback-${person}-${e.timestamp}` : undefined);
     if (!person || !mid) return;
     // Lleva la marca de una ejecución nuestra: es un envío ya registrado.

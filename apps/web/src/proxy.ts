@@ -15,6 +15,8 @@ export function proxy(request: NextRequest) {
     `style-src 'self' ${dev ? `'unsafe-inline'` : `'nonce-${nonce}'`}`,
     // Las fotos del catálogo las sirve Meta.
     `img-src 'self' data: https://*.fbcdn.net https://*.fbsbx.com`,
+    // La vista previa de los anuncios la pinta Meta.
+    `frame-src https://www.facebook.com`,
     `object-src 'none'`,
     `base-uri 'none'`,
     `form-action 'self'`,

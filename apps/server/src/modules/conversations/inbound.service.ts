@@ -7,6 +7,7 @@ import { ConsentsService } from '../crm/consents.service.js';
 import { FacebookInbound, type PageWebhook } from './facebook.inbound.js';
 import { changeIdentity, lockIdentities, resolveContact } from './identity.js';
 import { InboxService, type IncomingFile } from './inbox.service.js';
+import { recordTouch } from './touches.js';
 
 const MEDIA = ['image', 'video', 'audio', 'document', 'sticker'] as const;
 
@@ -82,7 +83,11 @@ export class InboundService {
       change?.type === 'user_changed_number' || change?.type === 'user_changed_user_id'
         ? await changeIdentity(q, { phone: m.from, userId: change.previous_user_id }, { phone: change.wa_id, userId: change.user_id })
         : await resolveContact(q, 'whatsapp', from, profile?.name);
-    await this.inbox.receive(q, { channel: 'whatsapp', contactId, externalId: m.id, ...read(m), replyTo: m.context?.id, at: time(m.timestamp) });
+    const at = time(m.timestamp);
+    await this.inbox.receive(q, { channel: 'whatsapp', contactId, externalId: m.id, ...read(m), replyTo: m.context?.id, at });
+    if (m.referral?.source_type === 'ad') {
+      await recordTouch(q, { contactId, channel: 'whatsapp', ref: m.id, adId: m.referral.source_id, title: m.referral.headline, clickId: m.referral.ctwa_clid, at });
+    }
   }
 
   private async status(q: Queryable, value: WebhookValue, s: InboundStatus): Promise<void> {

@@ -9,8 +9,12 @@ export const AI_MODELS = {
 export type AiModel = keyof typeof AI_MODELS;
 export const AI_MODEL_IDS = Object.keys(AI_MODELS) as [AiModel, ...AiModel[]];
 
-export const AI_TASKS = { analizar: 'Resumen y clasificación', responder: 'Borrador de respuesta' } as const;
+export const AI_TASKS = {
+  analizar: 'Resumen y clasificación', responder: 'Borrador de respuesta', investigar: 'Investigación de mercado', redactar: 'Textos de anuncio', recomendar: 'Recomendaciones de campañas',
+} as const;
 export type AiTask = keyof typeof AI_TASKS;
+/** Las que trabajan sobre una conversación. */
+export type ConversationTask = 'analizar' | 'responder';
 export const aiRunInput = z.object({ task: z.enum(['analizar', 'responder']) });
 
 export type AiRunState = 'queued' | 'running' | 'done' | 'failed' | 'skipped';
@@ -24,13 +28,14 @@ export const AI_REASONS = {
   saturada: 'Anthropic no está disponible ahora',
   tardanza: 'Anthropic tardó demasiado',
   pausa: 'Anthropic lleva varios fallos seguidos: los automáticos esperan unos minutos',
-  rechazada: 'El modelo no quiso responder a esta conversación',
+  rechazada: 'El modelo no quiso responder a esto',
   no_valida: 'La respuesta del modelo no tenía el formato pedido',
   error: 'La petición a Anthropic falló',
   interrumpida: 'La ejecución se interrumpió',
-  cambio: 'La conversación cambió mientras tanto',
+  cambio: 'Lo que tenía que leer cambió mientras tanto',
   respondida: 'Ya la había respondido una persona',
   no_se_puede: 'Ahora no se puede escribir a este contacto',
+  sin_datos: 'Todavía no hay datos suficientes',
 } as const;
 export type AiReason = keyof typeof AI_REASONS;
 
@@ -76,7 +81,7 @@ export interface AiStatus {
   unavailable: AiReason | null;
 }
 export interface AiConversation extends AiStatus {
-  working: AiTask[];
+  working: ConversationTask[];
   analysis: (AiAnalysis & { at: string; messages: number; outdated: boolean }) | null;
   /** El último borrador pedido, cuando no llegó a ser una propuesta. */
   noDraft: { at: string; reason: AiReason | null; blocked: string[]; missing: string[] } | null;

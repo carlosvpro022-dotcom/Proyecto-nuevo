@@ -5,6 +5,7 @@ export * from './conversations.js';
 export * from './page.js';
 export * from './crm.js';
 export * from './ai.js';
+export * from './marketing.js';
 
 // ─── Personas ───────────────────────────────────────────────────────────────
 
@@ -67,6 +68,11 @@ export const PROPOSAL_KINDS = {
   'pagina.editar': { label: 'Cambio en una publicación de Facebook', approvers: ['propietario', 'marketing'], spends: false },
   'pagina.borrar': { label: 'Borrar una publicación de Facebook', approvers: ['propietario', 'marketing'], spends: false },
   'pagina.responder': { label: 'Respuesta a un comentario de Facebook', approvers: ['propietario', 'marketing'], spends: false },
+  'anuncio.crear': { label: 'Crear una campaña en Meta, en pausa', approvers: ['propietario'], spends: true },
+  'anuncio.activar': { label: 'Activar una campaña', approvers: ['propietario'], spends: true },
+  'anuncio.presupuesto': { label: 'Cambiar el presupuesto de una campaña', approvers: ['propietario'], spends: true },
+  'anuncio.pausar': { label: 'Pausar una campaña', approvers: ['propietario'], spends: false },
+  'masivo.enviar': { label: 'Envío de WhatsApp a varias personas', approvers: ['propietario', 'marketing'], spends: true },
   'simulado.mensaje': { label: 'Mensaje (simulado)', approvers: ['propietario', 'marketing', 'asesor'], spends: false },
   'simulado.publicacion': { label: 'Publicación (simulada)', approvers: ['propietario', 'marketing'], spends: false },
   'simulado.anuncio': { label: 'Anuncio con gasto (simulado)', approvers: ['propietario'], spends: true },

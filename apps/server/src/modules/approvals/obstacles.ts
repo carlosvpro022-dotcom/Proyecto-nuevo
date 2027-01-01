@@ -15,6 +15,20 @@ const OBSTACLES: Record<string, Obstacle> = {
   gone: { message: 'La publicación o el comentario ya no existe en Facebook', code: 'gone' },
   changed: { message: 'El texto cambió en Facebook después de preparar esto. Revísalo y prepáralo de nuevo', code: 'changed' },
   approver: { message: 'Quien lo aprobó ya no puede aprobar publicaciones', code: 'approver' },
+  ad_approver: { message: 'Quien lo aprobó ya no es propietario', code: 'approver' },
+  ad_account: { message: 'La cuenta publicitaria no está conectada o Meta no la deja publicar', code: 'ad_account' },
+  ad_state: { message: 'La campaña ya no está en el estado que pide esta operación', code: 'ad_state' },
+  ad_incomplete: { message: 'Meta no creó todas las piezas de la campaña. Revísala en el administrador de anuncios', code: 'ad_state' },
+  ad_changed: { message: 'La campaña cambió en Meta o aquí después de preparar esto. Revisa las diferencias', code: 'changed' },
+  ad_spent: { message: 'El presupuesto tiene que quedar al menos un 10 % por encima de lo ya gastado', code: 'ad_spent' },
+  ad_late: { message: 'A la campaña le quedan menos de 24 horas', code: 'ad_late' },
+  ad_currency: { message: 'Los topes, la campaña y la cuenta publicitaria no están en la misma moneda', code: 'ad_cap' },
+  no_cap: { message: 'El propietario aún no ha fijado los topes de gasto en publicidad', code: 'ad_cap' },
+  cap_campaign: { message: 'Supera el tope por campaña', code: 'ad_cap' },
+  cap_daily: { message: 'Con lo que ya está en marcha, supera el tope diario', code: 'ad_cap' },
+  cap_monthly: { message: 'Con lo que ya está en marcha, supera el tope mensual', code: 'ad_cap' },
+  mass_approver: { message: 'Quien lo aprobó ya no puede aprobar envíos', code: 'approver' },
+  mass_state: { message: 'El envío o su lista de destinatarios ya no son los que se prepararon', code: 'changed' },
   early: { message: 'Aún no es la hora programada', code: 'early' },
 };
 const found = (rows: Array<{ obstacle: string | null }>) => (rows[0]?.obstacle ? OBSTACLES[rows[0].obstacle]! : null);
@@ -31,5 +45,11 @@ export async function obstacleOf(q: Queryable, p: Pick<Proposal, 'id' | 'kind' |
   if (p.kind.startsWith('pagina.')) {
     return found((await q.query<{ obstacle: string | null }>('select page_obstacle($1) obstacle', [p.id])).rows);
   }
+  if (p.kind.startsWith('anuncio.')) {
+    // Otra campaña podría estar contándose a la vez contra los mismos topes.
+    await q.query(`select 1 from spend_limits where scope = 'anuncios' for update`);
+    return found((await q.query<{ obstacle: string | null }>('select ad_obstacle($1) obstacle', [p.id])).rows);
+  }
+  if (p.kind === 'masivo.enviar') return found((await q.query<{ obstacle: string | null }>('select mass_obstacle($1) obstacle', [p.id])).rows);
   return null;
 }

@@ -71,6 +71,9 @@ test('Messenger, ficha de dos canales y página de Facebook', async ({ browser }
   // La página es de propietario y marketing.
   await expect(agent.getByText('Marketing y publicidad')).toHaveCount(0);
   await owner.getByRole('link', { name: 'Marketing y publicidad' }).click();
+  await owner.getByRole('navigation', { name: 'Marketing y publicidad' }).getByRole('link', { name: 'Página' }).click();
+  // El worker arranca antes que esta Meta: su primera lectura pudo fallar.
+  await owner.getByRole('button', { name: 'Actualizar ahora' }).click();
   await expect(owner.getByText('Página de prueba')).toBeVisible({ timeout: 20_000 });
 
   // Publicar una foto: nada sale hasta aprobar.
@@ -112,7 +115,7 @@ test('Messenger, ficha de dos canales y página de Facebook', async ({ browser }
   await expect(post.getByLabel('Texto nuevo')).toHaveValue('Abrimos el sábado');
 
   await owner.setViewportSize({ width: 390, height: 844 });
-  await owner.goto('/marketing');
+  await owner.goto('/marketing/pagina');
   await expect(owner.getByText('¿A qué hora?')).toBeVisible();
   expect(await owner.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await owner.screenshot({ path: info.outputPath('pagina-movil.png'), fullPage: true });

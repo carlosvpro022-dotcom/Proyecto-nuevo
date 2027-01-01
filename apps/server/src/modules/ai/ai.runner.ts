@@ -1,15 +1,17 @@
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
-import { KNOWLEDGE_KINDS, MESSENGER_MAX_TEXT, type AiAnalysis, type AiDraft, type AiReason, type AiSource, type AiTask, type Channel, type KnowledgeKind } from '@nexus/contracts';
+import { MESSENGER_MAX_TEXT, type AiAnalysis, type AiDraft, type AiReason, type AiSource, type Channel, type ConversationTask, type MarketingAiInput } from '@nexus/contracts';
 import type { z } from 'zod';
 import { Db, type Queryable } from '../../common/db.js';
 import { obstacleTo } from '../approvals/obstacles.js';
 import { AuditService } from '../audit/audit.service.js';
 import { addressOf, type MessagePayload } from '../conversations/outgoing.js';
-import { ClaudeClient, type Answer, type Spent } from './claude.client.js';
+import { ClaudeClient, type Answer } from './claude.client.js';
 import { withdrawAiDrafts } from './enqueue.js';
 import { check } from './figures.js';
 import { minimize } from './minimize.js';
-import { OUTPUTS, promptOf, systemOf, userOf, type Item, type Turn } from './prompts.js';
+import { MarketingAssistant } from './marketing.assistant.js';
+import { OUTPUTS, promptOf, systemOf, userOf, type Turn } from './prompts.js';
+import { chargeRun, closeRun, readKnowledge, startRun, type Knowledge } from './runs.js';
 
 const MAX_MESSAGES = 30;
 const MAX_CHARS = 12_000;
@@ -22,21 +24,19 @@ const PLACEHOLDERS: Record<string, string> = { image: 'imagen', video: 'vídeo',
 
 interface Run {
   id: string;
-  task: AiTask;
+  task: ConversationTask;
   state: string;
   auto: boolean;
   lost: boolean;
   conversationId: string | null;
   caseId: string | null;
+  input: MarketingAiInput | null;
 }
 interface Context {
   turns: Turn[];
   seq: number;
   /** Quién escribió lo último. */
   last: Turn['de'] | undefined;
-}
-interface Knowledge extends Item {
-  id: string;
 }
 type Result = { value: AiAnalysis | AiDraft; sources: AiSource[] };
 
@@ -47,6 +47,7 @@ export class AiRunner implements OnApplicationBootstrap {
     @Inject(Db) private readonly db: Db,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(ClaudeClient) private readonly claude: ClaudeClient,
+    @Inject(MarketingAssistant) private readonly marketing: MarketingAssistant,
   ) {}
 
   /** La API no tiene la credencial: así sabe si se puede ofrecer la IA. */
@@ -56,7 +57,7 @@ export class AiRunner implements OnApplicationBootstrap {
 
   async run(id: string): Promise<void> {
     const { rows } = await this.db.query<Run>(
-      `select id, task, state, requested_by is null auto, conversation_id "conversationId", case_id "caseId",
+      `select id, task, state, requested_by is null auto, conversation_id "conversationId", case_id "caseId", input,
               started_at < now() - make_interval(mins => $2) lost from ai_runs where id = $1`,
       [id, LOST_MINUTES],
     );
@@ -68,6 +69,7 @@ export class AiRunner implements OnApplicationBootstrap {
       throw new Error('la ejecución sigue en marcha');
     }
 
+    if (run.input) return this.marketing.run(id, run.input);
     const skip = await this.reasonToSkip(run);
     if (skip) return this.close(id, 'skipped', skip);
     const context = await this.context(run);
@@ -81,20 +83,12 @@ export class AiRunner implements OnApplicationBootstrap {
                 to_char(now() at time zone coalesce(b.time_zone, 'UTC'), 'YYYY-MM-DD HH24:MI') now from ai_settings s, business_profile b`,
       )
     ).rows[0]!;
-    const knowledge = run.task === 'responder' ? await this.knowledge() : [];
+    const knowledge = run.task === 'responder' ? await readKnowledge(this.db) : [];
     const ask = { model, system: systemOf(run.task, business, knowledge), user: userOf(context.turns, now) };
     const prompt = promptOf(run.task);
 
-    const refused = await this.db.tx(async (q) => {
-      const why = (await q.query<{ why: AiReason | null }>('select start_ai_run($1, $2) why', [id, this.claude.ceiling({ ...ask, output: OUTPUTS[run.task] })])).rows[0]!.why;
-      if (why) return why;
-      await q.query('insert into prompt_versions (task, hash, body) values ($1, $2, $3) on conflict do nothing', [run.task, prompt.hash, prompt.body]);
-      await q.query(
-        `update ai_runs set model = $2, seen_seq = $3, prompt_version_id = (select id from prompt_versions where task = $4 and hash = $5) where id = $1`,
-        [id, model, context.seq, run.task, prompt.hash],
-      );
-      return null;
-    });
+    const ceiling = this.claude.ceiling({ ...ask, output: OUTPUTS[run.task] });
+    const refused = await this.db.tx((q) => startRun(q, id, run.task, model, context.seq, ceiling, prompt));
     if (refused) return this.close(id, 'skipped', refused);
 
     if (run.task === 'analizar') {
@@ -148,17 +142,10 @@ export class AiRunner implements OnApplicationBootstrap {
     return { turns, seq: Math.max(0, ...rows.map((r) => r.seq)), last: turns.at(-1)?.de };
   }
 
-  private async knowledge(): Promise<Knowledge[]> {
-    const { rows } = await this.db.query<{ id: string; kind: KnowledgeKind; title: string; body: string }>(
-      'select id, kind, title, body from knowledge_items where is_active order by created_at, id',
-    );
-    return rows.map((r, i) => ({ ...r, kind: KNOWLEDGE_KINDS[r.kind], ref: `C${i + 1}` }));
-  }
-
   private async finish<T>(run: Run, context: Context, answer: Answer<T>, build: (value: T) => Result): Promise<void> {
     await this.db.tx(async (q) => {
       const spent = answer.spent;
-      if (spent !== 'unknown') await this.charge(q, run.id, spent);
+      if (spent !== 'unknown') await chargeRun(q, run.id, spent);
       if (!answer.ok) return this.close(run.id, 'failed', answer.reason, q);
 
       // Con la conversación bloqueada, nada cambia entre esta comprobación y el borrador.
@@ -209,15 +196,8 @@ export class AiRunner implements OnApplicationBootstrap {
     return id;
   }
 
-  private async charge(q: Queryable, id: string, s: Spent): Promise<void> {
-    await q.query(
-      `update ai_runs set input_tokens = $2, output_tokens = $3, cached_tokens = $4, cost_micros = $5, cost_is_estimate = false where id = $1`,
-      [id, s.inputTokens, s.outputTokens, s.cachedTokens, s.micros],
-    );
-  }
-
   private async close(id: string, state: 'failed' | 'skipped', reason: AiReason, q: Queryable = this.db): Promise<void> {
-    await q.query(`update ai_runs set state = $2, reason = $3, finished_at = now() where id = $1 and state in ('queued', 'running')`, [id, state, reason]);
+    await closeRun(q, id, state, reason);
   }
 }
 

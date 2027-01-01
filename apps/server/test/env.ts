@@ -24,6 +24,8 @@ if (process.env['NODE_ENV'] !== 'test' || !process.env['TEST_READY']) {
   process.env['WHATSAPP_BUSINESS_ACCOUNT_ID'] = '222';
   process.env['FACEBOOK_PAGE_ACCESS_TOKEN'] = 'credencial-de-pagina-1234567890';
   process.env['FACEBOOK_PAGE_ID'] = '444';
+  process.env['META_ADS_ACCESS_TOKEN'] = 'credencial-de-anuncios-1234567890';
+  process.env['META_AD_ACCOUNT_ID'] = '555';
   // Un Anthropic de mentira: ninguna prueba gasta dinero.
   process.env['ANTHROPIC_URL'] = 'http://127.0.0.1:4557';
   process.env['ANTHROPIC_API_KEY'] = 'credencial-de-ia-de-prueba-123';
