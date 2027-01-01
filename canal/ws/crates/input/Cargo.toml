@@ -1,0 +1,23 @@
+[package]
+name = "nexus-input"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nexus-core = { version = "0.1.0", path = "../core" }
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Gaming_Input",
+    "UI_Input_Preview_Injection",
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_WindowsAndMessaging",
+] }

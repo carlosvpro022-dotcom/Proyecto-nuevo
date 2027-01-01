@@ -1,0 +1,11 @@
+[toolchain]
+# Version fija y no "stable": cada version trae lints nuevos y aqui los avisos
+# son errores, asi que con "stable" el mismo codigo pasaba un dia y otro no.
+#
+# No subir a 1.101 sin probar el paquete en un Windows real. Desde esa version los
+# programas `windows-gnu` usan la TLS nativa y, enlazados con el mingw de Ubuntu
+# 24.04, caen al arrancar con 0xC0000005. En Wine funcionan: no sirve para verlo.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-gnu"]
+profile = "minimal"
