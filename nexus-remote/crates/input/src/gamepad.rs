@@ -5,7 +5,7 @@
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use nexus_core::protocol::input::GamepadState;
 
@@ -17,6 +17,10 @@ use crate::error::{InputError, InputResult};
 const PATIENCE: Duration = Duration::from_secs(1);
 /// Lo que se espera a que el sistema lo conecte.
 const CONNECTING: Duration = Duration::from_secs(3);
+/// Cada cuanto se insiste cuando el sistema rechaza un estado: suelto, puede pasar.
+const RETRY: Duration = Duration::from_millis(5);
+/// Lo que se insiste antes de dar el mando por perdido.
+const GIVE_UP: Duration = Duration::from_millis(500);
 
 /// Un mando que los juegos de este equipo ven conectado. Al soltarlo, se desconecta.
 pub trait GamepadDevice {
@@ -69,18 +73,30 @@ impl HeldGamepad {
                     return;
                 }
                 let neutral = GamepadState::default();
-                let mut shown = neutral;
+                let (mut shown, mut wanted) = (neutral, neutral);
+                let mut heard = Instant::now();
+                let mut failing = None;
                 loop {
-                    let state = match inbox.recv_timeout(patience) {
-                        Ok(state) => state,
-                        Err(RecvTimeoutError::Timeout) => neutral,
+                    let wait = if failing.is_some() { RETRY } else { patience };
+                    match inbox.recv_timeout(wait) {
+                        Ok(state) => {
+                            wanted = state;
+                            heard = Instant::now();
+                        }
+                        Err(RecvTimeoutError::Timeout) => {
+                            if heard.elapsed() >= patience {
+                                wanted = neutral;
+                            }
+                        }
                         Err(RecvTimeoutError::Disconnected) => break,
-                    };
-                    // Si falla se acaba el hilo, y lo nota quien mande el siguiente.
-                    if state != shown && device.show(&state).is_err() {
+                    }
+                    if wanted == shown || device.show(&wanted).is_ok() {
+                        shown = wanted;
+                        failing = None;
+                    } else if failing.get_or_insert_with(Instant::now).elapsed() >= GIVE_UP {
+                        // Se acaba el hilo, y lo nota quien mande el siguiente.
                         break;
                     }
-                    shown = state;
                 }
             })
             .map_err(|error| InputError::SystemRejected(error.to_string()))?;
@@ -126,19 +142,24 @@ impl Drop for HeldGamepad {
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use std::time::Instant;
 
-    /// Lo que fue pasando con el mando. `None` es que se desconecto.
+    /// Lo que fue pasando con el mando. `None` es que se desconecto o rechazo un estado.
     type Seen = Arc<Mutex<Vec<Option<GamepadState>>>>;
 
     struct Fake(Seen);
 
     impl GamepadDevice for Fake {
         fn show(&mut self, state: &GamepadState) -> InputResult<()> {
+            let mut seen = self.0.lock().expect("sin envenenar");
             if state.buttons == GamepadState::Y {
                 return Err(InputError::SystemRejected("prueba".to_owned()));
             }
-            self.0.lock().expect("sin envenenar").push(Some(*state));
+            // El X se rechaza la primera vez.
+            if state.buttons == GamepadState::X && !seen.contains(&None) {
+                seen.push(None);
+                return Err(InputError::SystemRejected("prueba".to_owned()));
+            }
+            seen.push(Some(*state));
             Ok(())
         }
     }
@@ -205,6 +226,16 @@ mod tests {
         let error = || InputError::SystemRejected("no hay".to_owned());
         let refused = HeldGamepad::open(move || Err::<Fake, _>(error()));
         assert_eq!(refused.expect_err("no se conecta"), error());
+    }
+
+    #[test]
+    fn un_rechazo_suelto_se_reintenta_sin_perder_el_mando() {
+        let (held, seen) = open(Duration::from_secs(60));
+        let x = pressing(GamepadState::X);
+        held.show(x).expect("se encola");
+        wait(|| seen.lock().expect("sin envenenar").len() == 2);
+        assert_eq!(*seen.lock().expect("sin envenenar"), [None, Some(x)]);
+        assert!(!held.is_lost());
     }
 
     #[test]

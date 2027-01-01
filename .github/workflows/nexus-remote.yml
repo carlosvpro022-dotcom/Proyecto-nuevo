@@ -189,6 +189,9 @@ jobs:
           if ((Get-FileHash vigem.exe).Hash -ne '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A') { throw 'no es el de siempre' }
           $p = Start-Process .\vigem.exe '/exenoui /qn /norestart' -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw "codigo $($p.ExitCode)" }
+          # La bienvenida de Windows esta delante y se queda con el mando.
+          Get-Process WWAHost, SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          exit 0
       - name: Poner un mando y mirarlo como un juego
         working-directory: nexus-remote
         run: cargo test -p nexus-input -- --ignored --nocapture --test-threads 1 mando

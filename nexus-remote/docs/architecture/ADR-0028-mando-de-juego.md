@@ -16,11 +16,13 @@ Un juego de Windows espera un mando conectado a ese Windows, así que hay que cr
    siguiente lo corrige.
 3. **Conectarlo es una petición aparte**, `set_gamepad_connected`, que sí se contesta. El PC no
    crea ningún mando hasta que se pide, y lo quita al acabar la sesión.
-4. **Sin noticias durante un segundo, se suelta todo.** La página repite el estado cada cuarto de
+4. **Un estado que el controlador rechaza se reintenta**, y solo si falla medio segundo seguido se
+   da el mando por perdido.
+5. **Sin noticias durante un segundo, se suelta todo.** La página repite el estado cada cuarto de
    segundo aunque no cambie. Así un corte no deja el acelerador apretado.
-5. **Usa el permiso del teclado.** No da más poder que él. Un permiso nuevo obligaría a tocar los
+6. **Usa el permiso del teclado.** No da más poder que él. Un permiso nuevo obligaría a tocar los
    dispositivos ya emparejados, y una versión anterior no podría leer su registro.
-6. **En Windows lo crea [ViGEmBus](https://github.com/nefarius/ViGEmBus)**, un controlador firmado
+7. **En Windows lo crea [ViGEmBus](https://github.com/nefarius/ViGEmBus)**, un controlador firmado
    que usan otros programas de este tipo. Los juegos ven un mando de Xbox 360. Se instala aparte,
    lo decide la persona, y sin él todo lo demás funciona igual.
 
@@ -36,9 +38,14 @@ Un juego de Windows espera un mando conectado a ese Windows, así que hay que cr
 
 En Windows 11 (ARM, en GitHub), leyendo el mando con XInput, la función que usan los juegos:
 
-- 34 conexiones y 340 pulsaciones, todas vistas, también desde un usuario sin privilegios.
-- Los 14 botones, los gatillos y las palancas, en 10 conexiones seguidas. Conectarlo tarda entre
-  11 y 78 ms, y un cambio se ve entre 1,5 y 12 ms después.
+- **Mientras el menú Inicio o la búsqueda de Windows están delante, se pierden pulsaciones**:
+  Windows usa ahí el mando para sí. Medido en 16 máquinas, entre 2 y 23 cada una. Cerrado el menú,
+  22.440 pulsaciones seguidas en otras ocho, sin perder ninguna.
+- También funciona desde un usuario sin privilegios: 4 conexiones y 40 pulsaciones, todas vistas.
+- **Con una ventana en primer plano, como la de un juego**: los 14 botones, los gatillos y las
+  palancas, en 160 conexiones repartidas en cuatro máquinas. Ninguna pulsación perdida.
+- Conectarlo suele tardar entre 11 y 110 ms; la primera vez, algo más de un segundo. Un cambio se
+  ve entre 1 y 12 ms después.
 - Sin noticias se suelta solo, y al acabar el programa desaparece.
 
 `scripts/verificar-mando.mjs`, en Chromium y con la conexión de verdad: cada botón llega al suyo,
@@ -53,4 +60,5 @@ o AMD.
   habrá correcciones. En Windows Server no funciona.
 - Un juego con antitrampas puede no aceptarlo. No se intenta evitar.
 - Un solo mando, sin vibración, y sin el botón de Xbox, que se lo queda el iPad.
+- Si no hay un juego delante, el propio mando maneja Windows y puede abrir el menú Inicio.
 - Con el mando puesto, la pantalla del iPad no se apaga sola.

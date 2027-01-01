@@ -245,8 +245,93 @@ fn rejected(why: impl std::fmt::Display) -> InputError {
 mod tests {
     use super::*;
     use crate::gamepad::HeldGamepad;
+    use crate::inject::InputInjector;
+    use crate::platform::windows::WindowsInjector;
+    use crate::resolve::ResolvedInput;
+    use nexus_core::protocol::input::{KeyState, PointerButton};
     use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Input::XboxController::{XINPUT_GAMEPAD, XINPUT_STATE, XInputGetState};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetForegroundWindow, MSG, PM_REMOVE,
+        PeekMessageW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    };
+    use windows::core::w;
+
+    /// Una ventana en primer plano, como la de un juego.
+    ///
+    /// Hace falta: con el menu Inicio delante, Windows usa el mando para si y se lo quita
+    /// a los demas, y si no hay nadie delante es el propio mando el que lo abre.
+    struct Game(HWND);
+
+    impl Game {
+        fn open() -> Self {
+            // SEGURIDAD: la clase es de Windows y los textos son constantes.
+            let window = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOPMOST,
+                    w!("BUTTON"),
+                    w!("Juego"),
+                    WS_POPUP | WS_VISIBLE,
+                    0,
+                    0,
+                    800,
+                    600,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            };
+            Self(window.expect("se abre"))
+        }
+
+        /// Le da un clic, como haria quien va a jugar, hasta que este delante.
+        fn bring_to_front(&self) {
+            let mut mouse = WindowsInjector::new().expect("hay raton");
+            let start = Instant::now();
+            // SEGURIDAD: no recibe nada.
+            while unsafe { GetForegroundWindow() } != self.0 {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "no se pone delante"
+                );
+                let click = |state| ResolvedInput::Button {
+                    button: PointerButton::Left,
+                    state,
+                };
+                for input in [
+                    ResolvedInput::MoveCursor { x: 400, y: 300 },
+                    click(KeyState::Down),
+                    click(KeyState::Up),
+                ] {
+                    mouse.inject(&input).expect("se hace clic");
+                }
+                for _ in 0..50 {
+                    attend();
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    impl Drop for Game {
+        fn drop(&mut self) {
+            // SEGURIDAD: la ventana es de este hilo y no se vuelve a usar.
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    /// Atiende lo que Windows le dice a la ventana.
+    fn attend() {
+        let mut message = MSG::default();
+        // SEGURIDAD: solo escribe en `message`, que vive durante las dos llamadas.
+        unsafe {
+            while PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&raw const message);
+            }
+        }
+    }
 
     /// Lo que ve un juego en el primer mando, si hay alguno.
     fn seen() -> Option<XINPUT_GAMEPAD> {
@@ -260,6 +345,7 @@ mod tests {
         let start = Instant::now();
         while !met() {
             assert!(start.elapsed() < Duration::from_secs(5), "{what}");
+            attend();
             std::thread::sleep(Duration::from_millis(1));
         }
         start.elapsed()
@@ -273,7 +359,9 @@ mod tests {
     #[test]
     #[ignore = "necesita Windows 11 con ViGEmBus y ningun otro mando"]
     fn los_juegos_ven_el_mando_tal_como_se_pone() {
+        let game = Game::open();
         for _ in 0..10 {
+            game.bring_to_front();
             check_once();
         }
     }
