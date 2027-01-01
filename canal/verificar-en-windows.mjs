@@ -263,6 +263,7 @@ try {
     return hasta(async () => (await cuantos()) > antes + 5, 15_000);
   };
   const suya = await ventanaDelServicio();
+  await suya.getByText('Disponible', { exact: true }).waitFor();
   await page.goto('http://127.0.0.1:8443/');
   await page.click('#conectar');
   await suya.getByRole('button', { name: 'Aceptar la sesion' }).click();
@@ -297,7 +298,11 @@ try {
   powershell('Restart-Service NexusRemoteNucleo,NexusRemoteEntrada,NexusRemoteSupervisor -Force');
   await tableta.goto('about:blank');
   await tableta.goto('http://127.0.0.1:8443/');
-  await tableta.click('#conectar');
+  // El PC tarda un momento en volver: se insiste, como haria una persona.
+  await hasta(async () => {
+    if (await tableta.locator('#conectar').isEnabled()) await tableta.click('#conectar');
+    return hasta(() => tableta.evaluate(() => (globalThis.nexus?.fotogramas?.() ?? 0) > 0), 4_000);
+  }, 40_000);
   comprobar(await seVe(tableta), 'y tras reiniciar los servicios vuelve a entrar sin nadie en el PC');
   fotografiar('5-sin-nadie');
   await otro.close();
@@ -320,7 +325,10 @@ try {
       console.log(`--- ${nombre}\n${readFileSync(log, 'utf8').split('\n').slice(-40).join('\n')}`);
     }
   } catch { /* ya no estan */ }
-  if (existsSync(INSTALADO)) instalador('quitar');
+  if (existsSync(INSTALADO)) {
+    try { powershell('Stop-Process -Name nexus-host -Force -ErrorAction SilentlyContinue'); } catch { /* ya no esta */ }
+    instalador('quitar');
+  }
   rmSync(TAILSCALE, { recursive: true, force: true });
   for (const p of ['nexus-host', 'nexus-signaling']) {
     try { powershell(`Stop-Process -Name ${p} -Force -ErrorAction SilentlyContinue`); } catch { /* ya no esta */ }
