@@ -235,7 +235,8 @@ jobs:
           path: nexus-remote/target/pruebas-windows/
 
   # Crea los servicios de verdad, con los programas del paquete. La maquina se tira al
-  # acabar.
+  # acabar. No puede ser la de compilar: sus pruebas bloquean la sesion de Windows
+  # (`canal_de_control.rs`), y bloqueada no se puede mover el raton.
   servicios-en-windows:
     name: Los servicios en Windows
     needs: paquete

@@ -137,11 +137,13 @@ impl WindowsInjector {
             Ok(())
         } else {
             // Windows corta en el primer evento rechazado y devuelve cuantos
-            // aceptó. Suele significar que otra ventana con mas privilegios
-            // tiene el foco, o que lo bloqueo un filtro de entrada.
+            // aceptó. Suele significar que la sesion esta bloqueada (error 5), que
+            // otra ventana con mas privilegios tiene el foco, o que lo paro un
+            // filtro de entrada.
             Err(InputError::SystemRejected(format!(
                 "SendInput acepto {sent} de {expected} eventos ({why}); \
-                 lo habitual es que la ventana activa tenga mas privilegios"
+                 lo habitual es que la sesion este bloqueada, o que la ventana activa \
+                 tenga mas privilegios"
             )))
         }
     }
