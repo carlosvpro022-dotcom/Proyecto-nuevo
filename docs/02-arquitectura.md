@@ -52,6 +52,7 @@ Cada módulo es dueño de sus tablas; los demás lo usan por su interfaz públic
 | `files` | Transversal | Adjuntos en el almacén privado |
 | `outbound` | Transversal | Pasarela: **único código que escribe en Meta** |
 | `meta` | Transversal | Webhooks y lectura de Graph API |
+| `alerts` | Transversal | Avisos de funcionamiento y la dirección que mira el vigilante externo. Solo lectura, salvo reintentar trabajos |
 | `audit` | Transversal | Registro inalterable de acciones |
 
 ```mermaid
@@ -221,12 +222,12 @@ resolverlo, esa campaña no se activa ni se cambia desde aquí.
 | Acceso | Usuarios individuales por invitación. Doble factor obligatorio para propietario y marketing |
 | Roles | Propietario, marketing, asesor. El asesor ve sus conversaciones y las no asignadas |
 | Sesión | Cookie que el código de la página no puede leer; nada en `localStorage` ni en la dirección web. Caduca a los 15 minutos y se renueva sola |
-| Recuperar el acceso | El propietario genera un enlace de un solo uso. Al generarlo, la persona queda fuera hasta usarlo: se borra su doble factor y ni las sesiones abiertas ni la contraseña antigua sirven. Volver de una desactivación exige también un enlace nuevo. El propietario lo hace para sí mismo desde el servidor con `npm run crear-propietario` |
+| Recuperar el acceso | El propietario genera un enlace de un solo uso. Al generarlo, la persona queda fuera hasta usarlo: se borra su doble factor y ni las sesiones abiertas ni la contraseña antigua sirven. Usarlo cierra además todo lo anterior, aunque se repita la contraseña. Volver de una desactivación exige también un enlace nuevo. El propietario lo hace para sí mismo desde el servidor con `npm run crear-propietario` |
 | Secretos | En el gestor del alojamiento, nunca en la base de datos ni en el repositorio |
 | Archivos | Almacén privado, servido por la API con los permisos de la conversación. Solo se muestran los tipos de foto, vídeo y audio de una lista cerrada; el resto se descarga (corrige A-04) |
 | Credencial de Meta | Solo en el worker. La API y la web no la conocen |
 | Auditoría | Tabla de solo inserción: quién, qué, cuándo, desde dónde |
 | Datos personales | Una plantilla comercial exige permiso anotado, y una baja la frena aunque ya esté en cola: lo impone la base de datos. Solo el propietario exporta o borra a una persona. Faltan los plazos de conservación. La norma aplicable (Colombia) debe revisarla un abogado |
-| Copias | Diarias, con una restauración ensayada antes de publicar |
-| Vigilancia | Errores, colas atascadas, caducidad de credenciales y versión de Meta |
-| Entornos | Local, pruebas y producción. Pruebas no puede escribir a clientes reales |
+| Copias | `npm run copia`, una vez al día y cifrada: datos, cuentas y adjuntos en un mismo instante. `npm run restaurar` solo escribe en un destino vacío, deja puesta la parada de emergencia y cancela lo pendiente. CI repite el ensayo ([12 §7](12-puesta-en-produccion.md)) |
+| Vigilancia | El worker da señal cada 15 s y comprueba sus credenciales. El panel avisa de caída, cola atascada, trabajos abandonados, credencial, versión de Meta, tope de IA y copia. `/api/health/vigilancia` contesta 503 si algo es urgente: un servicio externo la visita y avisa, porque un sistema caído no puede avisar de sí mismo |
+| Entornos | Local, pruebas y producción, con `ENTORNO`. Fuera de producción solo se escribe a Meta real para los destinos de `DESTINOS_DE_PRUEBA`, y no se publica ni se gasta |

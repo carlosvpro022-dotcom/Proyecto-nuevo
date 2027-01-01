@@ -1,7 +1,7 @@
 {
   "name": "nexus-business-ai",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Plataforma privada para administrar un único negocio, con aprobación humana obligatoria",
   "workspaces": [
     "packages/contracts",
@@ -15,6 +15,9 @@
     "build": "npm run build -w @nexus/contracts && npm run build -w @nexus/server && npm run build -w @nexus/web",
     "migrar": "node --env-file-if-exists=infra/.env apps/server/dist/cli/migrate.js",
     "crear-propietario": "node --env-file-if-exists=infra/.env apps/server/dist/cli/create-owner.js",
+    "copia": "node --env-file-if-exists=infra/.env apps/server/dist/cli/copia.js",
+    "restaurar": "node --env-file-if-exists=infra/.env apps/server/dist/cli/restaurar.js",
+    "ensayo:copias": "npm run ensayo -w @nexus/server",
     "start:api": "node --env-file-if-exists=infra/.env apps/server/dist/main.api.js",
     "start:worker": "node --env-file-if-exists=infra/.env apps/server/dist/main.worker.js",
     "start:web": "npm run start -w @nexus/web",

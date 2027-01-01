@@ -12,6 +12,11 @@ const ID = '00000000-0000-4000-8000-000000000000';
 const STAFF: Role[] = ['propietario', 'marketing'];
 const ROUTES: Record<string, 'public' | 'webhook' | 'partial' | Role[]> = {
   'GET /api/health': 'public',
+  'GET /api/health/vigilancia': 'public',
+  'GET /api/dashboard': ALL,
+  'GET /api/dashboard/responses': ALL,
+  'GET /api/alerts': STAFF,
+  'POST /api/alerts/retry': OWNER,
   'POST /api/auth/login': 'public',
   'POST /api/auth/invitation': 'public',
   'POST /api/auth/refresh': 'public',

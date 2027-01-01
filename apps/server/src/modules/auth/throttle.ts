@@ -13,9 +13,9 @@ export class Throttle {
   async hit(scope: string, limits: Array<[key: string, max: number]>): Promise<void> {
     for (const [value, max] of limits) {
       const key = `freno:${scope}:${createHash('sha256').update(value).digest('hex')}`;
-      const n = await this.redis.incr(key);
-      if (n === 1) await this.redis.expire(key, WINDOW_SECONDS);
-      if (n > max) throw new HttpException('Demasiados intentos. Espera 15 minutos.', 429);
+      // A la vez: si se cortara entre una cosa y otra, el bloqueo no caducaría nunca.
+      const done = await this.redis.multi().incr(key).expire(key, WINDOW_SECONDS, 'NX').exec();
+      if (Number(done?.[0]?.[1]) > max) throw new HttpException('Demasiados intentos. Espera 15 minutos.', 429);
     }
   }
 }

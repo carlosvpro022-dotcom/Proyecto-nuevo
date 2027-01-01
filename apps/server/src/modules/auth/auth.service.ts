@@ -57,8 +57,12 @@ export class AuthService {
       // Al recuperar el acceso se puede repetir la contraseña que ya se tenía.
       if (!(error instanceof AuthApiError && error.code === 'same_password')) throw error;
     }
+    // Cambiar la contraseña ya cierra las demás sesiones; repetir la misma, no.
+    await this.auth.logoutOthers(tokens.access_token);
+    const claims = await this.auth.verify(tokens.access_token);
+    if (!claims) throw new UnauthorizedException('Inicia sesión');
     await this.db.tx(async (q) => {
-      await q.query(`update users set status = 'active' where id = $1 and status = 'invited'`, [user.id]);
+      await q.query(`update users set status = 'active', access_since = to_timestamp($2) where id = $1 and status <> 'disabled'`, [user.id, claims.issuedAt]);
       await this.audit.record(q, { id: user.id, ip }, 'usuario.acceso_creado', { entity: 'user', id: user.id });
     });
     return tokens;

@@ -54,7 +54,16 @@ const adsSchema = pageSchema.extend({
   META_ADS_ACCESS_TOKEN: z.string().min(20),
   META_AD_ACCOUNT_ID: z.string().regex(/^\d+$/, 'solo los números, sin «act_»'),
 });
+/** Con la aplicación se pregunta a Meta cuándo caduca cada credencial. */
+const appSchema = z.object({ META_APP_ID: z.string().regex(/^\d+$/), META_APP_SECRET: z.string().min(1) });
+/** Sin decirlo, no es producción: un olvido frena las salidas, no las suelta. */
+const placeSchema = z
+  .object({ NODE_ENV: optional, ENTORNO: z.enum(['', 'local', 'pruebas', 'produccion']).default(''), DESTINOS_DE_PRUEBA: z.string().default('') })
+  .refine((c) => c.NODE_ENV !== 'production' || c.ENTORNO, 'Falta ENTORNO: «pruebas» o «produccion»');
 export interface MetaConfig {
+  /** Fuera de producción, a la Meta real solo se escribe a estos destinos. Null: sin restricción. */
+  onlyTo: string[] | null;
+  app: { id: string; secret: string } | null;
   graphUrl: string;
   whatsapp: { token: string; phoneNumberId: string; accountId: string } | null;
   page: { token: string; id: string } | null;
@@ -73,8 +82,12 @@ export function loadMetaConfig(env: NodeJS.ProcessEnv = process.env): MetaConfig
   const wa = env['WHATSAPP_ACCESS_TOKEN'] ? parse(whatsappSchema, env) : null;
   const page = env['FACEBOOK_PAGE_ACCESS_TOKEN'] ? parse(pageSchema, env) : null;
   const ads = env['META_ADS_ACCESS_TOKEN'] ? parse(adsSchema, env) : null;
+  const place = parse(placeSchema, env);
+  const app = env['META_APP_ID'] ? parse(appSchema, env) : null;
   return {
     graphUrl,
+    onlyTo: place.ENTORNO === 'produccion' || graphUrl !== real ? null : place.DESTINOS_DE_PRUEBA.split(',').map((d) => d.replace(/[\s+]/g, '')).filter(Boolean),
+    app: app && { id: app.META_APP_ID, secret: app.META_APP_SECRET },
     whatsapp: wa && {
       token: wa.WHATSAPP_ACCESS_TOKEN, phoneNumberId: wa.WHATSAPP_PHONE_NUMBER_ID, accountId: wa.WHATSAPP_BUSINESS_ACCOUNT_ID,
     },

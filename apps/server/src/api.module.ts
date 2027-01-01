@@ -6,6 +6,8 @@ import { AiController } from './modules/ai/ai.controller.js';
 import { AiService } from './modules/ai/ai.service.js';
 import { ProposalsController } from './modules/approvals/proposals.controller.js';
 import { ProposalsService } from './modules/approvals/proposals.service.js';
+import { AlertsController } from './modules/alerts/alerts.controller.js';
+import { AlertsService } from './modules/alerts/alerts.service.js';
 import { AuditController } from './modules/audit/audit.controller.js';
 import { AuthClient } from './modules/auth/auth.client.js';
 import { AuthController } from './modules/auth/auth.controller.js';
@@ -25,6 +27,8 @@ import { OpportunitiesService } from './modules/crm/opportunities.service.js';
 import { PrivacyService } from './modules/crm/privacy.service.js';
 import { SalesService } from './modules/crm/sales.service.js';
 import { TasksService } from './modules/crm/tasks.service.js';
+import { DashboardController } from './modules/dashboard/dashboard.controller.js';
+import { DashboardService } from './modules/dashboard/dashboard.service.js';
 import { FilesController } from './modules/files/files.controller.js';
 import { StorageClient } from './modules/files/storage.client.js';
 import { HealthController } from './modules/health/health.controller.js';
@@ -50,10 +54,12 @@ import { UsersService } from './modules/users/users.service.js';
   controllers: [
     AuthController, UsersController, ProposalsController, SettingsController, AuditController, HealthController,
     WebhookController, ConversationsController, ContactsController, RulesController, FilesController, LibraryController, EventsController,
-    PageController, CrmController, PersonalDataController, AiController, MarketingController,
+    PageController, CrmController, PersonalDataController, AiController, MarketingController, DashboardController, AlertsController,
   ],
   providers: [
     AiService,
+    AlertsService,
+    DashboardService,
     AuthClient,
     AuthService,
     Throttle,

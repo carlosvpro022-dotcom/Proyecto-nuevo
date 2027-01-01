@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ensayo": "vitest run --config ensayo/vitest.config.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

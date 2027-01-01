@@ -34,6 +34,7 @@ const env = {
   META_AD_ACCOUNT_ID: '555',
   ANTHROPIC_URL: 'http://127.0.0.1:4558',
   ANTHROPIC_API_KEY: 'credencial-de-ia-de-prueba-123',
+  META_APP_ID: '999',
   META_APP_SECRET: 'secreto-de-prueba',
   META_VERIFY_TOKEN: 'verificacion-de-prueba',
 };

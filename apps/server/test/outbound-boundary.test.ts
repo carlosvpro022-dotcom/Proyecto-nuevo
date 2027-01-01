@@ -63,7 +63,7 @@ function violations(file: string, source: string): string[] {
 function sources(dir: string): string[] {
   return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
     const file = `${dir}/${e.name}`;
-    if (e.isDirectory()) return ['node_modules', 'dist', '.next', 'test'].includes(e.name) ? [] : sources(file);
+    if (e.isDirectory()) return ['node_modules', 'dist', '.next', 'test', 'ensayo'].includes(e.name) ? [] : sources(file);
     return /\.[cm]?[jt]sx?$/.test(e.name) ? [file] : [];
   });
 }

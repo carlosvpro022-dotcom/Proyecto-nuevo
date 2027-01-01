@@ -56,8 +56,12 @@ export class SalesService {
     });
   }
 
-  async list(viewer: User): Promise<Sale[]> {
-    return (await this.db.query<Sale>(`${SELECT} order by s.sold_at desc limit 300`, viewerParams(viewer))).rows;
+  async list(viewer: User, { from, to }: { from?: string | undefined; to?: string | undefined } = {}): Promise<Sale[]> {
+    const { rows } = await this.db.query<Sale>(
+      `${SELECT} and ($3::date is null or (s.sold_at at time zone ad_time_zone())::date between $3 and $4) order by s.sold_at desc limit ${from ? 5000 : 300}`,
+      [...viewerParams(viewer), from ?? null, to ?? null],
+    );
+    return rows;
   }
 
   async create(actor: PersonActor, v: SaleInput): Promise<Sale> {

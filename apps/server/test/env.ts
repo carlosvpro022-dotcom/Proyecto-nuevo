@@ -29,6 +29,7 @@ if (process.env['NODE_ENV'] !== 'test' || !process.env['TEST_READY']) {
   // Un Anthropic de mentira: ninguna prueba gasta dinero.
   process.env['ANTHROPIC_URL'] = 'http://127.0.0.1:4557';
   process.env['ANTHROPIC_API_KEY'] = 'credencial-de-ia-de-prueba-123';
+  process.env['META_APP_ID'] = '999';
   process.env['META_APP_SECRET'] = 'secreto-de-prueba';
   process.env['META_VERIFY_TOKEN'] = 'verificacion-de-prueba';
   process.env['NODE_ENV'] = 'test';

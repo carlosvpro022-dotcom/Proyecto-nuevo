@@ -127,12 +127,14 @@ Probados con Meta simulada. 7.7 espera una cuenta publicitaria real ([informe](1
 
 ### Fase 8 · Dashboard, endurecimiento y puesta en marcha
 
-- [ ] 8.1 El dashboard muestra pendientes de aprobar, tiempos de respuesta, embudo, ventas, gasto y retorno, y cada cifra enlaza con su detalle.
-- [ ] 8.2 Revisión de seguridad sin hallazgos críticos ni altos abiertos.
-- [ ] 8.3 Copia de seguridad restaurada en un entorno limpio.
-- [ ] 8.4 Avisos comprobados: caída, cola atascada, credencial por caducar.
-- [ ] 8.5 Los usuarios completan sus tareas habituales con la guía de uso.
-- [ ] 8.6 Una semana de uso real supervisado sin mensajes perdidos ni salidas sin aprobación.
+Qué se probó y cómo: [informe de la fase 8](11-informe-fase-8.md).
+
+- [x] 8.1 El dashboard muestra pendientes de aprobar, tiempos de respuesta, embudo, ventas, gasto y retorno, y cada cifra enlaza con su detalle.
+- [x] 8.2 Revisión de seguridad sin hallazgos críticos ni altos abiertos.
+- [x] 8.3 Copia de seguridad restaurada en un entorno limpio.
+- [x] 8.4 Avisos comprobados: caída, cola atascada, credencial por caducar.
+- [ ] 8.5 Los usuarios completan sus tareas habituales con la guía de uso. *La [guía](13-guia-de-uso.md) está escrita; falta probarla con el equipo.*
+- [ ] 8.6 Una semana de uso real supervisado sin mensajes perdidos ni salidas sin aprobación. *Exige publicar.*
 
 La semana de 8.6 sigue a la entrega de la fase y no está dentro de las 8–12.
 

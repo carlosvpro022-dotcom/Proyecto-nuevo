@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, PayloadTooLargeException, Post, Put, Query, Req, Res } from '@nestjs/common';
 import {
   cancelSaleInput, consentInput, createOpportunityInput, createTaskInput, importQuery, loseInput, MAX_IMPORT_BYTES, opportunityQuery, pipelineInput,
-  productInput, ROLES, saleInput, taskQuery, updateOpportunityInput, updateTaskInput, type SaleInput,
+  productInput, ROLES, saleInput, salesQuery, taskQuery, updateOpportunityInput, updateTaskInput, type SaleInput,
 } from '@nexus/contracts';
 import type { Request, Response } from 'express';
 import { pipeline } from 'node:stream/promises';
@@ -116,8 +116,8 @@ export class CrmController {
 
   @Get('sales')
   @Roles(...ROLES)
-  listSales(@Session() s: CurrentSession) {
-    return this.sales.list(s.user);
+  listSales(@Session() s: CurrentSession, @Query(new ZodPipe(salesQuery)) query: z.infer<typeof salesQuery>) {
+    return this.sales.list(s.user, query);
   }
 
   @Post('sales')

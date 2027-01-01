@@ -40,6 +40,10 @@ export class FakeMeta {
   /** Publicaciones que devuelve la lectura de la página. */
   posts: any[] = [];
   onPage: ((call: PageCall, res: http.ServerResponse) => boolean | Promise<boolean>) | undefined;
+  /** Lo que Meta dice de cada credencial, según sea de prueba, página o anuncios. */
+  credentials: Record<string, { is_valid: boolean; expires_at: number; data_access_expires_at?: number }> = {
+    prueba: { is_valid: true, expires_at: 0 }, pagina: { is_valid: true, expires_at: 0 }, anuncios: { is_valid: true, expires_at: 0 },
+  };
   /** Decide cada envío. Sin definir, acepta. */
   behaviour: ((sent: Sent, res: http.ServerResponse) => boolean | Promise<boolean>) | undefined;
   private readonly server = http.createServer((req, res) => void this.handle(req, res));
@@ -66,6 +70,10 @@ export class FakeMeta {
     const path = url.pathname.replace('/v27.0', '');
     const reply = (status: number, data: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
 
+    if (path === '/debug_token') {
+      const d = this.credentials[url.searchParams.get('input_token')!.split('-')[2]!];
+      return d && req.headers.authorization === 'Bearer 999|secreto-de-prueba' ? reply(200, { data: d }) : reply(400, { error: { message: 'No se puede consultar' } });
+    }
     if (path === '/_enviados') return reply(200, this.messages);
     if (path === '/_pagina') return reply(200, this.page);
     if (path === '/_anuncios') return reply(200, { items: [...this.ads.items.values()], calls: this.ads.calls });

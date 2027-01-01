@@ -11,6 +11,7 @@ import { loadMetaConfig, loadWebhookConfig } from '../src/common/config.js';
 import { ExecutionService } from '../src/modules/approvals/execution.service.js';
 import { InboundService } from '../src/modules/conversations/inbound.service.js';
 import { keywordMatches, minutesOfDay, withinSchedule } from '../src/modules/conversations/rules.engine.js';
+import { GraphWriter } from '../src/modules/outbound/graph.writer.js';
 import { WorkerModule } from '../src/worker.module.js';
 import { FakeMeta, inbound, newCustomer, statusOf, text, webhook, type Customer, type Sent } from './meta.js';
 import { appPool, Client, createPerson, ORIGIN, startApi, token, until } from './support.js';
@@ -661,5 +662,27 @@ describe('configuración', () => {
     expect(() => loadWebhookConfig({ ...env, NODE_ENV: 'production' })).toThrow(/solo debe estar en el worker/);
     expect(() => loadWebhookConfig({ ...page, NODE_ENV: 'production' })).toThrow(/solo debe estar en el worker/);
     expect(() => loadWebhookConfig({ META_APP_SECRET: 'x' })).toThrow();
+    expect(() => loadMetaConfig({ ...env, NODE_ENV: 'production' })).toThrow(/ENTORNO/);
+    expect(loadMetaConfig({ ...env, NODE_ENV: 'production', ENTORNO: 'produccion' }).onlyTo).toBeNull();
+  });
+
+  it('fuera de producción, con credenciales reales, no se puede escribir a un cliente, publicar ni gastar', async () => {
+    const env = {
+      NODE_ENV: 'production', ENTORNO: 'pruebas', DESTINOS_DE_PRUEBA: '+34 600 000 001, psid-9',
+      WHATSAPP_ACCESS_TOKEN: 'x'.repeat(30), WHATSAPP_PHONE_NUMBER_ID: '111', WHATSAPP_BUSINESS_ACCOUNT_ID: '222',
+      FACEBOOK_PAGE_ACCESS_TOKEN: 'y'.repeat(30), FACEBOOK_PAGE_ID: '444', META_ADS_ACCESS_TOKEN: 'z'.repeat(30), META_AD_ACCOUNT_ID: '555',
+    };
+    const config = loadMetaConfig(env);
+    expect(config.graphUrl).toBe('https://graph.facebook.com');
+    // La misma decisión, mirando adónde llega sin salir de este equipo.
+    const writer = new GraphWriter({ ...config, graphUrl: 'http://127.0.0.1:4555' });
+    const refused = /no es el de producción/;
+    await expect(writer.send('whatsapp', '111/messages', { to: '34699999999', text: {} })).rejects.toThrow(refused);
+    await expect(writer.send('page', '444/messages', { recipient: { id: 'psid-1' }, message: {} })).rejects.toThrow(refused);
+    await expect(writer.send('page', '444/feed', { message: 'Hola' })).rejects.toThrow(refused);
+    await expect(writer.send('page', 'post-1')).rejects.toThrow(refused);
+    await expect(writer.send('ads', 'act_555/campaigns', { name: 'x' })).rejects.toThrow(refused);
+    await expect(writer.send('whatsapp', '111/messages', { to: '34600000001', text: {} })).resolves.toBeTruthy();
+    await expect(writer.send('page', '444/messages', { recipient: { id: 'psid-9' }, message: {} })).resolves.toBeTruthy();
   });
 });

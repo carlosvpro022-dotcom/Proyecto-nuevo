@@ -37,7 +37,8 @@ export class AuthGuard implements CanActivate {
     const claims = token ? await this.auth.verify(token) : null;
     // Se consulta en cada petición: desactivar a alguien surte efecto al momento.
     const user = claims ? await this.users.findByAuthId(claims.sub) : null;
-    if (!token || !claims || !user || user.status !== 'active') throw new UnauthorizedException('Inicia sesión');
+    const current = token && claims && user?.status === 'active' && !(await this.users.isStale(user.id, claims.issuedAt));
+    if (!current) throw new UnauthorizedException('Inicia sesión');
 
     req.session = { user, authUserId: claims.sub, accessToken: token, aal2: claims.aal2, ip: req.ip };
     if (access?.level === 'partial') return true;

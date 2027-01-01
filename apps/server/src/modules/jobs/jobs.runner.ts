@@ -7,6 +7,7 @@ import { ExecutionService } from '../approvals/execution.service.js';
 import { InboundService } from '../conversations/inbound.service.js';
 import { DownloadService } from '../files/download.service.js';
 import { EraseService } from '../files/erase.service.js';
+import { CredentialsCheck } from '../meta/credentials.check.js';
 import { LibrarySync } from '../meta/library.sync.js';
 import { ProfileService } from '../meta/profile.service.js';
 import { AdsSync } from '../marketing/ads.sync.js';
@@ -17,6 +18,7 @@ import { QUEUES, type QueueName } from './queues.js';
 
 const RELAY_EVERY_MS = 250;
 const SWEEP_EVERY_MS = 15_000;
+const PULSE_EVERY_MS = 15_000;
 const LIBRARY_EVERY_MS = 10 * 60_000;
 const PURGE_EVERY_MS = 24 * 3_600_000;
 /** Espera antes de volver a encolar lo que no terminó. Se duplica en cada vuelta, hasta una hora. */
@@ -57,6 +59,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     @Inject(AdsSync) private readonly ads: AdsSync,
     @Inject(LookupsRunner) lookups: LookupsRunner,
     @Inject(SendsRunner) sends: SendsRunner,
+    @Inject(CredentialsCheck) private readonly credentials: CredentialsCheck,
   ) {
     this.connection = { url: config.REDIS_URL, maxRetriesPerRequest: null };
     this.handlers = {
@@ -91,6 +94,7 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
       this.workers.push(worker);
     }
     this.loops.push(
+      loop('pulso', PULSE_EVERY_MS, () => this.pulse()),
       loop('relevo', RELAY_EVERY_MS, () => this.relay()),
       loop('barrido', SWEEP_EVERY_MS, () => this.executions.sweep()),
       loop('biblioteca', LIBRARY_EVERY_MS, () => this.readMeta()),
@@ -102,6 +106,12 @@ export class JobsRunner implements OnApplicationBootstrap, OnApplicationShutdown
     await this.library.run();
     await this.page.run();
     await this.ads.run();
+    await this.credentials.run();
+  }
+
+  /** Señal de vida. Si deja de llegar, la API avisa de que el worker se paró. */
+  private async pulse(): Promise<void> {
+    await this.db.query(`insert into system_marks (name) values ('worker') on conflict (name) do update set at = now()`);
   }
 
   async relay(): Promise<void> {

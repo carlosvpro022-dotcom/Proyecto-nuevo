@@ -38,6 +38,15 @@ export function timeLeft(closesAt: string | null, now: number): string | null {
   return hours ? `${hours} h ${minutes} min` : `${minutes} min`;
 }
 
+/** Cuánto se tarda: «8 min», «3 h 20 min», «2 días». */
+export function duration(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 48) return `${Math.round(hours / 24)} días`;
+  return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+}
+
 const TYPES: Record<string, string> = {
   image: 'Foto', video: 'Vídeo', audio: 'Audio', sticker: 'Sticker', document: 'Documento', location: 'Ubicación',
   contacts: 'Contacto', order: 'Pedido', products: 'Productos', template: 'Plantilla',

@@ -22,7 +22,7 @@ export default function LoginPage() {
 
   const advance = useCallback(async () => {
     const { session } = await api<Me>('GET', '/auth/me');
-    if (session === 'complete') return router.replace('/aprobaciones');
+    if (session === 'complete') return router.replace('/panel');
     if (session === 'mfa_enroll') setFactor(await api<Factor>('POST', '/auth/mfa/enroll'));
     setStep(session);
   }, [router]);

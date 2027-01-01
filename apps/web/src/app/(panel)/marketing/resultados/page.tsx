@@ -1,7 +1,8 @@
 'use client';
 
 import { ATTRIBUTION_DAYS, moneyText, type ResultRow, type Results } from '@nexus/contracts';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useState } from 'react';
 import { Sections } from '@/components/secciones';
 import { Card, Failure, Input, when } from '@/components/ui';
 import { dayIn, useAdAccount, useMarketing } from '@/lib/marketing';
@@ -15,13 +16,15 @@ export default function ResultsPage() {
       <Sections area="Marketing y publicidad" />
       <h1 className="text-2xl font-semibold">Resultados</h1>
       <Failure>{error}</Failure>
-      {account && <Report timeZone={account.connection?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone} />}
+      <Suspense>{account && <Report timeZone={account.connection?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone} />}</Suspense>
     </div>
   );
 }
 
 function Report({ timeZone }: { timeZone: string }) {
-  const [range, setRange] = useState(() => ({ from: dayIn(timeZone, 29), to: dayIn(timeZone) }));
+  // Las fechas pueden venir del panel general.
+  const asked = useSearchParams();
+  const [range, setRange] = useState(() => ({ from: asked.get('desde') ?? dayIn(timeZone, 29), to: asked.get('hasta') ?? dayIn(timeZone) }));
   const { data: r, error } = useMarketing<Results>(`/marketing/results?from=${range.from}&to=${range.to}`);
   const spend = (minor: number) => (r?.currency ? moneyText(minor, r.currency) : '—');
   const sold = (minor: number) => (r?.salesCurrency ? moneyText(minor, r.salesCurrency) : '—');

@@ -13,6 +13,7 @@ import { DownloadService } from './modules/files/download.service.js';
 import { StorageClient } from './modules/files/storage.client.js';
 import { JobsRunner } from './modules/jobs/jobs.runner.js';
 import { GraphReader } from './modules/meta/graph.reader.js';
+import { CredentialsCheck } from './modules/meta/credentials.check.js';
 import { LibrarySync } from './modules/meta/library.sync.js';
 import { ProfileService } from './modules/meta/profile.service.js';
 import { ChannelGateway } from './modules/outbound/channel.gateway.js';
@@ -46,6 +47,7 @@ import { PageSync } from './modules/page/page.sync.js';
     StorageClient,
     GraphReader,
     LibrarySync,
+    CredentialsCheck,
     PageSync,
     AdsSync,
     LookupsRunner,

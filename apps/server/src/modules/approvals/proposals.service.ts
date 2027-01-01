@@ -49,6 +49,17 @@ export class ProposalsService {
     return rows;
   }
 
+  /** Cuántas puede decidir, y de cuántas no se sabe si salieron. Cuenta lo mismo que enseña `list`. */
+  async pending(viewer: User): Promise<{ approvals: number; unknown: number }> {
+    const { rows } = await this.db.query<{ approvals: number; unknown: number }>(
+      `select count(*) filter (where p.state = 'pending' and p.expires_at > now()) approvals, count(*) filter (where p.state = 'unknown') "unknown"
+         from action_proposals p where p.state in ('pending', 'unknown') and p.kind = any($1) and ${VISIBLE}
+          and (p.conversation_id is null or p.kind in ('whatsapp.mensaje', 'messenger.mensaje')) and (p.conversation_id is null or p.origin <> 'human' or p.state = 'unknown')`,
+      visibility(viewer),
+    );
+    return rows[0]!;
+  }
+
   /** Borradores que esperan en una conversación. */
   async drafts(viewer: User, conversationId: string): Promise<Proposal[]> {
     const { rows } = await this.db.query<Proposal>(

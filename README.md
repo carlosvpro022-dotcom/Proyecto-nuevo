@@ -19,24 +19,30 @@ npm run crear-propietario -- tu@correo.com "Tu nombre"   # imprime tu enlace de 
 Después, en tres terminales, `npm run start:api`, `npm run start:worker` y
 `npm run start:web`, y abre el enlace.
 
-Comprobaciones: `npm run typecheck`, `npm run lint`, `npm test`, `npm run e2e`.
+Comprobaciones: `npm run typecheck`, `npm run lint`, `npm test`, `npm run e2e` y
+`npm run ensayo:copias` (necesita `pg_dump` 17).
+
+Publicar, copias y restauración: [`docs/12`](docs/12-puesta-en-produccion.md). Uso diario:
+[`docs/13`](docs/13-guia-de-uso.md).
 
 ## Conectar WhatsApp
 
 Sin estos datos la plataforma funciona, pero no recibe ni envía nada. En
 [developers.facebook.com](https://developers.facebook.com/apps), una aplicación de tipo
-Business con el producto WhatsApp da los cinco. Los dos primeros valen también para Facebook:
+Business con el producto WhatsApp da estos datos. Los tres primeros valen también para Facebook:
 
 | Variable | Dónde está | Quién la necesita |
 |---|---|---|
-| `META_APP_SECRET` | Configuración de la app → Básica | Solo la API |
+| `META_APP_ID` | Configuración de la app → Básica | Solo el worker: avisa antes de que caduque una credencial |
+| `META_APP_SECRET` | Configuración de la app → Básica | La API y el worker |
 | `META_VERIFY_TOKEN` | La inventas tú: un texto largo al azar | Solo la API |
 | `WHATSAPP_ACCESS_TOKEN` | Usuario del sistema, sin caducidad | **Solo el worker** |
 | `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp → API Setup (no es el teléfono) | Solo el worker |
 | `WHATSAPP_BUSINESS_ACCOUNT_ID` | WhatsApp → API Setup | Solo el worker |
 
 En local van todas en `infra/.env`. En producción, cada proceso recibe solo las suyas: la
-API no arranca si encuentra la credencial de envío.
+API no arranca si encuentra la credencial de envío. Fuera de producción el worker solo escribe a los
+números de `DESTINOS_DE_PRUEBA`.
 
 Permisos de la credencial: `whatsapp_business_messaging`, `whatsapp_business_management` y,
 para el catálogo, `catalog_management`.

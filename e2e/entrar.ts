@@ -21,7 +21,7 @@ export async function join(browser: Browser, link: string, withMfa: boolean): Pr
     await page.getByLabel('Código de 6 cifras').fill(totp(secret));
     await page.getByRole('button', { name: 'Comprobar' }).click();
   }
-  await expect(page.getByRole('heading', { name: 'Aprobaciones', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dashboard general', level: 1 })).toBeVisible();
   expect(problems).toEqual([]);
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length)).toBe(0);
   return page;

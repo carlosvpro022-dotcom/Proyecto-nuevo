@@ -12,4 +12,10 @@ export class UsersRepository {
     const { rows } = await this.db.query<User>(`select ${USER_COLUMNS} from users where auth_user_id = $1`, [authUserId]);
     return rows[0] ?? null;
   }
+
+  /** La sesión es anterior a que la persona recuperase el acceso. */
+  async isStale(id: string, issuedAt: number): Promise<boolean> {
+    const { rowCount } = await this.db.query('select 1 from users where id = $1 and access_since > to_timestamp($2)', [id, issuedAt]);
+    return Boolean(rowCount);
+  }
 }

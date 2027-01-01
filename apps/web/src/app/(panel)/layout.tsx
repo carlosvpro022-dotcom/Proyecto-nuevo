@@ -4,14 +4,15 @@ import type { EmergencyStop, Me, User } from '@nexus/contracts';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
+import { AlertBanner } from '@/components/avisos';
 import { OverdueBanner } from '@/components/crm/tareas';
 import { Failure } from '@/components/ui';
 import { api, ApiError, messageOf, useResource } from '@/lib/api';
 import { UserContext } from '@/lib/user';
 
-/** Los seis departamentos. Los que aún no existen muestran su fase. */
-const DEPARTMENTS: Array<{ name: string; href?: string; phase?: number; staff?: boolean }> = [
-  { name: 'Dashboard general', phase: 8 },
+/** Los seis departamentos. */
+const DEPARTMENTS: Array<{ name: string; href: string; staff?: boolean }> = [
+  { name: 'Dashboard general', href: '/panel' },
   { name: 'Atención y conversaciones', href: '/atencion' },
   { name: 'CRM y ventas', href: '/crm' },
   { name: 'Marketing y publicidad', href: '/marketing', staff: true },
@@ -40,6 +41,7 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
         <Sidebar user={me.user} />
         <div className={`min-w-0 ${wide ? 'flex min-h-0 flex-1 flex-col lg:h-dvh' : ''}`}>
           <StopBanner />
+          {me.user.role !== 'asesor' && <AlertBanner />}
           <OverdueBanner />
           <main className={wide ? 'min-h-0 flex-1' : 'mx-auto max-w-5xl p-4 sm:p-6'}>{children}</main>
         </div>
@@ -83,16 +85,7 @@ function Sidebar({ user: { name, role } }: { user: User }) {
         {link('/aprobaciones', 'Aprobaciones')}
         <ul className="mt-2 border-t border-slate-200 pt-2">
           {DEPARTMENTS.filter((d) => !d.staff || role !== 'asesor').map((d) => (
-            <li key={d.name}>
-              {d.href ? (
-                link(d.href, d.name)
-              ) : (
-                <span className="hidden justify-between gap-2 px-3 py-2 text-sm text-slate-500 lg:flex">
-                  {d.name}
-                  <span className="shrink-0 text-xs">Fase {d.phase}</span>
-                </span>
-              )}
-            </li>
+            <li key={d.name}>{link(d.href, d.name)}</li>
           ))}
         </ul>
       </nav>

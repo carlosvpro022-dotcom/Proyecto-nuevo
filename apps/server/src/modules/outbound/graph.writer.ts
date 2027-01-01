@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { META_CONFIG, type MetaAccount, type MetaConfig } from '../../common/config.js';
-import { GRAPH_VERSION } from '../meta/graph.reader.js';
+import { GRAPH_VERSION } from '../meta/graph.version.js';
 import { DestinationRejected } from './outbound.gateway.js';
 
 const UPLOAD_MS = 120_000;
@@ -17,6 +17,7 @@ export class GraphWriter {
   async send<T>(as: MetaAccount, path: string, body?: object): Promise<T> {
     const token = this.config[as]?.token;
     if (!token) throw new DestinationRejected('Canal sin conectar');
+    this.assertAllowed(as, path, body);
     const form = body instanceof FormData;
     let res: Response;
     try {
@@ -38,5 +39,16 @@ export class GraphWriter {
     // Un 5xx no aclara si llegó a salir.
     if (!error || res.status >= 500) throw new Error(`Meta respondió ${res.status}`);
     throw new DestinationRejected(`${error.error_data?.details ?? error.message ?? 'Rechazado'} (${error.code ?? res.status})`);
+  }
+
+  /** Un entorno de pruebas con credenciales reales no puede escribir a clientes, publicar ni gastar. */
+  private assertAllowed(as: MetaAccount, path: string, body?: object): void {
+    const only = this.config.onlyTo;
+    if (!only) return;
+    const b = (body ?? {}) as { to?: string; recipient?: string | { id?: string }; status?: string };
+    const to = b.to ?? (typeof b.recipient === 'object' ? b.recipient.id : b.recipient);
+    const harmless = as === 'whatsapp' && (path.endsWith('/media') || b.status === 'read');
+    if (harmless || (as !== 'ads' && path.endsWith('/messages') && to && only.includes(to))) return;
+    throw new DestinationRejected('Este entorno no es el de producción y solo escribe a los destinos de prueba');
   }
 }

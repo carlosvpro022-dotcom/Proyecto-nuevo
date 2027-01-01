@@ -6,6 +6,7 @@ export * from './page.js';
 export * from './crm.js';
 export * from './ai.js';
 export * from './marketing.js';
+export * from './dashboard.js';
 
 // ─── Personas ───────────────────────────────────────────────────────────────
 

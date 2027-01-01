@@ -100,6 +100,21 @@ describe('sesión real', () => {
     expect((await c.call('POST', '/auth/refresh')).status).toBe(401);
   });
 
+  it('recuperar el acceso cierra las sesiones anteriores, aunque se repita la contraseña', async () => {
+    const { c, id } = await join('asesor');
+    const old = new Client(url);
+    for (const [k, v] of c.cookies) old.cookies.set(k, v);
+    // El testigo lleva segundos enteros: el nuevo tiene que ser posterior.
+    await new Promise((r) => setTimeout(r, 1_100));
+    const link = parse((await owner.call('POST', `/users/${id}/access-link`)).body.link);
+    const back = new Client(url);
+    expect((await back.call('POST', '/auth/invitation', { ...link, password: PASSWORD })).status).toBe(204);
+    expect((await back.call('GET', '/proposals')).status).toBe(200);
+    expect((await old.call('GET', '/proposals')).status).toBe(401);
+    expect((await old.call('POST', '/auth/refresh')).status).toBe(401);
+    expect((await back.call('POST', '/auth/refresh')).status).toBe(204);
+  });
+
   it('no entra quien existe en Supabase pero está desactivado', async () => {
     const { c, email, id } = await join('asesor');
     await owner.call('PATCH', `/users/${id}`, { disabled: true });

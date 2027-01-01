@@ -139,10 +139,11 @@ estado, parada de emergencia y permisos del usuario de la aplicación.
 
 | Tabla | Contenido | Restricción destacada |
 |---|---|---|
-| `users` | Personas, rol, estado | Vinculada al inicio de sesión de Supabase |
+| `users` | Personas, rol, estado | Vinculada al inicio de sesión de Supabase. Una sesión anterior a `access_since` no vale |
 | `business_profile` | Datos del negocio, zona horaria, moneda | Una sola fila |
 | `spend_limits` | Topes de IA (mes) y de publicidad (campaña, mes y día) | Solo los cambia el propietario |
 | `system_flags` | Parada de emergencia, funciones activas | Cada cambio se audita |
+| `system_marks` | Última señal del worker, de las credenciales y de la copia | Una fila por cada una. Nunca guarda una credencial |
 | `audit_log` | Quién, qué, cuándo, antes y después | Solo inserción |
 | `contacts` | Persona: nombre, notas, bloqueo | Fusionable si llega por dos canales |
 | `contact_identities` | Identificador por canal | Única por `(channel, external_id)` |

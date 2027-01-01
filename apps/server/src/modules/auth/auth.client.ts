@@ -31,14 +31,14 @@ export class AuthClient {
     this.keys = createRemoteJWKSet(new URL(`${config.AUTH_URL}/.well-known/jwks.json`));
   }
 
-  async verify(token: string): Promise<{ sub: string; aal2: boolean } | null> {
+  async verify(token: string): Promise<{ sub: string; aal2: boolean; issuedAt: number } | null> {
     try {
       const { payload } = await jwtVerify(token, this.keys, {
         issuer: this.config.AUTH_URL,
         audience: 'authenticated',
         algorithms: ['ES256', 'RS256'],
       });
-      return payload.sub ? { sub: payload.sub, aal2: payload['aal'] === 'aal2' } : null;
+      return payload.sub ? { sub: payload.sub, aal2: payload['aal'] === 'aal2', issuedAt: payload.iat ?? 0 } : null;
     } catch (error) {
       // Un token malo es «sin sesión»; no poder comprobarlo es una avería.
       const code = (error as { code?: string }).code ?? '';
@@ -55,6 +55,10 @@ export class AuthClient {
   }
   logout(token: string) {
     return this.call('POST', '/logout?scope=local', { token });
+  }
+  /** Cierra las demás sesiones de la misma persona. */
+  logoutOthers(token: string) {
+    return this.call('POST', '/logout?scope=others', { token });
   }
   redeemLink(type: 'invite' | 'recovery', tokenHash: string) {
     return this.call<Tokens & { user: { id: string } }>('POST', '/verify', { body: { type, token_hash: tokenHash } });

@@ -1,6 +1,7 @@
 'use client';
 
 import { CHANNELS, type Conversation, type Label } from '@nexus/contracts';
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react';
 import { Button, Dialog, ChannelChip, Failure, Input, LabelChip } from '@/components/ui';
 import { api, field, useAction, useResource } from '@/lib/api';
@@ -16,7 +17,8 @@ const FILTERS = [
 ];
 
 export function ConversationList({ selected, onSelect }: { selected: string | null; onSelect: (id: string) => void }) {
-  const [filter, setFilter] = useState('');
+  const unread = useSearchParams().get('ver') === 'sin-leer';
+  const [filter, setFilter] = useState(unread ? 'unread=true' : '');
   const [labelId, setLabelId] = useState('');
   const [channel, setChannel] = useState('');
   const [typed, setTyped] = useState('');

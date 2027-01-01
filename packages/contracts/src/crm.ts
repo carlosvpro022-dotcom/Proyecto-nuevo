@@ -82,6 +82,12 @@ export const opportunityQuery = z.object({
   mine: z.enum(['true', 'false']).transform((v) => v === 'true').default(false),
 });
 
+/** Sin fechas, las últimas. Con ellas, todas las de esos días. */
+export const salesQuery = z
+  .object({ from: z.iso.date(), to: z.iso.date() })
+  .partial()
+  .refine((v) => !v.from === !v.to, 'Faltan las dos fechas');
+
 export interface Person {
   id: string;
   name: string;
