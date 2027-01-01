@@ -15,7 +15,9 @@ $script:mal = 0
 function Comprobar([bool]$bien, [string]$que) {
   if ($bien) { "  ok   $que" } else { $script:mal++; "  MAL  $que" }
 }
-function Sc { $salida = & sc.exe @args; if ($LASTEXITCODE -ne 0) { throw "sc $args : $salida" } }
+# `sc` a secas es otra orden de PowerShell. Las comillas de dentro van con barra: si no,
+# PowerShell 5.1 las quita.
+function Servicio { $salida = & sc.exe @args; if ($LASTEXITCODE -ne 0) { throw "sc.exe $args : $salida" } }
 function Registro([string]$de) {
   $archivo = Join-Path $datos "$de\$de.log"
   if (Test-Path $archivo) { @(Get-Content $archivo -Encoding UTF8) } else { @() }
@@ -35,9 +37,9 @@ $yo = [Security.Principal.WindowsIdentity]::GetCurrent()
 & icacls.exe $compartida /inheritance:r /grant "*$($yo.User.Value):(OI)(CI)F" | Out-Null
 
 try {
-  Sc create $nucleo binPath= "`"$destino\nucleo_de_pruebas.exe`"" obj= "NT SERVICE\$nucleo" start= demand
-  Sc privs $nucleo SeChangeNotifyPrivilege
-  Sc create $supervisor binPath= "`"$destino\nexus-supervisor.exe`" --cuenta $($yo.User.Value)" start= demand
+  Servicio create $nucleo binPath= "\`"$destino\nucleo_de_pruebas.exe\`"" obj= "NT SERVICE\$nucleo" start= demand
+  Servicio privs $nucleo SeChangeNotifyPrivilege
+  Servicio create $supervisor binPath= "\`"$destino\nexus-supervisor.exe\`" --cuenta $($yo.User.Value)" start= demand
 
   'El agente'
   Start-Service $supervisor
@@ -71,7 +73,7 @@ try {
   Comprobar (Esperar { (Agentes).Count -eq 0 } 10) 'el agente no le sobrevive'
 
   'Si la sesion es de otra persona'
-  Sc config $supervisor binPath= "`"$destino\nexus-supervisor.exe`" --cuenta S-1-5-21-1-2-3-1001"
+  Servicio config $supervisor binPath= "\`"$destino\nexus-supervisor.exe\`" --cuenta S-1-5-21-1-2-3-1001"
   Start-Service $supervisor
   Start-Sleep 4
   Comprobar ((Agentes).Count -eq 0) 'no se pone ningun agente en ella'
