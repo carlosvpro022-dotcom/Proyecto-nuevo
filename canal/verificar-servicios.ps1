@@ -15,8 +15,8 @@ $script:mal = 0
 function Comprobar([bool]$bien, [string]$que) {
   if ($bien) { "  ok   $que" } else { $script:mal++; "  MAL  $que" }
 }
-# `sc` a secas es otra orden de PowerShell. Las comillas de dentro van con barra: si no,
-# PowerShell 5.1 las quita.
+# `sc` a secas es otra orden de PowerShell. Y a un programa no se le pueden pasar comillas
+# de dentro sin que PowerShell 5.1 las pierda: lo que las lleva va por New-Service o CIM.
 function Servicio { $salida = & sc.exe @args; if ($LASTEXITCODE -ne 0) { throw "sc.exe $args : $salida" } }
 function Registro([string]$de) {
   $archivo = Join-Path $datos "$de\$de.log"
@@ -37,9 +37,10 @@ $yo = [Security.Principal.WindowsIdentity]::GetCurrent()
 & icacls.exe $compartida /inheritance:r /grant "*$($yo.User.Value):(OI)(CI)F" | Out-Null
 
 try {
-  Servicio create $nucleo binPath= "\`"$destino\nucleo_de_pruebas.exe\`"" obj= "NT SERVICE\$nucleo" start= demand
+  New-Service $nucleo -BinaryPathName "`"$destino\nucleo_de_pruebas.exe`"" -StartupType Manual | Out-Null
+  Servicio config $nucleo obj= "NT SERVICE\$nucleo"
   Servicio privs $nucleo SeChangeNotifyPrivilege
-  Servicio create $supervisor binPath= "\`"$destino\nexus-supervisor.exe\`" --cuenta $($yo.User.Value)" start= demand
+  New-Service $supervisor -BinaryPathName "`"$destino\nexus-supervisor.exe`" --cuenta $($yo.User.Value)" -StartupType Manual | Out-Null
 
   'El agente'
   Start-Service $supervisor
@@ -73,7 +74,8 @@ try {
   Comprobar (Esperar { (Agentes).Count -eq 0 } 10) 'el agente no le sobrevive'
 
   'Si la sesion es de otra persona'
-  Servicio config $supervisor binPath= "\`"$destino\nexus-supervisor.exe\`" --cuenta S-1-5-21-1-2-3-1001"
+  $cambio = @{ PathName = "`"$destino\nexus-supervisor.exe`" --cuenta S-1-5-21-1-2-3-1001" }
+  Get-CimInstance Win32_Service -Filter "Name='$supervisor'" | Invoke-CimMethod -MethodName Change -Arguments $cambio | Out-Null
   Start-Service $supervisor
   Start-Sleep 4
   Comprobar ((Agentes).Count -eq 0) 'no se pone ningun agente en ella'
