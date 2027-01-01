@@ -61,8 +61,11 @@ try {
   Comprobar ($b.Count -eq 1 -and $b[0].Id -ne $a[0].Id) 'y sigue habiendo solo uno'
 
   'Si se para el nucleo'
-  Restart-Service $nucleo
-  Comprobar (Esperar { (Registro 'nucleo' | Where-Object { $_ -match 'VUELTA 1 BIEN' }).Count -ge 2 }) 'al volver, vuelve a tener agente'
+  # Varias veces: el nucleo nuevo puede llegar antes de que el Supervisor suelte al viejo.
+  foreach ($n in 2..4) {
+    Restart-Service $nucleo
+    Comprobar (Esperar { @(Registro 'nucleo' | Where-Object { $_ -match 'VUELTA 1 BIEN' }).Count -ge $n }) 'al volver, vuelve a tener agente'
+  }
   Stop-Service $nucleo
   Comprobar (Esperar { (Agentes).Count -eq 0 } 10) 'sin nucleo el agente se va'
 
@@ -83,8 +86,8 @@ try {
   Comprobar ((Get-Service $supervisor).Status -eq 'Stopped') 'y el servicio para cuando se le pide'
 
   'Lo que puede cada uno'
-  & $destino\nexus-supervisor.exe --cuenta $yo.User.Value 2>$null
-  Comprobar ($LASTEXITCODE -ne 0) 'el Supervisor no corre si no lo arranca Windows'
+  $suelto = Start-Process "$destino\nexus-supervisor.exe" "--cuenta $($yo.User.Value)" -Wait -PassThru -WindowStyle Hidden
+  Comprobar ($suelto.ExitCode -ne 0) 'el Supervisor no corre si no lo arranca Windows'
 } finally {
   '--- supervisor'; Registro 'supervisor'
   '--- nucleo'; Registro 'nucleo'
