@@ -84,6 +84,14 @@ async fn a_stranger_with_the_right_account_is_thrown_out_and_the_right_one_enter
     let mut listener = Listener::open(&name, &mine()).unwrap();
     // La misma cuenta y el servidor correcto, pero no es el proceso que se espera.
     let mut stranger = connect(&name, &me(), PATIENCE).await.unwrap();
+    let insisting = tokio::spawn({
+        let name = name.clone();
+        async move {
+            for _ in 0..30 {
+                let _ = connect(&name, &me(), Duration::from_millis(200)).await;
+            }
+        }
+    });
     let mut child = child(&name);
     let expected = Expected::Process(child.id());
     let pipe = listener.accept(&expected).await.unwrap();
@@ -94,6 +102,7 @@ async fn a_stranger_with_the_right_account_is_thrown_out_and_the_right_one_enter
     );
     channel.send(&Word::Welcome).await.unwrap();
     assert!(child.wait().unwrap().success());
+    insisting.abort();
     let read = stranger.read(&mut [0; 8]).await;
     assert!(matches!(read, Ok(0) | Err(_)), "no debe recibir nada");
 }
@@ -131,7 +140,6 @@ async fn nobody_can_take_the_name_nor_be_taken_for_us() {
     let path = format!(r"\\.\pipe\{name}");
     let listener = Listener::open(&name, &mine()).unwrap();
     assert!(Listener::open(&name, &mine()).is_err(), "ya existe");
-    assert!(ServerOptions::new().create(&path).is_err(), "solo hay una");
     drop(listener);
 
     // Alguien se adelanto y la creo antes: se nota y no se sigue.

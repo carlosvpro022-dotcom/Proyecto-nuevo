@@ -22,13 +22,25 @@ Tuberías con nombre de Windows, con tres barreras (`crates/local-channel`):
 
 Además:
 
-- **Una sola tubería que no se suelta.** Atiende a uno cada vez y se reutiliza para el
-  siguiente, así que su nombre nunca queda libre para que otro lo ocupe.
+- **El nombre nunca queda libre.** Atiende a uno cada vez, y la tubería del siguiente se
+  crea antes de soltar la anterior. Quien entra no tiene permiso para crear otra: ese
+  permiso va dentro del de «escribir» de Windows, y por eso se pide uno más estrecho.
 - **El tamaño se mira antes de reservar memoria.**
 - **Por aquí pasarán las teclas del PIN.** Los mensajes se borran de la memoria y los
   errores nunca citan el contenido.
 - **Quien entra se identifica, pero no se deja suplantar.** El otro extremo puede saber
   qué cuenta es, no actuar en su nombre.
+
+## Lo que se ha comprobado
+
+El 1/1/2027, en Windows Server 2025 y 2022, con un servicio sin privilegios, otro del
+sistema y un agente lanzado en la sesión con pantalla (rama `claude/sonda-windows`,
+carpeta `canal`). El núcleo pudo comprobar a los otros dos **con un solo privilegio**. Un
+intruso con la **misma cuenta y el mismo programa** que el agente no pudo abrir el canal
+del supervisor, y del canal del agente fue despedido; después entró el agente de verdad.
+
+Las pruebas de `crates/local-channel` cubren además el nombre ocupado por otro, la entrada
+por la red y los mensajes malformados.
 
 ## Alternativas descartadas
 

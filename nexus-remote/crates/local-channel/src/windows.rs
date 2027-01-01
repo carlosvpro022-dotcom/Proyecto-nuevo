@@ -4,15 +4,14 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
+use std::fmt::Write as _;
 use std::io;
 use std::os::windows::io::AsRawHandle;
 use std::time::Duration;
 
-use tokio::net::windows::named_pipe::{
-    ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
-};
+use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE, HLOCAL, LocalFree,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, HANDLE, HLOCAL, LocalFree, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -20,6 +19,10 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{
     GetTokenInformation, LookupAccountNameW, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_SHARE_NONE, FILE_WRITE_DATA,
+    OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
 use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows::Win32::System::Services::{
@@ -36,6 +39,12 @@ const RETRY: Duration = Duration::from_millis(50);
 
 /// Bytes de sobra para cualquier SID con su cabecera.
 const SID_ROOM: usize = 256;
+
+/// Lo que puede hacer quien entra: leer y escribir.
+///
+/// No `GENERIC_WRITE`, que lleva dentro el permiso de crear otra tuberia con el mismo
+/// nombre, o sea, de ponerse en lugar de quien sirve.
+const VISITOR: u32 = FILE_GENERIC_READ.0 | FILE_WRITE_DATA.0;
 
 /// Una cuenta de Windows, por su identificador y no por su nombre, que puede cambiar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,17 +167,19 @@ impl Expected {
 
 /// El extremo que espera.
 ///
-/// Atiende a uno cada vez y conserva siempre la misma tuberia: su nombre nunca queda
-/// libre, asi que nadie puede ocuparlo entre una visita y la siguiente.
+/// Atiende a uno cada vez. La tuberia del siguiente se crea antes de soltar la del
+/// anterior: su nombre nunca queda libre, asi que nadie puede ocuparlo entre visitas.
+/// No se reutiliza la misma porque `mio` 1.2.4 conserva el cierre de la visita anterior.
 #[derive(Debug)]
 pub struct Listener {
     pipe: NamedPipeServer,
     name: String,
+    access: SecurityDescriptor,
     occupied: bool,
 }
 
 impl Listener {
-    /// Crea el canal `name` para las cuentas de `allowed`, y para nadie mas.
+    /// Crea el canal `name` para las cuentas de `allowed` y la propia, y nadie mas.
     ///
     /// # Errors
     ///
@@ -176,27 +187,11 @@ impl Listener {
     /// su lugar, y no se debe seguir.
     pub fn open(name: &str, allowed: &[Sid]) -> ChannelResult<Self> {
         check_name(name)?;
-        let access = SecurityDescriptor::for_accounts(allowed)?;
-        let mut attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: access.0.0,
-            bInheritHandle: false.into(),
-        };
-        // SAFETY: `attributes` y el descriptor al que apunta siguen vivos hasta que
-        // vuelve la llamada, que se queda con una copia.
-        let pipe = unsafe {
-            ServerOptions::new()
-                .first_pipe_instance(true)
-                .max_instances(1)
-                .reject_remote_clients(true)
-                .create_with_security_attributes_raw(
-                    path(name),
-                    (&raw mut attributes).cast::<c_void>(),
-                )
-        }?;
+        let access = SecurityDescriptor::for_accounts(&Sid::of_this_process()?, allowed)?;
         Ok(Self {
-            pipe,
+            pipe: create(name, &access, true)?,
             name: name.to_owned(),
+            access,
             occupied: false,
         })
     }
@@ -204,15 +199,16 @@ impl Listener {
     /// Espera a que llegue quien debe, y despide a cualquier otro.
     ///
     /// Despide tambien al visitante anterior si seguia conectado: lo que este no
-    /// hubiera leido se pierde.
+    /// hubiera leido puede perderse.
     ///
     /// # Errors
     ///
     /// Si falla la tuberia. Un extrano no es un error: se anota y se sigue.
     pub async fn accept(&mut self, expected: &Expected) -> ChannelResult<&mut NamedPipeServer> {
         loop {
-            if std::mem::take(&mut self.occupied) {
-                self.pipe.disconnect()?;
+            if self.occupied {
+                self.pipe = create(&self.name, &self.access, false)?;
+                self.occupied = false;
             }
             self.pipe.connect().await?;
             self.occupied = true;
@@ -234,6 +230,23 @@ impl Listener {
     }
 }
 
+/// Una tuberia nueva con ese nombre. `first` exige que no hubiera ninguna.
+fn create(name: &str, access: &SecurityDescriptor, first: bool) -> io::Result<NamedPipeServer> {
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: access.0.0,
+        bInheritHandle: false.into(),
+    };
+    // SAFETY: `attributes` y el descriptor al que apunta siguen vivos hasta que vuelve la
+    // llamada, que se queda con una copia.
+    unsafe {
+        ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(path(name), (&raw mut attributes).cast::<c_void>())
+    }
+}
+
 /// Entra en el canal `name`, esperando hasta `patience` a que exista y este libre.
 ///
 /// Comprueba a quien espera al otro lado **antes** de enviar nada. El otro extremo
@@ -250,8 +263,7 @@ pub async fn connect(
     check_name(name)?;
     let until = tokio::time::Instant::now() + patience;
     let pipe = loop {
-        // Por defecto tokio abre con SECURITY_IDENTIFICATION: identificar, no suplantar.
-        match ClientOptions::new().open(path(name)) {
+        match enter(name) {
             Ok(pipe) => break pipe,
             Err(error) if not_yet(&error) && tokio::time::Instant::now() < until => {
                 tokio::time::sleep(RETRY).await;
@@ -265,6 +277,34 @@ pub async fn connect(
         .map_err(io::Error::from)?;
     expected.check(pid)?;
     Ok(pipe)
+}
+
+/// Abre la tuberia con los permisos justos de [`VISITOR`], que `tokio` no sabe pedir.
+fn enter(name: &str) -> io::Result<NamedPipeClient> {
+    // SAFETY: el nombre vive durante la llamada. El manejador es nuevo, es de una
+    // tuberia abierta para uso asincrono y pasa a ser del cliente, que lo cierra.
+    unsafe {
+        let handle = CreateFileW(
+            &HSTRING::from(path(name)),
+            VISITOR,
+            FILE_SHARE_NONE,
+            None,
+            OPEN_EXISTING,
+            // Quien sirve puede saber que cuenta somos, no actuar en nuestro nombre.
+            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+            None,
+        )
+        .map_err(from_windows)?;
+        NamedPipeClient::from_raw_handle(handle.0)
+    }
+}
+
+/// `windows` guarda un HRESULT; aqui se compara el codigo de Win32 que lleva dentro.
+fn from_windows(error: windows::core::Error) -> io::Error {
+    WIN32_ERROR::from_error(&error).map_or_else(
+        || error.into(),
+        |code| io::Error::from_raw_os_error(code.0.cast_signed()),
+    )
 }
 
 fn not_yet(error: &io::Error) -> bool {
@@ -325,17 +365,22 @@ impl Drop for ServiceHandle {
 }
 
 /// Lista de acceso hecha por Windows, que hay que devolverle.
+#[derive(Debug)]
 struct SecurityDescriptor(PSECURITY_DESCRIPTOR);
 
+// SAFETY: apunta a memoria de LocalAlloc que nadie cambia despues de crearla, y que se
+// puede leer y liberar desde cualquier hilo.
+unsafe impl Send for SecurityDescriptor {}
+// SAFETY: lo mismo; solo se lee.
+unsafe impl Sync for SecurityDescriptor {}
+
 impl SecurityDescriptor {
-    /// Leer y escribir para estas cuentas. Lo demas queda fuera, y la red antes que
-    /// nadie.
-    fn for_accounts(allowed: &[Sid]) -> ChannelResult<Self> {
-        let mut list = String::from("D:P(D;;GA;;;NU)");
+    /// Todo para `owner`, que sirve; leer y escribir para `allowed`. Lo demas queda
+    /// fuera, y la red antes que nadie.
+    fn for_accounts(owner: &Sid, allowed: &[Sid]) -> ChannelResult<Self> {
+        let mut list = format!("D:P(D;;GA;;;NU)(A;;GA;;;{})", owner.as_str());
         for sid in allowed {
-            list.push_str("(A;;GRGW;;;");
-            list.push_str(sid.as_str());
-            list.push(')');
+            let _ = write!(list, "(A;;{VISITOR:#x};;;{})", sid.as_str());
         }
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: el texto vive durante la llamada, y lo que deja en `descriptor` se
