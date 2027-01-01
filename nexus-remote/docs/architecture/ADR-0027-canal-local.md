@@ -37,7 +37,8 @@ El 1/1/2027, en Windows Server 2025 y 2022, con un servicio sin privilegios, otr
 sistema y un agente lanzado en la sesión con pantalla (rama `claude/sonda-windows`,
 carpeta `canal`). El núcleo pudo comprobar a los otros dos **con un solo privilegio**. Un
 intruso con la **misma cuenta y el mismo programa** que el agente no pudo abrir el canal
-del supervisor, y del canal del agente fue despedido; después entró el agente de verdad.
+del supervisor ni crear otro igual que el del agente, y de este fue despedido; después
+entró el agente de verdad.
 
 Las pruebas de `crates/local-channel` cubren además el nombre ocupado por otro, la entrada
 por la red y los mensajes malformados.

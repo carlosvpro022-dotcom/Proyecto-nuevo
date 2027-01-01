@@ -9,6 +9,14 @@ use nexus_local_channel::{Channel, ChannelError, Expected, Listener, Sid, connec
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Security::Authorization::ConvertStringSidToSidW;
+use windows::Win32::Security::{
+    CREATE_RESTRICTED_TOKEN_FLAGS, CreateRestrictedToken, ImpersonateLoggedOnUser, PSID,
+    RevertToSelf, SID_AND_ATTRIBUTES, TOKEN_ALL_ACCESS,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::core::HSTRING;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -126,12 +134,58 @@ async fn the_client_leaves_if_someone_else_is_serving() {
     }
 }
 
+/// Mientras viva, este hilo no cuenta como la cuenta que sirve, pero sigue siendo uno
+/// de los «usuarios autenticados».
+struct SomeoneElse;
+
+impl SomeoneElse {
+    const SID: &str = "S-1-5-11";
+
+    fn enter() -> Self {
+        let mine = HSTRING::from(Sid::of_this_process().unwrap().as_str());
+        let (mut token, mut without) = (HANDLE::default(), HANDLE::default());
+        let mut sid = PSID::default();
+        // SAFETY: todo apunta a variables de esta funcion. Cambia solo este hilo, y lo
+        // poco que no se libera dura lo que dura la prueba.
+        unsafe {
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &raw mut token).unwrap();
+            ConvertStringSidToSidW(&mine, &raw mut sid).unwrap();
+            let off = [SID_AND_ATTRIBUTES {
+                Sid: sid,
+                Attributes: 0,
+            }];
+            let flags = CREATE_RESTRICTED_TOKEN_FLAGS(0);
+            CreateRestrictedToken(token, flags, Some(&off), None, None, &raw mut without).unwrap();
+            ImpersonateLoggedOnUser(without).unwrap();
+        }
+        Self
+    }
+}
+
+impl Drop for SomeoneElse {
+    fn drop(&mut self) {
+        // SAFETY: devuelve a este hilo su propia cuenta.
+        unsafe { RevertToSelf() }.unwrap();
+    }
+}
+
 #[tokio::test]
-async fn an_account_that_is_not_listed_cannot_open_it() {
-    let name = name("cuenta");
-    let _listener = Listener::open(&name, &[Sid::system()]).unwrap();
-    let error = connect(&name, &me(), PATIENCE).await.unwrap_err();
-    assert!(denied(&error), "{error}");
+async fn another_account_enters_only_if_listed_and_can_never_serve() {
+    let (listed, unlisted) = (name("admitida"), name("no-admitida"));
+    let allowed = [Sid::parse(SomeoneElse::SID).unwrap()];
+    let _a = Listener::open(&listed, &allowed).unwrap();
+    let _b = Listener::open(&unlisted, &[Sid::system()]).unwrap();
+
+    // Sin paciencia no se suspende, asi que todo pasa en este mismo hilo.
+    let other = SomeoneElse::enter();
+    let serves = ServerOptions::new().create(format!(r"\\.\pipe\{listed}"));
+    let enters = connect(&listed, &me(), Duration::ZERO).await;
+    let stays_out = connect(&unlisted, &me(), Duration::ZERO).await;
+    drop(other);
+
+    assert!(enters.is_ok(), "{enters:?}");
+    assert!(denied(&stays_out.unwrap_err()));
+    assert_eq!(serves.unwrap_err().kind(), ErrorKind::PermissionDenied);
 }
 
 #[tokio::test]
