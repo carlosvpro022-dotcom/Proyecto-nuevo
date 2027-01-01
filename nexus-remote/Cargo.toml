@@ -6,6 +6,7 @@ members = [
     "crates/clipboard",
     "crates/input",
     "crates/keyvault",
+    "crates/local-channel",
     "crates/power",
     "crates/transport",
     "crates/video",
