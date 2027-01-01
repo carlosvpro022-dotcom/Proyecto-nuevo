@@ -28,6 +28,9 @@ const UMBRAL_DE_ARRASTRE = 10;
 const UMBRAL_DE_AMPLIAR = 16;
 /** Cuanto hay que mantener el dedo para el boton derecho. */
 const MANTENER_MS = 500;
+/** Dos toques seguidos dentro de este tiempo y esta distancia son un doble clic. */
+const DOBLE_MS = 500;
+const DOBLE_DISTANCIA = 30;
 /** Pixeles de desplazamiento que equivalen a un clic de rueda. */
 const PIXELES_POR_CLIC = 40;
 /** Tope de bytes de un evento de texto en el protocolo. */
@@ -187,6 +190,9 @@ export function conectarEntrada(
   let inicio: { x: number; y: number; punto: Punto } | null = null;
   let mantener = 0;
   let resto: Punto = { x: 0, y: 0 };
+  // El dedo no cae dos veces en el mismo punto, y Windows solo admite unos pixeles de
+  // diferencia: el segundo toque se hace donde el primero.
+  let ultimo: { x: number; y: number; punto: Punto; cuando: number } | null = null;
   const olvidarToque = (): void => {
     clearTimeout(mantener);
     inicio = null;
@@ -257,6 +263,7 @@ export function conectarEntrada(
     if (dedos.size > 1 || !dedo) {
       // Entro el segundo dedo: esto es ampliar o desplazar, no tocar.
       olvidarToque();
+      ultimo = null;
       soltarTodo();
       resto = { x: 0, y: 0 };
       rehacerGesto("");
@@ -307,8 +314,17 @@ export function conectarEntrada(
     contar(evento);
     rehacerGesto(gesto?.es ?? "");
     if (inicio) {
-      const { punto } = inicio;
+      const { x, y } = inicio;
+      const cuando = evento.timeStamp;
+      const doble =
+        ultimo &&
+        cuando - ultimo.cuando < DOBLE_MS &&
+        Math.hypot(x - ultimo.x, y - ultimo.y) < DOBLE_DISTANCIA;
+      const punto = doble && ultimo ? ultimo.punto : inicio.punto;
+      // El tercero vuelve a contar desde cero.
+      ultimo = doble ? null : { x, y, punto, cuando };
       olvidarToque();
+      marcar(punto);
       colocar(punto);
       boton("left", "down");
       boton("left", "up");
@@ -561,6 +577,7 @@ export function conectarEntrada(
   };
   const empezar = (): void => {
     olvidarToque();
+    ultimo = null;
     marcado = null;
     ampliacion.quitar();
     cursor.style.display = "none";

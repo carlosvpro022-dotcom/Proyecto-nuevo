@@ -324,6 +324,25 @@ try {
   const dedos = (type, ...puntos) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: puntos.map(([x, y], id) => ({ x, y, id })),
   });
+  // El dedo no cae dos veces en el mismo punto, y Windows exige que si.
+  const antesDelDoble = host.entrada.length;
+  await comprobarEntrada('dos toques seguidos son un doble clic en el mismo punto', async () => {
+    await new Promise((r) => setTimeout(r, 600));
+    for (const d of [0, 12]) {
+      await dedos('touchStart', [centro[0] + d, centro[1] + d]);
+      await dedos('touchEnd');
+    }
+  }, [enElCentro, izquierdo('Down'), izquierdo('Up'), izquierdo('Down'), izquierdo('Up')]);
+  await new Promise((r) => setTimeout(r, 600));
+  const sitios = host.entrada.slice(antesDelDoble).filter((l) => /^MoveCursor/.test(l));
+  comprobar(sitios.every((l) => enElCentro.test(l)), `y no se mueve entre uno y otro (${sitios.length} ordenes)`);
+  const antesDeSeparados = host.entrada.length;
+  for (const d of [0, 60]) {
+    await dedos('touchStart', [centro[0] + d, centro[1]]);
+    await dedos('touchEnd');
+  }
+  comprobar(await esperarHasta(async () => host.entrada.slice(antesDeSeparados)
+    .some((l) => /^MoveCursor/.test(l) && !enElCentro.test(l))), 'dos toques en sitios distintos siguen siendo dos clics');
   await comprobarEntrada('mantener el dedo es el boton derecho', async () => {
     await dedos('touchStart', centro);
     await new Promise((r) => setTimeout(r, 700));
