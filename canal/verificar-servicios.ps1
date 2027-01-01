@@ -42,6 +42,15 @@ try {
   Servicio privs $nucleo SeChangeNotifyPrivilege
   New-Service $supervisor -BinaryPathName "`"$destino\nexus-supervisor.exe`" --cuenta $($yo.User.Value)" -StartupType Manual | Out-Null
 
+  # Las carpetas de los registros, como las dejara el instalador: de nadie mas que del
+  # sistema, los administradores y, la suya, el nucleo.
+  foreach ($cual in 'supervisor', 'nucleo') {
+    New-Item -ItemType Directory -Force "$datos\$cual" | Out-Null
+    & icacls.exe "$datos\$cual" /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  }
+  & icacls.exe "$datos\nucleo" /grant "NT SERVICE\${nucleo}:(OI)(CI)M" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'icacls' }
+
   'El agente'
   Start-Service $supervisor
   Start-Sleep 2
