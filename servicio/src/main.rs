@@ -204,13 +204,13 @@ unsafe fn duplicar_en(nombre: &str, ad: &IDXGIAdapter1, sal: &IDXGIOutput) -> R<
     let (dev, ctx) = (dev.ok_or("sin dispositivo")?, ctx.ok_or("sin contexto")?);
     let dup = sal.cast::<IDXGIOutput1>().map_err(e("salida"))?.DuplicateOutput(&dev).map_err(e("DuplicateOutput"))?;
     let mut ultimo = String::from("sin fotograma");
-    for _ in 0..10 {
+    for vuelta in 0..10 {
         // Un movimiento minimo obliga a Windows a dar un fotograma.
         raton(3, 3);
         let (mut info, mut res) = (DXGI_OUTDUPL_FRAME_INFO::default(), None);
         if let Err(x) = dup.AcquireNextFrame(500, &mut info, &mut res) { ultimo = format!("AcquireNextFrame: {x}"); continue; }
         let tex: ID3D11Texture2D = res.ok_or("sin recurso")?.cast().map_err(e("textura"))?;
-        if info.LastPresentTime == 0 { let _ = dup.ReleaseFrame(); ultimo = "solo cursor".into(); continue; }
+        if info.LastPresentTime == 0 && vuelta < 9 { let _ = dup.ReleaseFrame(); ultimo = "solo cursor".into(); continue; }
         let mut d = D3D11_TEXTURE2D_DESC::default();
         tex.GetDesc(&mut d);
         d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.MiscFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;

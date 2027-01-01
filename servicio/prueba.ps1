@@ -32,6 +32,8 @@ C:\sonda\sonda-servicio.exe descifrar C:\sonda\privado\clave.sellada
 $clave = 'Nx!' + [guid]::NewGuid().ToString('N').Substring(0,12)
 net user runneradmin $clave | Out-Null
 $clave | Set-Content -Encoding ascii C:\sonda\clave-de-prueba
+# Un Windows de escritorio no pide Ctrl+Alt+Supr; el de servidor, si.
+Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System DisableCAD 1 -Type DWord
 sc.exe create sonda-supervisor binPath= 'C:\sonda\sonda-servicio.exe servicio supervisor' start= demand
 Start-Sonda sonda-supervisor
 foreach ($f in Get-ChildItem C:\sonda\*.txt | Where-Object Name -ne 'nucleo.txt' | Sort-Object Name) { "===== $($f.Name)"; Get-Content $f.FullName }
