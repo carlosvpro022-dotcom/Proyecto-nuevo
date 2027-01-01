@@ -12,6 +12,8 @@ members = [
     "crates/transport",
     "crates/video",
     "crates/security",
+    "crates/service",
+    "crates/supervisor",
     "crates/file-transfer",
     "crates/host",
     "crates/audio",

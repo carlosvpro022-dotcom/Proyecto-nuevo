@@ -113,21 +113,31 @@ impl Sid {
         // SAFETY: `GetCurrentProcess` no se cierra; el testigo se cierra abajo.
         unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }
             .map_err(io::Error::from)?;
+        let sid = Self::of_token(token);
+        // SAFETY: el testigo es nuestro y ya no se usa.
+        let _ = unsafe { CloseHandle(token) };
+        sid
+    }
+
+    /// La cuenta de la que es un testigo, abierto al menos para consultarlo.
+    ///
+    /// # Errors
+    ///
+    /// Si Windows no deja consultarla.
+    pub fn of_token(token: HANDLE) -> ChannelResult<Self> {
         let mut room = [0_u64; (SID_ROOM + size_of::<TOKEN_USER>()) / 8];
         let mut written = 0;
         // SAFETY: el bufer esta alineado para TOKEN_USER y se pasa su tamano real.
-        let read = unsafe {
-            let read = GetTokenInformation(
+        unsafe {
+            GetTokenInformation(
                 token,
                 TokenUser,
                 Some(room.as_mut_ptr().cast()),
                 size_of_val(&room) as u32,
                 &raw mut written,
-            );
-            let _ = CloseHandle(token);
-            read
-        };
-        read.map_err(io::Error::from)?;
+            )
+        }
+        .map_err(io::Error::from)?;
         // SAFETY: la llamada anterior dejo ahi un TOKEN_USER valido, cuyo SID apunta
         // dentro del mismo bufer, que sigue vivo.
         let user = unsafe { &*room.as_ptr().cast::<TOKEN_USER>() };

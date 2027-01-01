@@ -63,8 +63,8 @@ pantalla y el sonido. Con una sola, leer de una unidad lenta pararía el ratón.
 Comprobado el 1/1/2027: las cinco pruebas del cliente web en un navegador pasan igual con
 el agente en medio, y en Windows Server 2025 y 2022, con el agente en otro proceso, cada
 movimiento del ratón tarda 0,08 y 0,14 milésimas de segundo más. Se mata al agente a
-mitad y otro ocupa su sitio. **Con pantalla y ratón de pruebas**: los de verdad, desde un
-servicio, se prueban con el Supervisor.
+mitad y otro ocupa su sitio. Esas medidas son con pantalla y ratón de pruebas; los de
+verdad, desde un servicio, están en el [ADR-0026](ADR-0026-dos-servicios-y-agentes.md).
 
 ## Alternativas descartadas
 
@@ -80,6 +80,6 @@ servicio, se prueban con el Supervisor.
 - Un programa malicioso que ya corra con la cuenta de la persona puede meterse **dentro**
   del agente y usar su canal. No gana más de lo que ya tenía, pero el canal no lo evita.
 - Identificar al agente por su número de proceso solo vale mientras quien lo lanzó lo
-  tenga abierto: si no, Windows podría dar ese número a otro. Lo hará el Supervisor.
+  tenga abierto: si no, Windows podría dar ese número a otro. Lo hace el Supervisor.
 - Las órdenes concretas de cada canal están con la pieza que las usa; las del agente, en
   `crates/agent/src/wire.rs`.

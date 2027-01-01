@@ -1,0 +1,31 @@
+[package]
+name = "nexus-supervisor"
+description = "El servicio del sistema que pone un agente en el escritorio de la persona, y nada mas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "nexus-supervisor"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+nexus-local-channel = { version = "0.1.0", path = "../local-channel" }
+nexus-service = { version = "0.1.0", path = "../service" }
+tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
+tracing = "0.1.44"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+] }

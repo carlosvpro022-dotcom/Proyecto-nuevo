@@ -37,6 +37,16 @@ impl Ended {
     }
 }
 
+/// Da por acabado el enlace al soltarse: quien trabaja con el no se entera solo de que ya
+/// nadie lo espera.
+pub struct EndOnDrop(pub Ended);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
 struct Job<Ask, Reply> {
     ask: Ask,
     data: Vec<u8>,

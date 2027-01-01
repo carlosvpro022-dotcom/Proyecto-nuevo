@@ -1,7 +1,8 @@
 # ADR-0026 · Dos servicios y un agente en cada escritorio
 
-**Estado:** aceptada por el propietario el 31/12/2026. El núcleo ya está separado; los
-servicios son la fase 3 y **no existen todavía** · Completa el
+**Estado:** aceptada por el propietario el 31/12/2026. El núcleo ya está separado y
+el Supervisor existe; falta que el núcleo sea un servicio. **Nada está instalado en el PC
+del propietario** · Completa el
 [ADR-0002](ADR-0002-rust-y-tauri.md)
 
 ## Contexto
@@ -23,6 +24,28 @@ Internet.
 
 El núcleo se separa de la ventana en `crates/host` **sin reescribirlo**: la aplicación de
 siempre lo usa igual, y sigue siendo el respaldo.
+
+## El Supervisor
+
+Es el único con todos los privilegios, así que es el que menos hace (`crates/supervisor`):
+
+- **No recibe órdenes.** Le cuenta al núcleo qué agente hay; su lista de mensajes de
+  entrada está vacía, y si le llega algo corta.
+- **Un solo programa**, el `nexus-agente.exe` que está a su lado, sin opciones, y solo en
+  la sesión de **una** cuenta: la que se fija al instalarlo. En la de otra persona, nada.
+- **Sin núcleo no hay agente.** Si cae el núcleo, el agente termina. Si cae el propio
+  Supervisor, Windows termina al agente con él.
+- Si el agente se cae lanza otro, esperando cada vez más (de 1 a 30 segundos) si dura
+  poco.
+- **No crea carpetas.** Escribe su registro solo si el instalador dejó la carpeta hecha y
+  protegida: en `ProgramData` cualquiera puede crearla antes y desviar lo que escriba.
+
+`scripts/verificar-servicios.ps1` lo instala de verdad en una máquina de GitHub y lo
+comprueba en cada cambio, con un servicio sin privilegios en el sitio del núcleo.
+El 1/1/2027, en Windows Server 2022 y 2025: ese servicio ve la pantalla real, mueve el
+ratón, copia, pega y descarga un archivo que con su cuenta no puede leer; y al matar al
+agente o reiniciar el núcleo, todo vuelve solo. **Sin comprobar:** cambiar de una persona
+a otra con dos sesiones abiertas, el sonido (esas máquinas no tienen) y Windows 10 u 11.
 
 ## Lo que se ha comprobado
 

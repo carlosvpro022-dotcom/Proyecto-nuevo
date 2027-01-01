@@ -33,7 +33,12 @@ fn main() -> std::process::ExitCode {
     /// Lo que se espera a que el nucleo abra la puerta.
     const PATIENCE: Duration = Duration::from_secs(30);
 
-    log_to_file();
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        // En la carpeta de la persona, y con su cuenta.
+        let folder = std::path::Path::new(&base).join("NexusRemote");
+        let _ = std::fs::create_dir_all(&folder);
+        nexus_service::log::start(&folder, "agente");
+    }
     // Sin esto, con la pantalla ampliada Windows daria otras medidas, y el raton iria a
     // otro sitio.
     // SAFETY: no recibe memoria nuestra, y se llama antes de crear ninguna ventana.
@@ -70,23 +75,4 @@ fn main() -> std::process::ExitCode {
     // Algo que no termine no puede retener el programa.
     runtime.shutdown_timeout(Duration::from_secs(1));
     ExitCode::SUCCESS
-}
-
-/// Los registros, en la carpeta de la persona. Se guardan los de esta vez y la anterior.
-#[cfg(windows)]
-fn log_to_file() {
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
-        return;
-    };
-    let folder = std::path::Path::new(&base).join("NexusRemote");
-    let path = folder.join("agente.log");
-    let _ = std::fs::create_dir_all(&folder);
-    let _ = std::fs::rename(&path, folder.join("agente-anterior.log"));
-    if let Ok(file) = std::fs::File::create(&path) {
-        tracing_subscriber::fmt()
-            .with_env_filter("info")
-            .with_ansi(false)
-            .with_writer(std::sync::Mutex::new(file))
-            .init();
-    }
 }

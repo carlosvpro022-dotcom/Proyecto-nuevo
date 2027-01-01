@@ -171,6 +171,17 @@ jobs:
       - name: Pruebas en Windows
         run: cargo test --workspace --no-fail-fast
 
+      # Crea los servicios de verdad. La maquina se tira al acabar.
+      - name: El Supervisor y el agente, como servicios
+        shell: powershell
+        run: |
+          cargo build -p nexus-agent -p nexus-supervisor --bins
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build -p nexus-agent --example nucleo_de_pruebas
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target/debug/examples/nucleo_de_pruebas.exe target/debug
+          ./scripts/verificar-servicios.ps1 -Programas target/debug
+
   infraestructura:
     name: Infraestructura · validar la configuración
     runs-on: ubuntu-24.04

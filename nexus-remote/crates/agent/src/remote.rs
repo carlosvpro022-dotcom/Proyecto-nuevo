@@ -25,7 +25,7 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::sync::mpsc::Sender;
 use tokio::sync::{Mutex, watch};
 
-use crate::line::{Ended, Line};
+use crate::line::{EndOnDrop, Ended, Line};
 use crate::wire::{
     CoreLanes, FilesAnswer, FilesAsk, FilesReply, HandsAsk, HandsReply, ScreenAsk, ScreenTell,
     SlowAsk, SlowReply, SoundAsk, SoundTell, Stream,
@@ -166,11 +166,13 @@ impl Drop for RemoteDesktop {
 pub struct Attacher(Shared);
 
 impl Attacher {
-    /// Usa este agente hasta que se vaya. Si habia otro, lo despide.
+    /// Usa este agente hasta que se vaya, o hasta que se deje de esperar a esta funcion.
+    /// Si habia otro, lo despide.
     ///
     /// Quien llama ya ha comprobado quien es: aqui solo llegan sus vias.
     pub async fn attach(&self, lanes: CoreLanes) {
         let ended = Ended::new();
+        let _end = EndOnDrop(ended.clone());
         let runtime = &self.0.runtime;
         let link = Arc::new(Link {
             hands: Line::open(runtime, lanes.hands, &ended, HANDS_PATIENCE),

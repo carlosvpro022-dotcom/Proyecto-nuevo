@@ -1,6 +1,36 @@
-//! Como se llaman las piezas y sus canales. Todas tienen que usar los mismos nombres.
+//! Como se llaman las piezas y sus canales, y lo que el Supervisor le dice al nucleo.
+//! Todas tienen que usar lo mismo.
+
+use serde::{Deserialize, Serialize};
 
 /// El servicio que habla con la red, sin privilegios.
 pub const CORE_SERVICE: &str = "NexusRemoteNucleo";
+/// El servicio del sistema que lanza a los agentes.
+pub const SUPERVISOR_SERVICE: &str = "NexusRemoteSupervisor";
 /// Con lo que empiezan las tuberias por las que el nucleo atiende a un agente.
 pub const AGENT_PIPES: &str = "NexusRemote.agente";
+/// La tuberia por la que el nucleo escucha al Supervisor.
+pub const SUPERVISOR_PIPE: &str = "NexusRemote.supervisor";
+
+/// Que agente hay ahora en la pantalla.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentNews {
+    /// `None` si no hay ninguno: nadie ha iniciado sesion, o esta cambiando.
+    pub agent: Option<Launched>,
+}
+
+/// Un agente recien lanzado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Launched {
+    /// Su proceso. El Supervisor lo tiene abierto mientras dure, asi que el numero es suyo.
+    pub pid: u32,
+    /// La cuenta con la que corre.
+    pub account: String,
+}
+
+/// Lo que se le puede decir al Supervisor: nada. No existe ningun valor de este tipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Nothing {}

@@ -127,6 +127,8 @@ nexus-remote/
 │   ├── transport/          WebRTC, ICE, enlace de señalización
 │   ├── host/               lo que el PC hace, sin ventana
 │   ├── agent/              el escritorio, manejado desde un servicio
+│   ├── supervisor/         el servicio que lanza a ese agente, y nada más
+│   ├── service/            ser un servicio de Windows: parar, avisos, registros
 │   ├── local-channel/      hablar entre procesos del PC
 │   ├── capture/            captura de pantalla y control de ritmo
 │   ├── video/              escalado, H.264 y troceado en RTP

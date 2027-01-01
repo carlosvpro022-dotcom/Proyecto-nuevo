@@ -2557,11 +2557,11 @@ dependencies = [
  "nexus-input",
  "nexus-local-channel",
  "nexus-power",
+ "nexus-service",
  "serde",
  "tempfile",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "windows",
 ]
 
@@ -2731,6 +2731,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-service"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+]
+
+[[package]]
 name = "nexus-signaling"
 version = "0.1.0"
 dependencies = [
@@ -2751,6 +2762,17 @@ dependencies = [
  "tower-http",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "nexus-supervisor"
+version = "0.1.0"
+dependencies = [
+ "nexus-local-channel",
+ "nexus-service",
+ "tokio",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

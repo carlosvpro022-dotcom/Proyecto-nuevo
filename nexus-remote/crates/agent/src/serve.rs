@@ -18,7 +18,7 @@ use nexus_power::PowerControl;
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
 
-use crate::line::{Ended, answer};
+use crate::line::{EndOnDrop, Ended, answer};
 use crate::wire::{
     AgentLanes, BURST_BYTES, FilesAnswer, FilesAsk, FilesReply, HandsAsk, HandsReply, ScreenAsk,
     ScreenTell, SlowAsk, SlowReply, SoundAsk, SoundTell, Stream,
@@ -34,7 +34,6 @@ type Downloads = Arc<Mutex<HashMap<TransferId, Download>>>;
 /// pulsadas, sin subidas a medias y sin capturar nada.
 pub async fn serve(desktop: Arc<dyn Desktop>, lanes: AgentLanes) {
     let ended = Ended::new();
-    // Tambien si alguien deja de esperar a esta funcion: los hilos no se enteran solos.
     let _end = EndOnDrop(ended.clone());
     let runtime = Handle::current();
     let downloads = Downloads::default();
@@ -92,14 +91,6 @@ pub async fn serve(desktop: Arc<dyn Desktop>, lanes: AgentLanes) {
     let rest = async { while tasks.join_next().await.is_some() {} };
     if tokio::time::timeout(FAREWELL, rest).await.is_err() {
         tracing::error!("algo del agente no termina");
-    }
-}
-
-struct EndOnDrop(Ended);
-
-impl Drop for EndOnDrop {
-    fn drop(&mut self) {
-        self.0.end();
     }
 }
 
