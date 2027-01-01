@@ -16,4 +16,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
-        run: ./canal/nativo.ps1
+        run: ./canal/nativo.ps1 ${{ matrix.n }}
