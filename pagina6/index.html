@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>NEXUS REMOTE</title>
+    <style>
+      :root {
+        --fondo: #0b0d10;
+        --panel: #14181d;
+        --borde: #242a31;
+        --texto: #e6e9ec;
+        --apagado: #8b97a3;
+        --acento: #4da3ff;
+        --mal: #ff6b6b;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: var(--fondo);
+        color: var(--texto);
+        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+        -webkit-text-size-adjust: 100%;
+        overscroll-behavior: none;
+      }
+      #app {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--borde);
+      }
+      header strong {
+        letter-spacing: 0.08em;
+        font-size: 13px;
+      }
+      #estado {
+        color: var(--apagado);
+        font-size: 13px;
+        margin-left: auto;
+      }
+      #escenario {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 0;
+        overflow: auto;
+        position: relative;
+        background: #000;
+      }
+      video {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: none;
+        touch-action: none;
+      }
+      video.viva {
+        display: block;
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      .viendo #escenario {
+        overflow: hidden;
+      }
+      #capa,
+      .zoom {
+        display: none;
+      }
+      #volviendo {
+        display: none;
+      }
+      .volviendo video {
+        opacity: 0.35;
+      }
+      .volviendo #volviendo {
+        display: block;
+        position: absolute;
+        z-index: 2;
+        padding: 12px 18px;
+        background: var(--panel);
+        border: 1px solid var(--borde);
+        border-radius: 12px;
+        pointer-events: none;
+      }
+      .viendo #capa {
+        display: block;
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      .viendo .zoom {
+        display: block;
+        min-width: 40px;
+        /* Pulsarlo dos veces seguidas no es ampliar la pagina. */
+        touch-action: manipulation;
+      }
+      .viendo header strong {
+        display: none;
+      }
+      .viendo #estado {
+        margin: 0 auto 0 0;
+      }
+      .estrecho {
+        display: none;
+      }
+      /* En un telefono de pie no caben todos los botones con su nombre entero. */
+      @media (max-width: 480px) {
+        .viendo header {
+          gap: 5px;
+          padding: 10px 8px;
+        }
+        .viendo header button.accion {
+          padding: 6px 9px;
+        }
+        .viendo .zoom {
+          min-width: 34px;
+        }
+        .viendo #estado {
+          font-size: 12px;
+          line-height: 1.3;
+        }
+        .ancho {
+          display: none;
+        }
+        .estrecho {
+          display: inline;
+        }
+      }
+      /* Con la pantalla delante, el sitio es para ella: el ultimo paso ya sale
+         arriba. */
+      .viendo #pasos {
+        display: none;
+      }
+      .tarjeta {
+        width: min(560px, 100% - 32px);
+        /* `auto` y no `align-items`: si no cabe, se desplaza desde arriba. */
+        margin: auto;
+        padding: 20px;
+        background: var(--panel);
+        border: 1px solid var(--borde);
+        border-radius: 12px;
+      }
+      #huella {
+        padding: 14px 8px;
+        text-align: center;
+        font: 600 clamp(20px, 6.4vw, 30px) / 1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--acento);
+        background: #0b0d10;
+        border: 1px solid var(--borde);
+        border-radius: 8px;
+      }
+      h1 {
+        font-size: 17px;
+        margin: 0 0 12px;
+      }
+      p {
+        color: var(--apagado);
+        margin: 0 0 12px;
+      }
+      code {
+        display: block;
+        padding: 10px;
+        background: #0b0d10;
+        border: 1px solid var(--borde);
+        border-radius: 8px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        word-break: break-all;
+        color: var(--texto);
+      }
+      label {
+        display: block;
+        margin: 14px 0 4px;
+        font-size: 13px;
+        color: var(--apagado);
+      }
+      input,
+      select {
+        width: 100%;
+        padding: 10px;
+        background: #0b0d10;
+        border: 1px solid var(--borde);
+        border-radius: 8px;
+        color: var(--texto);
+        font: inherit;
+      }
+      button {
+        margin-top: 16px;
+        padding: 11px 18px;
+        background: var(--acento);
+        color: #061018;
+        border: 0;
+        border-radius: 8px;
+        font: inherit;
+        font-weight: 600;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      #pasos {
+        flex-shrink: 0;
+        margin: 0;
+        padding: 10px 16px;
+        max-height: 26vh;
+        overflow: auto;
+        border-top: 1px solid var(--borde);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: var(--apagado);
+        list-style: none;
+      }
+      button.accion {
+        margin: 0;
+        padding: 6px 12px;
+        font-size: 13px;
+        background: var(--panel);
+        color: var(--texto);
+        border: 1px solid var(--borde);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      button.accion svg {
+        vertical-align: -3px;
+      }
+      /* Se tiene que ver de un vistazo si se esta oyendo el PC. */
+      #oir path + path {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+      }
+      #oir[aria-pressed="false"] .encendido,
+      #oir[aria-pressed="true"] .apagado {
+        display: none;
+      }
+      #oir[aria-pressed="true"] {
+        background: var(--acento);
+        color: #061018;
+      }
+      #menu {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        touch-action: none;
+      }
+      #menu > div {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: min(300px, 100% - 16px);
+        overflow: hidden;
+        background: var(--panel);
+        border: 1px solid var(--borde);
+        border-radius: 12px;
+      }
+      #menu button {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 12px 16px;
+        text-align: left;
+        background: none;
+        color: var(--texto);
+        border-radius: 0;
+        touch-action: manipulation;
+      }
+      #menu button + button {
+        border-top: 1px solid var(--borde);
+      }
+      #menu small {
+        display: block;
+        font-weight: 400;
+        color: var(--apagado);
+      }
+      #archivos {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        display: flex;
+        flex-direction: column;
+        background: var(--fondo);
+      }
+      #archivos > div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px;
+        background: var(--panel);
+      }
+      #archivos h1,
+      #archivos-aviso {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      #archivos progress {
+        width: 100%;
+        accent-color: var(--acento);
+      }
+      #archivos-accion {
+        margin: 0;
+      }
+      #archivos ul {
+        flex: 1;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+        list-style: none;
+      }
+      #archivos li {
+        border-bottom: 1px solid var(--borde);
+      }
+      #archivos li.nota {
+        padding: 20px 16px;
+        color: var(--apagado);
+        border: 0;
+      }
+      #archivos li button {
+        display: block;
+        width: 100%;
+        margin: 0;
+        padding: 11px 16px;
+        text-align: left;
+        font-weight: 400;
+        overflow-wrap: anywhere;
+        color: var(--texto);
+        background: none;
+        border-radius: 0;
+        touch-action: manipulation;
+      }
+      #archivos li small {
+        display: block;
+        color: var(--apagado);
+      }
+      #aviso {
+        position: absolute;
+        top: 12px;
+        z-index: 3;
+        max-width: calc(100% - 24px);
+        padding: 10px 16px;
+        text-align: center;
+        background: var(--panel);
+        border: 1px solid var(--borde);
+        border-radius: 12px;
+      }
+      #aviso button {
+        margin: 0 0 0 10px;
+        padding: 8px 14px;
+      }
+      #cursor {
+        display: none;
+        position: fixed;
+        z-index: 2;
+        width: 14px;
+        height: 14px;
+        margin: -7px 0 0 -7px;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px #000;
+        pointer-events: none;
+      }
+      /* Invisible pero presente: es lo que abre el teclado del telefono. Con
+         16px, Safari no amplia la pagina al darle el foco. */
+      #teclado {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        border: 0;
+        opacity: 0;
+        font-size: 16px;
+        resize: none;
+      }
+      #pasos li.mal {
+        color: var(--mal);
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-BkHSE3g4.js"></script>
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <strong>NEXUS REMOTE</strong>
+        <span id="estado">arrancando</span>
+        <button id="reducir" class="accion zoom" type="button" aria-label="Reducir">−</button>
+        <button id="ampliar" class="accion zoom" type="button" aria-label="Ampliar">+</button>
+        <button id="otra-pantalla" class="accion" type="button" hidden></button>
+        <button
+          id="copiar-pegar"
+          class="accion"
+          type="button"
+          aria-label="Copiar, pegar y archivos"
+          aria-expanded="false"
+          aria-controls="menu"
+          hidden
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path
+              d="M3 8h.01M8 8h.01M13 8h.01"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+        <button
+          id="oir"
+          class="accion"
+          type="button"
+          aria-label="Sonido del PC"
+          aria-pressed="false"
+          hidden
+        >
+          <svg viewBox="0 0 20 16" width="20" height="16" aria-hidden="true">
+            <path d="M1 5.5h3L8.5 2v12L4 10.5H1z" fill="currentColor" />
+            <path class="apagado" d="M12 5.5l5 5M17 5.5l-5 5" />
+            <path class="encendido" d="M11.5 5.5q2 2.5 0 5M14.5 3q4 5 0 10" />
+          </svg>
+          <span class="ancho">Sonido</span>
+        </button>
+        <button id="ver-teclado" class="accion" type="button" aria-label="Teclado" hidden>
+          <span class="ancho">Teclado</span
+          ><svg class="estrecho" viewBox="0 0 22 16" width="22" height="16" aria-hidden="true">
+            <path
+              d="M1.5 2.5h19v11h-19zM5 6h1M9 6h1M13 6h1M17 6h.5M7 10h8"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button id="desconectar" class="accion" type="button" aria-label="Desconectar" hidden>
+          <span class="ancho">Desconectar</span><span class="estrecho">Salir</span>
+        </button>
+      </header>
+      <div id="escenario">
+        <video id="pantalla" autoplay playsinline muted></video>
+        <audio id="altavoz"></audio>
+        <div id="capa"></div>
+        <div id="cursor"></div>
+        <div id="volviendo" role="status">Volviendo a conectar…</div>
+        <div id="menu" hidden>
+          <div>
+            <button id="pegar" type="button">
+              Pegar en el PC<small>Lo que tenga copiado en este dispositivo</small>
+            </button>
+            <button id="copiar" type="button">
+              Copiar del PC<small>Lo último que se copió en el PC</small>
+            </button>
+            <button id="ver-archivos" type="button">
+              Archivos del PC<small>Descargar de las carpetas compartidas</small>
+            </button>
+          </div>
+        </div>
+        <div id="archivos" role="dialog" aria-labelledby="archivos-titulo" hidden>
+          <div>
+            <button id="archivos-atras" class="accion" type="button" aria-label="Atrás">‹</button>
+            <h1 id="archivos-titulo">Archivos del PC</h1>
+            <button id="archivos-cerrar" class="accion" type="button">Cerrar</button>
+          </div>
+          <ul></ul>
+          <div role="status" hidden>
+            <span id="archivos-aviso"></span>
+            <button id="archivos-accion" type="button" hidden></button>
+            <progress max="1" value="0" hidden></progress>
+          </div>
+        </div>
+        <div id="aviso" role="status" hidden>
+          <span id="aviso-texto"></span>
+          <button id="copiar-ahora" type="button" hidden>Copiar aquí</button>
+        </div>
+        <textarea
+          id="teclado"
+          aria-label="Teclado del PC"
+          autocapitalize="off"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        ></textarea>
+        <div id="emparejando" class="tarjeta" role="status" hidden>
+          <h1>Compare esta huella con la del PC</h1>
+          <p id="huella" aria-label="Huella de este dispositivo">…</p>
+          <p>
+            En el PC ha aparecido un aviso con una huella. Si es <strong>idéntica</strong>
+            a esta, pulse allí «Coincide, autorizar». Si no lo es, pulse «No coincide».
+          </p>
+          <p>Deje esta página abierta mientras tanto.</p>
+        </div>
+        <div id="tarjeta" class="tarjeta">
+          <h1>Este navegador como dispositivo</h1>
+          <p>
+            Para autorizarlo, abra <em>Conexión remota</em> en el PC y escanee su
+            código con la cámara. La clave privada se queda en este navegador y no
+            se puede leer, ni por esta propia página.
+          </p>
+          <label for="id">Identificador</label>
+          <code id="id">…</code>
+          <label for="clave">Clave pública</label>
+          <code id="clave">…</code>
+          <label for="servidor">Servidor</label>
+          <input id="servidor" placeholder="wss://su-servidor/v1/signaling" />
+          <label for="host">PC al que conectarse</label>
+          <input id="host" placeholder="identificador del PC" />
+          <label for="clave-pc">Clave pública del PC</label>
+          <input
+            id="clave-pc"
+            placeholder="64 caracteres, tal como los muestra el PC"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+          <label for="calidad">Imagen</label>
+          <select id="calidad">
+            <option value="nitida">Nítida y fluida</option>
+            <option value="ligera">Ligera, para datos móviles</option>
+          </select>
+          <button id="conectar" type="button">Conectar</button>
+        </div>
+      </div>
+      <ul id="pasos"></ul>
+    </div>
+  </body>
+</html>
