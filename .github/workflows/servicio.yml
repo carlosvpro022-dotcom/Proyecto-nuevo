@@ -1,0 +1,18 @@
+name: Sonda de servicios
+on:
+  push:
+    branches: [claude/sonda-windows]
+permissions:
+  contents: read
+jobs:
+  sonda:
+    strategy:
+      fail-fast: false
+      matrix:
+        s: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.s }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: ./servicio/prueba.ps1
