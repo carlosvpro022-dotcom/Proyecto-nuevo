@@ -18,9 +18,11 @@
 use nexus_core::{DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PermissionSet, Timestamp};
 use nexus_security::DeviceIdentity;
 use nexus_windows_host::HostService;
-use nexus_windows_host::commands::{
+use nexus_windows_host::commands::{feature_matrix, permission_catalog};
+use nexus_windows_host::host::{engine_status, list_monitors};
+use nexus_windows_host::panel::{
     PendingRequests, SessionRequestView, build_host_summary, build_pairing_request,
-    build_pairing_view, feature_matrix, permission_catalog, to_summary,
+    build_pairing_view, to_summary,
 };
 use nexus_windows_host::supervisor::permission_names;
 
@@ -88,7 +90,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compartir_carpetas(&mut host)?;
 
     anotar_historial(&host, now)?;
-    let devices: Vec<_> = host.list_devices()?.into_iter().map(to_summary).collect();
+    let devices: Vec<_> = host.list_devices()?.iter().map(to_summary).collect();
     let summary = build_host_summary(&mut host)?;
 
     let payload = serde_json::json!({
@@ -96,10 +98,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "system_status": nexus_windows_host::system::read_status(),
         "list_devices": devices,
         "feature_matrix": feature_matrix(),
-        "engine_status": host.engine_status(),
+        "engine_status": engine_status(),
         // En Linux la enumeracion falla a proposito; el volcado refleja ese
         // mismo caso, que es el que vera quien desarrolle aqui.
-        "list_monitors": host.list_monitors().map(|layout| layout.0).unwrap_or_default(),
+        "list_monitors": list_monitors().map(|layout| layout.0).unwrap_or_default(),
         "permission_catalog": permission_catalog(),
         // El bucle no esta en marcha en el volcado: lo que se comprueba es que
         // el panel pinta bien ese caso, que es el primero que vera cualquiera.

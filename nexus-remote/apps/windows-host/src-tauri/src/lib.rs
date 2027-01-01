@@ -16,9 +16,11 @@ pub use nexus_host_core::{
 };
 // El nucleo vive en `nexus-host-core`. Aqui se sigue llamando como siempre.
 pub use nexus_host_core::{
-    adapt, admission, courier, cut, desktop, door, error, files, host, identity, instance, runtime,
-    screen, session, signaling, sound, store, supervisor, system,
+    adapt, admission, courier, cut, desktop, door, error, files, host, identity, instance, panel,
+    runtime, screen, session, signaling, sound, store, supervisor, system,
 };
+
+use panel::Panel;
 
 /// Cada cuanto se mira si otra copia pidio ver esta ventana.
 const SHOW_POLL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -65,46 +67,27 @@ pub fn run() {
         "host listo"
     );
 
-    let state = commands::AppState::new(service);
+    let panel = Panel::new(
+        service,
+        std::sync::Arc::new(desktop::LocalDesktop::default()),
+        panel::Folders::Seen,
+    );
 
     tauri::Builder::default()
-        .manage(state)
+        .manage(panel)
         .setup(|app| {
-            commands::attend_if_configured(&tauri::Manager::state::<commands::AppState>(app));
+            let panel = tauri::Manager::state::<Panel>(app);
+            tauri::async_runtime::block_on(panel.attend_if_configured());
             if let Some(instance) = instance {
                 show_when_asked(app.handle().clone(), instance);
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::host_summary,
+            commands::panel,
             commands::system_status,
-            commands::list_devices,
-            commands::open_pairing,
-            commands::current_pairing,
-            commands::cancel_pairing,
-            commands::pending_requests,
-            commands::approve_pairing,
-            commands::refuse_pairing,
-            commands::answer_session,
-            commands::revoke_device,
-            commands::delete_device,
-            commands::set_device_profile,
-            commands::set_signaling_url,
             commands::list_monitors,
             commands::engine_status,
-            commands::check_signaling,
-            commands::start_host,
-            commands::stop_host,
-            commands::cut_session,
-            commands::set_attend_on_open,
-            commands::runtime_status,
-            commands::session_history,
-            commands::refused_attempts,
-            commands::set_network_exposure,
-            commands::network_exposure,
-            commands::set_shared_folders,
-            commands::shared_folders,
             commands::feature_matrix,
             commands::permission_catalog,
         ])
@@ -112,7 +95,7 @@ pub fn run() {
         .expect("fallo al arrancar la ventana de la aplicacion")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
-                commands::stop_for_exit(&tauri::Manager::state::<commands::AppState>(app));
+                tauri::Manager::state::<Panel>(app).close();
             }
         });
 }

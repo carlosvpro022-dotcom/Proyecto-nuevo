@@ -61,9 +61,9 @@ pub type HostResult<T> = Result<T, HostError>;
 
 /// Error tal como se envia a la interfaz.
 ///
-/// Tauri necesita un error serializable. Se envia un codigo estable, para que
+/// Se envia un codigo estable, para que
 /// la interfaz pueda decidir, y un mensaje legible para mostrar.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UiError {
     /// Codigo estable.
     pub code: String,

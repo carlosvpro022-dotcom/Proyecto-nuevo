@@ -745,7 +745,7 @@ impl HostService {
     ///
     /// - La ruta tiene que ser absoluta. Una relativa dependeria de desde donde
     ///   se arranco el programa.
-    /// - Tiene que existir y ser una carpeta.
+    /// - Que exista lo mira antes [`check_folders`], si puede verla.
     /// - No puede ser la raiz de un disco. Compartir `C:\` entero anula el
     ///   sentido de tener una lista, y nadie lo elige a proposito.
     /// - La etiqueta no puede estar vacia: es lo que la persona vera y
@@ -774,16 +774,6 @@ impl HostService {
             if !root.path.is_absolute() {
                 return Err(HostError::InvalidInput(format!(
                     "la ruta de «{etiqueta}» tiene que ser absoluta"
-                )));
-            }
-            let metadata = std::fs::metadata(&root.path).map_err(|error| {
-                HostError::InvalidInput(format!(
-                    "la carpeta de «{etiqueta}» no se puede leer: {error}"
-                ))
-            })?;
-            if !metadata.is_dir() {
-                return Err(HostError::InvalidInput(format!(
-                    "«{etiqueta}» no es una carpeta"
                 )));
             }
             if root.path.parent().is_none() {
@@ -872,75 +862,94 @@ impl HostService {
             self.identity.export_secret().as_slice(),
         )?)
     }
+}
 
-    /// Enumera los monitores del host.
-    ///
-    /// En Windows consulta el sistema de verdad. En cualquier otra plataforma
-    /// devuelve [`CaptureError::UnsupportedPlatform`](nexus_capture::CaptureError::UnsupportedPlatform),
-    /// que la interfaz muestra como tal en lugar de una lista vacia.
-    ///
-    /// # Errors
-    ///
-    /// [`HostError::Capture`] si la plataforma no tiene backend o si la
-    /// enumeracion falla.
-    pub fn list_monitors(&self) -> HostResult<nexus_core::MonitorLayout> {
-        Ok(nexus_capture::enumerate_monitors()?)
+/// Enumera los monitores del host.
+///
+/// En Windows consulta el sistema de verdad. En cualquier otra plataforma
+/// devuelve [`CaptureError::UnsupportedPlatform`](nexus_capture::CaptureError::UnsupportedPlatform),
+/// que la interfaz muestra como tal en lugar de una lista vacia.
+///
+/// # Errors
+///
+/// [`HostError::Capture`] si la plataforma no tiene backend o si la
+/// enumeracion falla.
+pub fn list_monitors() -> HostResult<nexus_core::MonitorLayout> {
+    Ok(nexus_capture::enumerate_monitors()?)
+}
+
+/// Comprueba si este host puede capturar la pantalla e inyectar entrada.
+///
+/// Devuelve lo que ocurre **de verdad al intentarlo**, no una suposicion a
+/// partir del sistema operativo: en Windows, un equipo demasiado antiguo o
+/// sin Direct3D fallaria aqui, y conviene que la persona lo vea en el
+/// panel antes de intentar una sesion.
+#[must_use]
+pub fn engine_status() -> EngineStatus {
+    let capture = match nexus_capture::enumerate_monitors() {
+        Ok(layout) if layout.is_empty() => {
+            EngineCheck::failed("el sistema no reporto ninguna pantalla")
+        }
+        Ok(layout) => EngineCheck::working(format!("{} pantalla(s) detectada(s)", layout.len())),
+        Err(error) => EngineCheck::failed(error.to_string()),
+    };
+
+    let input = match nexus_input::default_injector() {
+        Ok(injector) => {
+            let name = injector.name();
+            if name == "unsupported" {
+                EngineCheck::failed(format!(
+                    "sin backend de inyeccion en {}",
+                    std::env::consts::OS
+                ))
+            } else {
+                EngineCheck::working(format!("backend {name} listo"))
+            }
+        }
+        Err(error) => EngineCheck::failed(error.to_string()),
+    };
+
+    // Se comprueba **sin abrir el portapapeles y sin leer su contenido**.
+    // El panel llama a esto cada pocos segundos: abrirlo tomaria un
+    // cerrojo global del sistema y haria fallar los copiar y pegar de
+    // otros programas, y leerlo seria mirar lo que la persona tiene
+    // copiado todo el rato, sin ninguna necesidad.
+    let clipboard = match nexus_clipboard::default_clipboard().probe() {
+        Ok(true) => EngineCheck::working("el portapapeles responde y tiene texto".to_owned()),
+        // Vacio no es un fallo: el portapapeles funciona y ahora no tiene
+        // texto.
+        Ok(false) => EngineCheck::working("el portapapeles responde y no tiene texto".to_owned()),
+        Err(error) => EngineCheck::failed(error.to_string()),
+    };
+
+    EngineStatus {
+        capture,
+        input,
+        clipboard,
     }
+}
 
-    /// Comprueba si este host puede capturar la pantalla e inyectar entrada.
-    ///
-    /// Devuelve lo que ocurre **de verdad al intentarlo**, no una suposicion a
-    /// partir del sistema operativo: en Windows, un equipo demasiado antiguo o
-    /// sin Direct3D fallaria aqui, y conviene que la persona lo vea en el
-    /// panel antes de intentar una sesion.
-    #[must_use]
-    pub fn engine_status(&self) -> EngineStatus {
-        let capture = match nexus_capture::enumerate_monitors() {
-            Ok(layout) if layout.is_empty() => {
-                EngineCheck::failed("el sistema no reporto ninguna pantalla")
-            }
-            Ok(layout) => {
-                EngineCheck::working(format!("{} pantalla(s) detectada(s)", layout.len()))
-            }
-            Err(error) => EngineCheck::failed(error.to_string()),
-        };
-
-        let input = match nexus_input::default_injector() {
-            Ok(injector) => {
-                let name = injector.name();
-                if name == "unsupported" {
-                    EngineCheck::failed(format!(
-                        "sin backend de inyeccion en {}",
-                        std::env::consts::OS
-                    ))
-                } else {
-                    EngineCheck::working(format!("backend {name} listo"))
-                }
-            }
-            Err(error) => EngineCheck::failed(error.to_string()),
-        };
-
-        // Se comprueba **sin abrir el portapapeles y sin leer su contenido**.
-        // El panel llama a esto cada pocos segundos: abrirlo tomaria un
-        // cerrojo global del sistema y haria fallar los copiar y pegar de
-        // otros programas, y leerlo seria mirar lo que la persona tiene
-        // copiado todo el rato, sin ninguna necesidad.
-        let clipboard = match nexus_clipboard::default_clipboard().probe() {
-            Ok(true) => EngineCheck::working("el portapapeles responde y tiene texto".to_owned()),
-            // Vacio no es un fallo: el portapapeles funciona y ahora no tiene
-            // texto.
-            Ok(false) => {
-                EngineCheck::working("el portapapeles responde y no tiene texto".to_owned())
-            }
-            Err(error) => EngineCheck::failed(error.to_string()),
-        };
-
-        EngineStatus {
-            capture,
-            input,
-            clipboard,
+/// Comprueba que estas carpetas existen y son carpetas.
+///
+/// Aparte de [`HostService::set_shared_roots`] porque solo puede hacerlo quien corre con
+/// la cuenta de la persona: un servicio no las ve.
+///
+/// # Errors
+///
+/// [`HostError::InvalidInput`] con la primera que no.
+pub fn check_folders(roots: &[nexus_file_transfer::SharedRoot]) -> HostResult<()> {
+    for root in roots {
+        let label = &root.label;
+        let metadata = std::fs::metadata(&root.path).map_err(|error| {
+            HostError::InvalidInput(format!("la carpeta de «{label}» no se puede leer: {error}"))
+        })?;
+        if !metadata.is_dir() {
+            return Err(HostError::InvalidInput(format!(
+                "«{label}» no es una carpeta"
+            )));
         }
     }
+    Ok(())
 }
 
 /// Plataforma en la que corre este binario.
@@ -1387,8 +1396,7 @@ mod tests {
     #[test]
     #[cfg(not(windows))]
     fn fuera_de_windows_la_enumeracion_dice_que_no_hay_backend() {
-        let host = service();
-        let err = host.list_monitors().unwrap_err();
+        let err = list_monitors().unwrap_err();
         assert!(
             matches!(
                 err,
@@ -1401,8 +1409,7 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn en_windows_la_enumeracion_encuentra_al_menos_una_pantalla() {
-        let host = service();
-        let layout = host.list_monitors().expect("Windows deberia enumerar");
+        let layout = list_monitors().expect("Windows deberia enumerar");
         assert!(
             !layout.is_empty(),
             "un equipo con escritorio tiene al menos una pantalla"
@@ -1418,8 +1425,7 @@ mod tests {
 
     #[test]
     fn el_estado_del_motor_refleja_la_plataforma_real() {
-        let host = service();
-        let status = host.engine_status();
+        let status = engine_status();
 
         // Cada comprobacion explica lo que encontro, funcione o no.
         assert!(!status.capture.detail.is_empty());

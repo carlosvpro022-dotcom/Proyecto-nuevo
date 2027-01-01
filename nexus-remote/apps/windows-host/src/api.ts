@@ -233,6 +233,11 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   return invoke<T>(command, args);
 }
 
+/** Pide algo al nucleo. La lista de lo que admite es `PanelAsk`, en Rust. */
+async function ask<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return call<T>("panel", { ask: { command, args } });
+}
+
 /*
  * Los comandos de Rust devuelven los campos en snake_case (serde no los
  * renombra) y aqui se usan en camelCase, que es lo idiomatico en TypeScript.
@@ -369,7 +374,7 @@ function mapPairing(raw: RawPairingView): PairingView {
 
 export const api = {
   async hostSummary(): Promise<HostSummary> {
-    return mapSummary(await call<RawHostSummary>("host_summary"));
+    return mapSummary(await ask<RawHostSummary>("host_summary"));
   },
 
   async systemStatus(): Promise<SystemStatus> {
@@ -377,7 +382,7 @@ export const api = {
   },
 
   async listDevices(): Promise<DeviceSummary[]> {
-    const raw = await call<RawDeviceSummary[]>("list_devices");
+    const raw = await ask<RawDeviceSummary[]>("list_devices");
     return raw.map(mapDevice);
   },
 
@@ -386,25 +391,25 @@ export const api = {
     unattendedAccess: boolean,
   ): Promise<PairingView> {
     return mapPairing(
-      await call<RawPairingView>("open_pairing", { profile, unattendedAccess }),
+      await ask<RawPairingView>("open_pairing", { profile, unattendedAccess }),
     );
   },
 
   async currentPairing(): Promise<PairingView | null> {
-    const raw = await call<RawPairingView | null>("current_pairing");
+    const raw = await ask<RawPairingView | null>("current_pairing");
     return raw ? mapPairing(raw) : null;
   },
 
   async cancelPairing(): Promise<boolean> {
-    return call<boolean>("cancel_pairing");
+    return ask<boolean>("cancel_pairing");
   },
 
   async revokeDevice(deviceId: string): Promise<void> {
-    return call<void>("revoke_device", { deviceId });
+    return ask<void>("revoke_device", { deviceId });
   },
 
   async deleteDevice(deviceId: string): Promise<void> {
-    return call<void>("delete_device", { deviceId });
+    return ask<void>("delete_device", { deviceId });
   },
 
   async setDeviceProfile(
@@ -412,12 +417,12 @@ export const api = {
     profile: PermissionProfile,
   ): Promise<DeviceSummary> {
     return mapDevice(
-      await call<RawDeviceSummary>("set_device_profile", { deviceId, profile }),
+      await ask<RawDeviceSummary>("set_device_profile", { deviceId, profile }),
     );
   },
 
   async setSignalingUrl(url: string): Promise<void> {
-    return call<void>("set_signaling_url", { url });
+    return ask<void>("set_signaling_url", { url });
   },
 
   /**
@@ -428,7 +433,7 @@ export const api = {
    */
   async checkSignaling(enrollmentToken?: string): Promise<SignalingProbe> {
     return mapProbe(
-      await call<RawSignalingProbe>("check_signaling", {
+      await ask<RawSignalingProbe>("check_signaling", {
         enrollmentToken: enrollmentToken ?? null,
       }),
     );
@@ -442,7 +447,7 @@ export const api = {
    */
   async startHost(enrollmentToken?: string): Promise<RuntimeStatus> {
     return mapRuntime(
-      await call<RawRuntimeStatus>("start_host", {
+      await ask<RawRuntimeStatus>("start_host", {
         enrollmentToken: enrollmentToken ?? null,
       }),
     );
@@ -450,32 +455,32 @@ export const api = {
 
   /** Decide si la aplicacion empieza a atender sola al abrirse. */
   async setAttendOnOpen(attend: boolean): Promise<void> {
-    return call<void>("set_attend_on_open", { attend });
+    return ask<void>("set_attend_on_open", { attend });
   },
 
   async stopHost(): Promise<RuntimeStatus> {
-    return mapRuntime(await call<RawRuntimeStatus>("stop_host"));
+    return mapRuntime(await ask<RawRuntimeStatus>("stop_host"));
   },
 
   /** Corta la sesion en curso. El equipo sigue atendiendo. */
   async cutSession(sessionId: string): Promise<void> {
-    return call<void>("cut_session", { sessionId });
+    return ask<void>("cut_session", { sessionId });
   },
 
   async runtimeStatus(): Promise<RuntimeStatus> {
-    return mapRuntime(await call<RawRuntimeStatus>("runtime_status"));
+    return mapRuntime(await ask<RawRuntimeStatus>("runtime_status"));
   },
 
   async sessionHistory(): Promise<SessionRow[]> {
-    return call<SessionRow[]>("session_history");
+    return ask<SessionRow[]>("session_history");
   },
 
   async refusedAttempts(): Promise<RefusalRow[]> {
-    return call<RefusalRow[]>("refused_attempts");
+    return ask<RefusalRow[]>("refused_attempts");
   },
 
   async networkExposure(): Promise<NetworkExposure> {
-    return call<NetworkExposure>("network_exposure");
+    return ask<NetworkExposure>("network_exposure");
   },
 
   /**
@@ -488,30 +493,30 @@ export const api = {
     udpPort: number,
     publicEndpoint: string | null,
   ): Promise<void> {
-    return call<void>("set_network_exposure", { udpPort, publicEndpoint });
+    return ask<void>("set_network_exposure", { udpPort, publicEndpoint });
   },
 
   async pendingRequests(): Promise<PendingRequests> {
-    return call<PendingRequests>("pending_requests");
+    return ask<PendingRequests>("pending_requests");
   },
 
   /** Autoriza al dispositivo cuya huella completa es esta. */
   async approvePairing(fingerprintFull: string): Promise<void> {
-    await call<RawDeviceSummary>("approve_pairing", { fingerprintFull });
+    await ask<RawDeviceSummary>("approve_pairing", { fingerprintFull });
   },
 
   /** Rechaza al dispositivo que espera y cierra el emparejamiento. */
   async refusePairing(): Promise<boolean> {
-    return call<boolean>("refuse_pairing");
+    return ask<boolean>("refuse_pairing");
   },
 
   /** Acepta o no la sesion que pide un dispositivo emparejado. */
   async answerSession(sessionId: string, accept: boolean): Promise<boolean> {
-    return call<boolean>("answer_session", { sessionId, accept });
+    return ask<boolean>("answer_session", { sessionId, accept });
   },
 
   async sharedFolders(): Promise<SharedFolder[]> {
-    return call<SharedFolder[]>("shared_folders");
+    return ask<SharedFolder[]>("shared_folders");
   },
 
   /**
@@ -521,7 +526,7 @@ export const api = {
    * estado por omision.
    */
   async setSharedFolders(folders: SharedFolder[]): Promise<void> {
-    return call<void>("set_shared_folders", { folders });
+    return ask<void>("set_shared_folders", { folders });
   },
 
   async listMonitors(): Promise<MonitorInfo[]> {

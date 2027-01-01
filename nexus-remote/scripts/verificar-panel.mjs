@@ -118,7 +118,9 @@ async function main() {
   // Es lo unico simulado: los datos vienen del host de verdad.
   await page.addInitScript((responses) => {
     window.__TAURI_INTERNALS__ = {
-      invoke: (command, args) => {
+      invoke: (name, given) => {
+        // Lo que se pide al nucleo va dentro de un solo comando.
+        const { command, args } = name === "panel" ? given.ask : { command: name, args: given };
         window.__llamadas = [...(window.__llamadas ?? []), { command, args }];
         if (command in responses) return Promise.resolve(responses[command]);
         if (command === "cancel_pairing") return Promise.resolve(true);

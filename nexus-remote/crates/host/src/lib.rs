@@ -8,6 +8,7 @@
 //! - [`store`]: la base de datos; [`identity`]: la clave del equipo.
 //! - [`supervisor`]: arrancar y parar; [`runtime`]: conectar y atender.
 //! - [`desktop`]: lo que se ve y se maneja, aqui o en otro proceso.
+//! - [`panel`]: lo que la ventana puede pedir.
 //! - [`session`]: cada orden que llega, y si se permite.
 
 #![forbid(unsafe_code)]
@@ -23,6 +24,7 @@ pub mod files;
 pub mod host;
 pub mod identity;
 pub mod instance;
+pub mod panel;
 pub mod runtime;
 pub mod screen;
 pub mod session;
