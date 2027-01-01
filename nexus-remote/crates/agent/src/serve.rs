@@ -56,6 +56,7 @@ pub async fn serve(desktop: Arc<dyn Desktop>, lanes: AgentLanes) {
             if let Err(error) = worker.injector.release_all() {
                 tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
             }
+            desktop.announce(None);
         }
     });
     tasks.spawn_blocking({
@@ -115,15 +116,17 @@ async fn streaming(ended: Ended, lane: impl Future<Output = ChannelResult<()>>) 
     ended.end();
 }
 
-struct Hands {
+struct Hands<'a> {
+    desktop: &'a dyn Desktop,
     injector: Box<dyn InputInjector + Send>,
     clipboard: Box<dyn Clipboard>,
     power: Box<dyn PowerControl>,
 }
 
-impl Hands {
-    fn new(desktop: &dyn Desktop) -> Self {
+impl<'a> Hands<'a> {
+    fn new(desktop: &'a dyn Desktop) -> Self {
         Self {
+            desktop,
             injector: desktop.injector(),
             clipboard: desktop.clipboard(),
             power: desktop.power(),
@@ -160,6 +163,10 @@ impl Hands {
                 .power
                 .execute(action)
                 .map_err(|e| HandsReply::Power(e.into())),
+            HandsAsk::Announce(who) => {
+                self.desktop.announce(who.as_deref());
+                Ok(())
+            }
         };
         (result.err().unwrap_or(HandsReply::Done), text)
     }

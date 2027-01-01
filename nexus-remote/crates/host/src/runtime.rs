@@ -839,6 +839,9 @@ impl HostRuntime {
         // Solo se le explica a quien ya demostro quien es.
         let autenticado = handler.is_some();
         drop(handler);
+        if autenticado {
+            self.desktop.announce(None);
+        }
         if autenticado
             && matches!(
                 motivo.0,
@@ -1033,6 +1036,12 @@ impl HostRuntime {
         .with_clipboard(self.desktop.clipboard())
         .with_power(self.desktop.power());
 
+        // Antes de contar nada: quien este delante tiene que poder verlo.
+        let nombre = self.lookup.get(estado.controller).map_or_else(
+            || estado.controller.short(),
+            |ficha| ficha.info.display_name,
+        );
+        self.desktop.announce(Some(&nombre));
         self.emit(RuntimeEvent::SessionStarted {
             session_id: estado.session_id,
             controller: estado.controller,

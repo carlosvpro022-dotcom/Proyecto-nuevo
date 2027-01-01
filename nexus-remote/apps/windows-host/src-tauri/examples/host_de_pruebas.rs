@@ -74,6 +74,7 @@ fn escritorio() -> Arc<dyn Desktop> {
         capturers: Arc::new(PantallaSintetica),
         clipboards: || Box::new(PortapapelesEscrito),
         sounds: || Box::new(Tonos::default()),
+        announcer: |quien| eprintln!("[host] se ensena: {quien:?}"),
     });
     if std::env::var_os("NEXUS_PRUEBAS_AGENTE").is_none() {
         return propio;

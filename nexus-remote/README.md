@@ -126,6 +126,7 @@ nexus-remote/
 │   ├── security/           identidad, emparejamiento, defensas
 │   ├── transport/          WebRTC, ICE, enlace de señalización
 │   ├── host/               lo que el PC hace, sin ventana
+│   ├── agent/              el escritorio, manejado desde un servicio
 │   ├── local-channel/      hablar entre procesos del PC
 │   ├── capture/            captura de pantalla y control de ritmo
 │   ├── video/              escalado, H.264 y troceado en RTP

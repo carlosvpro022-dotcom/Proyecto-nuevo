@@ -25,5 +25,18 @@ tracing = "0.1.44"
 nexus-capture = { version = "0.1.0", path = "../capture" }
 tempfile = "3.27.0"
 
+[[bin]]
+name = "nexus-agente"
+path = "src/main.rs"
+
+[target."cfg(windows)".dependencies]
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [lints]
 workspace = true

@@ -50,6 +50,11 @@ pub trait Desktop: Send + Sync {
 
     /// Los archivos de una sesion, todavia sin ninguna carpeta.
     fn files(&self) -> Box<dyn Files>;
+
+    /// Ensena en el escritorio quien esta conectado, o que ya no hay nadie.
+    ///
+    /// Por omision no hace nada: la aplicacion ya lo dice en su ventana.
+    fn announce(&self, _who: Option<&str>) {}
 }
 
 /// El escritorio en el que corre este mismo proceso.
@@ -65,6 +70,8 @@ pub struct LocalDesktop {
     pub clipboards: fn() -> Box<dyn Clipboard>,
     /// De donde sale el sonido.
     pub sounds: SoundSource,
+    /// Como se ensena quien esta conectado.
+    pub announcer: fn(Option<&str>),
 }
 
 impl Default for LocalDesktop {
@@ -74,6 +81,7 @@ impl Default for LocalDesktop {
             capturers: Arc::new(PlatformCapturers),
             clipboards: default_clipboard,
             sounds: nexus_audio::default_capturer,
+            announcer: |_| {},
         }
     }
 }
@@ -111,5 +119,9 @@ impl Desktop for LocalDesktop {
 
     fn files(&self) -> Box<dyn Files> {
         Box::new(FileService::new(AccessPolicy::empty()))
+    }
+
+    fn announce(&self, who: Option<&str>) {
+        (self.announcer)(who);
     }
 }

@@ -20,6 +20,7 @@
 
 pub mod channel;
 pub mod error;
+pub mod names;
 #[cfg(windows)]
 pub mod windows;
 

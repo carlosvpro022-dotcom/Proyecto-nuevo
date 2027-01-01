@@ -52,6 +52,8 @@ pub enum HandsAsk {
     ClipboardProbe,
     /// Bloquear el equipo.
     Power(PowerAction),
+    /// Ensenar quien esta conectado, o que ya no hay nadie.
+    Announce(Option<String>),
 }
 
 /// Respuesta a [`HandsAsk`].

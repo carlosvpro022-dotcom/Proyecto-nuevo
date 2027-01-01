@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use nexus_clipboard::{Clipboard, ClipboardError, ClipboardResult, check_text};
@@ -64,6 +64,11 @@ fn is_alive(link: &Arc<Link>) -> bool {
 #[derive(Clone)]
 struct Shared {
     current: watch::Sender<Option<Arc<Link>>>,
+    /// Quien esta conectado, para decirselo tambien al agente que llegue a mitad.
+    ///
+    /// El cerrojo se tiene mientras se dice: si no, un aviso viejo podria llegar despues
+    /// de uno nuevo y quedarse puesto.
+    who: Arc<std::sync::Mutex<Option<String>>>,
     runtime: Handle,
 }
 
@@ -81,6 +86,10 @@ impl Shared {
             .ok()?
             .ok()?
             .clone()
+    }
+
+    fn who(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.who.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn hands(&self, ask: HandsAsk, data: Vec<u8>) -> Option<(HandsReply, Vec<u8>)> {
@@ -114,6 +123,7 @@ impl RemoteDesktop {
         Ok(Self {
             shared: Shared {
                 current: watch::Sender::new(None),
+                who: Arc::default(),
                 runtime: runtime.handle().clone(),
             },
             runtime: Some(runtime),
@@ -174,6 +184,13 @@ impl Attacher {
         if let Some(before) = self.0.current.send_replace(Some(Arc::clone(&link))) {
             before.ended.end();
         }
+        let shared = self.0.clone();
+        runtime.spawn_blocking(move || {
+            let who = shared.who();
+            if who.is_some() {
+                shared.hands(HandsAsk::Announce(who.clone()), Vec::new());
+            }
+        });
         ended.wait().await;
         self.0.current.send_if_modified(|current| {
             let mine = current.as_ref().is_some_and(|now| Arc::ptr_eq(now, &link));
@@ -264,6 +281,13 @@ impl Desktop for RemoteDesktop {
             downloads: HashMap::new(),
             active: 0,
         })
+    }
+
+    fn announce(&self, who: Option<&str>) {
+        let mut now = self.shared.who();
+        *now = who.map(str::to_owned);
+        self.shared
+            .hands(HandsAsk::Announce(now.clone()), Vec::new());
     }
 }
 

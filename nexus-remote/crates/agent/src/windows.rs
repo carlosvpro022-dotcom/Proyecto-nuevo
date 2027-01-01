@@ -6,9 +6,6 @@ use nexus_local_channel::{ChannelError, ChannelResult, Expected, Listener, Sid, 
 
 use crate::wire::{AgentLanes, CoreLanes, LANES, Stream};
 
-/// Con lo que empieza el nombre de las cinco tuberias.
-pub const AGENT: &str = "NexusRemote.agente";
-
 /// Lo que tiene quien abrio una via para abrir las demas.
 const REST: Duration = Duration::from_secs(10);
 

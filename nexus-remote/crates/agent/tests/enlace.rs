@@ -459,6 +459,42 @@ async fn without_an_agent_everything_says_so_and_with_a_new_one_it_goes_on() {
     assert!(files.on_report(&report).is_none());
 }
 
+/// Lo que se ha ensenado en el escritorio, en orden.
+static SHOWN: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_is_connected_is_shown_also_by_an_agent_that_arrives_later() {
+    let announcing = || LocalDesktop {
+        announcer: |who| SHOWN.lock().unwrap().push(who.map(str::to_owned)),
+        ..desktop(&RecordingInjectors::default())
+    };
+    let shown = async |expected: &[Option<&str>]| {
+        for _ in 0..500 {
+            if SHOWN.lock().unwrap().len() >= expected.len() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let shown = SHOWN.lock().unwrap().clone();
+        assert_eq!(
+            shown.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            expected
+        );
+    };
+    let pair = Pair::new(announcing()).await;
+    let core = Arc::new(pair.core);
+    core.announce(Some("iPad"));
+    shown(&[Some("iPad")]).await;
+    pair.agent.abort();
+    pair.attached.await.unwrap();
+    // El que se va lo quita, y el que llega lo vuelve a poner.
+    shown(&[Some("iPad"), None]).await;
+    let (_attached, _agent) = join(&core, announcing()).await;
+    shown(&[Some("iPad"), None, Some("iPad")]).await;
+    core.announce(None);
+    shown(&[Some("iPad"), None, Some("iPad"), None]).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn when_the_service_goes_the_agent_lets_go_of_everything_and_ends() {
     let folder = tempfile::tempdir().unwrap();

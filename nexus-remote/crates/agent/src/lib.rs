@@ -16,9 +16,12 @@
 //! leer un archivo de una unidad lenta no puede parar el raton. Las cinco son un solo
 //! enlace: si cae una, caen todas, y el agente suelta las teclas y se va.
 
-#![forbid(unsafe_code)]
+// `deny` y no `forbid`: el icono de la barra de tareas llama a la API del sistema.
+#![deny(unsafe_code)]
 
 mod line;
+#[cfg(windows)]
+pub mod notice;
 pub mod remote;
 pub mod serve;
 #[cfg(windows)]
