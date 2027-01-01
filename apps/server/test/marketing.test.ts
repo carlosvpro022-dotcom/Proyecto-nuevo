@@ -88,8 +88,8 @@ afterAll(async () => {
 });
 
 let n = 0;
-/** Empiezan ya: el mes en curso cuenta aunque hoy sea fin de mes. */
-const soon = (days = 0) => new Date(Math.floor(Date.now() / 1000) * 1000 + 300_000 + days * DAY).toISOString();
+/** Empiezan ya, ni cinco minutos después: a fin de mes serían del mes siguiente y el gasto de hoy no contaría. */
+const soon = (days = 0) => new Date(Math.floor(Date.now() / 1000) * 1000 + days * DAY).toISOString();
 const input = (over: Partial<CampaignInput> = {}): CampaignInput => ({
   name: `Campaña ${++n}`, strategyId: null, audienceId, creativeIds: [creativeId], destination: 'whatsapp', isFinancial: true, placements: ['feed', 'facebook_reels'],
   budgetMinor: 100_000, startsAt: soon(), endsAt: soon(10), ...over,
@@ -126,7 +126,7 @@ const retire = () => admin.query(`update ad_campaigns set state = case when stat
 
 describe('7.2 y 7.4 · nace en pausa, con dos aprobaciones y todo a la vista', () => {
   it('la aprobación enseña gasto máximo, fechas, público, ubicaciones y anuncio, y es justo lo que llega a Meta', async () => {
-    const c = await create();
+    const c = await create({ startsAt: soon(1), endsAt: soon(11) });
     const p = await propose(c.id, { action: 'crear' });
     const payload = p.payload as unknown as AdPayload;
     expect(p).toMatchObject({ kind: 'anuncio.crear', state: 'pending', maxSpendMinor: 100_000, currency: 'COP' });

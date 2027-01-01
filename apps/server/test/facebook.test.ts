@@ -294,6 +294,8 @@ describe('contacto de dos canales', () => {
     await webhook(url, inbound(wa, text('Por WhatsApp')).value);
     await processed();
     const { psid } = await newChat({ text: 'Por Messenger' });
+    // El nombre se pregunta a Meta aparte: sin esperarlo, podría cambiar la ficha a mitad de la prueba.
+    await until(async () => (await find(psid)).contact.profileName === 'Marta Ríos', 'nombre de Messenger');
     return { wa, psid, w: await find(wa.userId!, 'whatsapp'), m: await find(psid) };
   }
   const merge = (as: Client, into: string, from: string) => as.call<Contact>('POST', `/contacts/${into}/merge`, { from });
