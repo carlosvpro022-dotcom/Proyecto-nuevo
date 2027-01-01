@@ -273,15 +273,14 @@ fn teclear() {
     anota(n, &format!("{:?}", al_activo(n)));
     let clave = std::fs::read_to_string(format!("{DIR}\\clave-de-prueba")).unwrap_or_default();
     tecla(0x1B, 0, false); tecla(0x1B, 0, true);
-    std::thread::sleep(Duration::from_secs(2));
-    tecla(0x0D, 0, false); tecla(0x0D, 0, true);
-    std::thread::sleep(Duration::from_secs(3));
+    std::thread::sleep(Duration::from_secs(5));
     anota(n, &format!("antes de teclear: {:?}", gdi("5a")));
     for c in clave.trim().encode_utf16() { tecla(0, c, false); tecla(0, c, true); }
     anota(n, &format!("tecleada: {:?}", gdi("5b")));
     tecla(0x0D, 0, false); tecla(0x0D, 0, true);
     std::thread::sleep(Duration::from_secs(4));
     anota(n, &format!("despues: {:?}", al_activo(n)));
+    anota(n, &format!("despues: {:?}", gdi("5c")));
 }
 
 // ---------- servicio
