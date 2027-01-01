@@ -9,9 +9,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        s: [windows-2025, windows-2022]
+        s: [windows-2022]
+        v: ['si', 'no']
     runs-on: ${{ matrix.s }}
     timeout-minutes: 10
+    env:
+      CON_VENTANA: ${{ matrix.v }}
     steps:
       - uses: actions/checkout@v4
       - shell: powershell

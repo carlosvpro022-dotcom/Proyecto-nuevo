@@ -1,12 +1,15 @@
 $ErrorActionPreference = 'Continue'
 "Usuario: $(whoami)"
-$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
-npm install --no-save --no-package-lock playwright | Out-Null
-$directiva = "HKLM:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
-New-Item -Force $directiva | Out-Null
-New-ItemProperty -Force $directiva -Name nexus-host.exe -Value "--remote-debugging-port=9222" | Out-Null
-node canal/verificar-en-windows.mjs paquete capturas
-$salida = $LASTEXITCODE
-Add-Type -AssemblyName System.Drawing
-Get-ChildItem capturas\*.png | ForEach-Object { $i = [Drawing.Image]::FromFile($_.FullName); $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg); "IMAGEN $($_.BaseName) $([Convert]::ToBase64String($m.ToArray()))" }
-exit $salida
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class V {
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint p);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder s, int n);
+  public static string Delante() { var w = GetForegroundWindow(); uint p; GetWindowThreadProcessId(w, out p); var s = new StringBuilder(200); GetWindowTextW(w, s, 200); return p + " '" + s + "'"; }
+}
+'@
+"delante, al empezar: $([V]::Delante())"
+if ($env:CON_VENTANA -eq 'si') { Start-Process notepad; Start-Sleep 4 }
+"delante, antes de probar: $([V]::Delante())"
+& .\canal\verificar-servicios.ps1 -Programas .\programas
