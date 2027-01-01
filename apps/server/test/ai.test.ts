@@ -52,6 +52,8 @@ beforeAll(async () => {
   const module = await Test.createTestingModule({ imports: [WorkerModule] }).compile();
   module.useLogger(false);
   worker = await module.init();
+  // Otro archivo pudo dejar conocimiento en la base de datos compartida, y las citas van por orden.
+  await admin.query('delete from knowledge_items');
   for (const [kind, title, body] of [
     ['precio', 'Tasa', 'La tasa es del 1,8 % mensual, con plazos de 12 a 36 meses.'],
     ['requisito', 'Requisitos', 'Cédula y los 3 últimos desprendibles de nómina.'],
