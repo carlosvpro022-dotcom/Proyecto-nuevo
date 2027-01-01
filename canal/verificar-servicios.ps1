@@ -27,11 +27,18 @@ function Esperar([scriptblock]$que, [int]$segundos = 30) {
   while ((Get-Date) -lt $fin) { if (& $que) { return $true }; Start-Sleep -Milliseconds 200 }
   return $false
 }
+function Orden([string]$servicio, [string]$linea) {
+  $cambio = Get-CimInstance Win32_Service -Filter "Name='$servicio'" | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $linea }
+  if ($cambio.ReturnValue -ne 0) { throw "no se puede cambiar $servicio" }
+}
+function Pedir { (& "$destino\pedir.exe" @args) -join '' }
 function Agentes { @(Get-Process nexus-agente -ErrorAction SilentlyContinue) }
 function Vuelta([int]$n, [string]$como) { @(Registro 'nucleo' | Where-Object { $_ -match "VUELTA $n $como" }).Count -gt 0 }
 
 New-Item -ItemType Directory -Force $destino, $compartida | Out-Null
-Copy-Item (Join-Path $Programas 'nexus-supervisor.exe'), (Join-Path $Programas 'nexus-agente.exe'), (Join-Path $Programas 'nucleo_de_pruebas.exe') $destino
+foreach ($programa in 'nexus-supervisor', 'nexus-agente', 'nexus-nucleo', 'nucleo_de_pruebas', 'pedir') {
+  Copy-Item (Join-Path $Programas "$programa.exe") $destino
+}
 Set-Content -Path "$compartida\de-la-persona.txt" -Value 'diez bytes' -NoNewline -Encoding ascii
 $yo = [Security.Principal.WindowsIdentity]::GetCurrent()
 & icacls.exe $compartida /inheritance:r /grant "*$($yo.User.Value):(OI)(CI)F" | Out-Null
@@ -86,8 +93,7 @@ try {
   Comprobar (Esperar { (Agentes).Count -eq 0 } 10) 'el agente no le sobrevive'
 
   'Si la sesion es de otra persona'
-  $cambio = @{ PathName = "`"$destino\nexus-supervisor.exe`" --cuenta S-1-5-21-1-2-3-1001" }
-  Get-CimInstance Win32_Service -Filter "Name='$supervisor'" | Invoke-CimMethod -MethodName Change -Arguments $cambio | Out-Null
+  Orden $supervisor "`"$destino\nexus-supervisor.exe`" --cuenta S-1-5-21-1-2-3-1001"
   Start-Service $supervisor
   Start-Sleep 4
   Comprobar ((Agentes).Count -eq 0) 'no se pone ningun agente en ella'
@@ -97,6 +103,36 @@ try {
   'Lo que puede cada uno'
   $suelto = Start-Process "$destino\nexus-supervisor.exe" "--cuenta $($yo.User.Value)" -Wait -PassThru -WindowStyle Hidden
   Comprobar ($suelto.ExitCode -ne 0) 'el Supervisor no corre si no lo arranca Windows'
+
+  'El nucleo de verdad'
+  Stop-Service $nucleo
+  Orden $supervisor "`"$destino\nexus-supervisor.exe`" --cuenta $($yo.User.Value)"
+  Orden $nucleo "`"$destino\nexus-nucleo.exe`" --cuenta $($yo.User.Value)"
+  Start-Service $nucleo, $supervisor
+  Comprobar (Esperar { (Agentes).Count -eq 1 }) 'tiene agente'
+  $antes = Pedir host_summary | ConvertFrom-Json
+  Comprobar ($antes.device_id -and $antes.key_protected) 'contesta a la ventana, y su clave esta cifrada'
+  $servidor = "{'url':'wss://nexus.invalid/v1/signaling'}"
+  $no = Pedir --por-la-de-la-persona set_signaling_url $servidor
+  Comprobar ($no -like 'NO needs_admin*') 'sin ser administrador no se puede dar acceso'
+  Comprobar ((Pedir --por-la-de-la-persona host_summary) -like '{*') 'pero si mirar'
+  Comprobar ((Pedir set_signaling_url $servidor) -eq 'null') 'un administrador si puede'
+  $carpetas = "{'folders':[{'label':'Prueba','path':'C:/Users/Public/nexus-prueba','writable':false}]}"
+  Comprobar ((Pedir set_shared_folders $carpetas) -eq 'null') 'comparte una carpeta que el servicio no ve'
+  Comprobar ((Pedir set_shared_folders $carpetas.Replace('nexus-prueba', 'no-existe')) -like 'NO invalid_input*') 'y no una que no existe'
+  $enlace = Pedir open_pairing "{'profile':'standard','unattendedAccess':false}" | ConvertFrom-Json
+  Comprobar ($enlace.link -like 'https://nexus.invalid/*') 'abre un emparejamiento'
+  Comprobar ((Pedir set_attend_on_open "{'attend':true}") -eq 'null') 'se le dice que atienda al arrancar'
+
+  Restart-Service $nucleo
+  $despues = Pedir host_summary | ConvertFrom-Json
+  Comprobar ($despues.device_id -eq $antes.device_id) 'al reiniciarlo es el mismo equipo'
+  Comprobar ($despues.signaling_url -eq 'wss://nexus.invalid/v1/signaling') 'y recuerda su configuracion'
+  Comprobar (Esperar { (Pedir runtime_status | ConvertFrom-Json).running } 10) 'y atiende solo'
+  Comprobar ((Pedir current_pairing) -eq 'null') 'sin el emparejamiento que habia abierto'
+  Comprobar (Esperar { (Agentes).Count -eq 1 }) 'y vuelve a tener agente'
+  Stop-Service $nucleo
+  Comprobar ((Pedir host_summary) -like 'NO service*') 'parado, la ventana lo dice'
 } finally {
   '--- supervisor'; Registro 'supervisor'
   '--- nucleo'; Registro 'nucleo'
