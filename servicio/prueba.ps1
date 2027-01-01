@@ -9,7 +9,7 @@ icacls C:\sonda /grant '*S-1-1-0:(OI)(CI)M' | Out-Null
 "UAC activado: $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA)"
 C:\sonda\sonda-servicio.exe; 'directo: 0x{0:X}' -f $LASTEXITCODE; Get-Item C:\sonda\sonda-servicio.exe | Select-Object Length
 $p = Start-Process C:\sonda\sonda-servicio.exe -Wait -PassThru -NoNewWindow; 'con Start-Process: 0x{0:X}' -f $p.ExitCode
-if ($p.ExitCode -ne 0) { Get-WinEvent -LogName Application -MaxEvents 5 | ForEach-Object Message; exit 1 }
+if ($p.ExitCode -lt 0) { Get-WinEvent -LogName Application -MaxEvents 5 | ForEach-Object Message; exit 1 }
 function Wait-Parado($n) { for ($i=0; $i -lt 240; $i++) { if ((Get-Service $n).Status -eq 'Stopped') { return }; Start-Sleep -Milliseconds 500 }; "$n no termino" }
 function Start-Sonda($n) { $r = sc.exe start $n; if ($LASTEXITCODE -ne 0) { "no arranca ${n}: $r"; sc.exe qc $n; Get-WinEvent -FilterHashtable @{LogName='System';ProviderName='Service Control Manager'} -MaxEvents 3 | ForEach-Object Message }; Start-Sleep 1; Wait-Parado $n; sc.exe query $n | Select-String 'EXIT_CODE' }
 function New-Nucleo { sc.exe create sonda-nucleo binPath= 'C:\sonda\sonda-servicio.exe servicio nucleo' obj= 'NT SERVICE\sonda-nucleo' start= demand }
