@@ -17,4 +17,4 @@ pub mod manage;
 pub mod windows;
 
 #[cfg(windows)]
-pub use windows::{Events, is_installed, open_as_admin, run};
+pub use windows::{Events, Place, is_installed, open_as_admin, run};

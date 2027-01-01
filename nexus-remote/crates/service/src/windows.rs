@@ -3,15 +3,17 @@
 // La API de Windows es insegura para Rust. Cada bloque lleva su motivo.
 #![allow(unsafe_code)]
 
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::io;
-use std::path::Path;
+use std::os::windows::ffi::OsStringExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use tokio::sync::watch;
 use windows::Win32::Foundation::{
     ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_SPECIFIC_ERROR, NO_ERROR,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, RegisterServiceCtrlHandlerExW,
     SC_MANAGER_CONNECT, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
@@ -21,7 +23,10 @@ use windows::Win32::System::Services::{
     SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus,
     StartServiceCtrlDispatcherW,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_System, KF_FLAG_DEFAULT,
+    SHGetKnownFolderPath, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PWSTR, w};
 
@@ -68,6 +73,43 @@ pub fn is_installed(name: &str) -> bool {
         let service = OpenServiceW(manager, &HSTRING::from(name), SERVICE_QUERY_STATUS);
         let _ = CloseServiceHandle(manager);
         service.is_ok_and(|service| CloseServiceHandle(service).is_ok())
+    }
+}
+
+/// Una carpeta de Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// `Archivos de programa`.
+    Programs,
+    /// `ProgramData`.
+    Data,
+    /// `System32`.
+    System,
+}
+
+impl Place {
+    /// Donde esta, preguntandoselo a Windows.
+    ///
+    /// No a las variables de entorno: las cambia cualquier programa de la persona, y quien
+    /// pregunta corre como administrador.
+    ///
+    /// # Errors
+    ///
+    /// Si Windows no lo dice.
+    pub fn path(self) -> io::Result<PathBuf> {
+        let id = match self {
+            Self::Programs => &FOLDERID_ProgramFiles,
+            Self::Data => &FOLDERID_ProgramData,
+            Self::System => &FOLDERID_System,
+        };
+        // SAFETY: el identificador es constante; el texto que deja Windows se copia y se
+        // libera una sola vez.
+        unsafe {
+            let text = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).map_err(io::Error::from)?;
+            let path = PathBuf::from(OsString::from_wide(text.as_wide()));
+            CoTaskMemFree(Some(text.0.cast_const().cast()));
+            Ok(path)
+        }
     }
 }
 

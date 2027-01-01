@@ -13,8 +13,8 @@ use nexus_host_core::panel_link::Remote;
 use nexus_host_core::{data_directory, first_run, identity};
 use nexus_local_channel::names::{CORE_SERVICE, ENTRY_SERVICE, FIRST_RUN_PIPE, SUPERVISOR_SERVICE};
 use nexus_local_channel::{Expected, Sid, connect};
-use nexus_service::manage::{Manager, Spec, asks_before_elevating, protected_folder};
-use nexus_service::{is_installed, open_as_admin};
+use nexus_service::manage::{Manager, Spec, asks_before_elevating, protected_folder, shortcut};
+use nexus_service::{Place, is_installed, open_as_admin};
 use serde_json::Value;
 
 use crate::data::{self, Past, Return};
@@ -118,14 +118,14 @@ struct Places {
 
 impl Places {
     fn find(app: PathBuf) -> Done<Self> {
-        let folder = |name: &str| {
-            let base = std::env::var_os(name).ok_or(format!("falta {name}"))?;
-            Ok::<_, String>(PathBuf::from(base).join("NexusRemote"))
+        let folder = |place: Place| {
+            let base = place.path().when("las carpetas de Windows")?;
+            Ok::<_, String>(base.join("NexusRemote"))
         };
         Ok(Self {
             app,
-            programs: folder("ProgramFiles")?,
-            data: folder("ProgramData")?,
+            programs: folder(Place::Programs)?,
+            data: folder(Place::Data)?,
         })
     }
 
@@ -139,6 +139,12 @@ impl Places {
 
     fn entry(&self) -> PathBuf {
         self.data.join("entrada")
+    }
+
+    /// La ventana, en el menu Inicio.
+    fn menu(&self) -> Option<PathBuf> {
+        let menu = r"Microsoft\Windows\Start Menu\Programs\NEXUS REMOTE.lnk";
+        Some(self.data.parent()?.join(menu))
     }
 
     /// El acceso directo del servidor de antes: donde Windows lo abre, y donde se guarda.
@@ -242,6 +248,10 @@ fn set_up(manager: &Manager, places: &Places, owner: &Sid, private: Option<&str>
     protected_folder(&places.supervisor(), &[]).when("la carpeta del Supervisor")?;
     protected_folder(&places.core(), &[core.as_str()]).when("la carpeta del nucleo")?;
     allow_in(&places.programs.join(programs::CORE))?;
+    let window = places.programs.join(programs::WINDOW);
+    if let (Some(menu), true) = (places.menu(), window.is_file()) {
+        shortcut(&menu, &window).when("el menu Inicio")?;
+    }
 
     let fresh = !identity::exists(&places.core());
     let past = if fresh {
@@ -424,6 +434,9 @@ fn take_out_all_but_data(manager: &Manager, places: &Places) -> Done {
     if let Some([there, kept]) = places.old_start() {
         absent(std::fs::rename(kept, there)).when("el inicio automatico de antes")?;
     }
+    if let Some(menu) = places.menu() {
+        absent(std::fs::remove_file(menu)).when("el menu Inicio")?;
+    }
     // Si no habia regla, `netsh` dice que no; no importa.
     let _ = firewall(&["delete", "rule", &format!("name={RULE}")]);
     programs::remove(&places.programs).when("los programas")
@@ -462,8 +475,7 @@ fn allow_in(program: &Path) -> Done {
 }
 
 fn firewall(args: &[&str]) -> std::io::Result<bool> {
-    let windows = std::env::var_os("SystemRoot").ok_or(ErrorKind::NotFound)?;
-    let netsh = PathBuf::from(windows).join(r"System32\netsh.exe");
+    let netsh = Place::System.path()?.join("netsh.exe");
     let output = Command::new(netsh)
         .args(["advfirewall", "firewall"])
         .args(args)

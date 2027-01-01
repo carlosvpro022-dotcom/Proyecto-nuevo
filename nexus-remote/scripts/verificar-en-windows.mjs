@@ -4,13 +4,14 @@
 // pulsando los botones de la aplicacion: escribir la direccion, pegar el testigo,
 // atender, emparejar, comparar la huella y aceptar. Edge hace de telefono en el
 // mismo equipo. Lo que se mira al final es lo que nunca se habia visto funcionar:
-// la captura de la pantalla real y el raton y el teclado reales.
+// la captura de la pantalla real y el raton y el teclado reales. Despues lo instala como
+// servicios y comprueba que el mismo telefono sigue entrando, y que otro entra sin nadie.
 //
 // Uso (en Windows, con Edge y Playwright):
 //   node scripts/verificar-en-windows.mjs <carpeta del paquete> <capturas>
 
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 
@@ -53,6 +54,15 @@ const fotografiar = (nombre) => {
     console.log(`  sin foto de la pantalla: ${error.message.split('\n')[0]}`);
   }
 };
+
+const INSTALADO = join(process.env.ProgramFiles, 'NexusRemote');
+const TAILSCALE = join(process.env.ProgramFiles, 'Tailscale');
+/** Los servicios: esta maquina ya es de un administrador, y Windows no pregunta. */
+function instalador(que) {
+  const hecho = spawnSync(join(paquete, 'nexus-instalador.exe'), [que], { encoding: 'utf8', timeout: 120_000 });
+  console.log(`${hecho.stdout}${hecho.stderr}`.trim().replaceAll(/^/gm, '       | '));
+  return hecho.status === 0;
+}
 
 let aplicacion;
 let telefono;
@@ -186,7 +196,6 @@ try {
     $t=New-Object Windows.Forms.TextBox; $t.Multiline=$true; $t.Dock='Fill'; $f.Controls.Add($t)
     $t.Add_TextChanged({ [IO.File]::WriteAllText('${salida}',$t.Text) })
     [IO.File]::WriteAllText('${salida}','lista'); [void]$f.ShowDialog()`]);
-  const { readFileSync, existsSync } = await import('node:fs');
   await hasta(() => existsSync(salida));
   await dormir(2_000);
   await page.mouse.click(caja.x + caja.width * 0.7, caja.y + caja.height * 0.65);
@@ -216,6 +225,91 @@ try {
   const otra = aplicacion.contexts()[0].pages()[0];
   comprobar(await otra.getByText('Disponible', { exact: true }).waitFor({ timeout: 20_000 }).then(() => true, () => false),
     'al reabrirla atiende sola, sin escribir nada');
+
+  console.log('Pasar a los servicios');
+  await aplicacion.close().catch(() => {});
+  powershell('Stop-Process -Name nexus-host,nexus-signaling -Force');
+  bat.kill();
+  // Tailscale, de mentira: contesta que este PC tiene nombre y ya comparte la entrada.
+  powershell(`New-Item -ItemType Directory -Force '${TAILSCALE}' | Out-Null
+    Add-Type -OutputType ConsoleApplication -OutputAssembly '${TAILSCALE}\\tailscale.exe' -TypeDefinition '
+      public static class P { public static void Main(string[] a) {
+        System.Console.WriteLine(a[0] == "status"
+          ? "{\\"Self\\":{\\"DNSName\\":\\"mi-pc.tail0000.ts.net.\\"}}"
+          : "{\\"Proxy\\":\\"http://127.0.0.1:8443\\"}"); } }'`);
+  comprobar(instalador('instalar'), 'se instala');
+  comprobar(powershell("(Get-Service NexusRemote* | Where-Object Status -eq 'Running').Count") === '3', 'los tres servicios estan en marcha');
+  const ventanaDelServicio = async () => {
+    spawn(join(INSTALADO, 'nexus-host.exe'), { detached: true, stdio: 'ignore' }).unref();
+    await hasta(async () => {
+      try { aplicacion = await chromium.connectOverCDP('http://127.0.0.1:9222'); return aplicacion.contexts()[0].pages().length > 0; } catch { return false; }
+    }, 40_000);
+    const suya = aplicacion.contexts()[0].pages()[0];
+    suya.setDefaultTimeout(20_000);
+    await suya.locator('.nav__item').first().waitFor();
+    return suya;
+  };
+  const cerrarVentana = async () => {
+    await aplicacion.close().catch(() => {});
+    powershell('Stop-Process -Name nexus-host -Force');
+  };
+  const seVe = async (pagina) => {
+    const cuantos = () => pagina.evaluate(() => globalThis.nexus?.fotogramas?.() ?? 0);
+    if (!(await hasta(async () => (await cuantos()) > 0, 30_000))) {
+      console.log(`  el telefono dice: ${await pagina.evaluate(() => globalThis.nexus?.error ?? globalThis.nexus?.pasos?.at(-1))}`);
+      return false;
+    }
+    const antes = await cuantos();
+    return hasta(async () => (await cuantos()) > antes + 5, 15_000);
+  };
+  const suya = await ventanaDelServicio();
+  await suya.getByText('Disponible', { exact: true }).waitFor();
+  await page.goto('http://127.0.0.1:8443/');
+  await page.click('#conectar');
+  await suya.getByRole('button', { name: 'Aceptar la sesion' }).click();
+  comprobar(await seVe(page), 'el telefono de antes entra sin volver a emparejarse, y ve la pantalla');
+  fotografiar('4-servicios');
+  const marco = await page.locator('video').evaluate((v) => {
+    const r = v.getBoundingClientRect();
+    const escala = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+    return { x: r.x + (r.width - v.videoWidth * escala) / 2, y: r.y + (r.height - v.videoHeight * escala) / 2,
+      width: v.videoWidth * escala, height: v.videoHeight * escala };
+  });
+  await page.mouse.move(marco.x + marco.width * 0.95, marco.y + marco.height * 0.6);
+  comprobar(await hasta(() => Math.abs(cursor().x - pantalla[0] * 0.95) <= 4, 6_000), 'y mueve el raton, desde un servicio sin privilegios');
+  await page.click('#desconectar');
+
+  console.log('Otro dispositivo, sin nadie delante');
+  const navega = (seccion) => suya.locator('.nav__item', { hasText: seccion }).click();
+  await navega('Conexion remota');
+  await suya.getByText('Permitir acceso desatendido').click();
+  await suya.getByRole('button', { name: 'Empezar', exact: true }).click();
+  await suya.getByRole('button', { name: 'Copiar el enlace' }).click();
+  await suya.getByText('Enlace copiado').waitFor();
+  // El enlace es para fuera; aqui no hay Tailscale de verdad que lleve hasta este PC.
+  const paraFuera = powershell('Get-Clipboard');
+  const otro = await telefono.newContext({ viewport: null });
+  const tableta = await otro.newPage();
+  await tableta.goto(paraFuera.replace(/^https?:\/\/[^/#]+/, 'http://127.0.0.1:8443').replaceAll(/wss(:|%3A)(\/\/|%2F%2F)mi-pc\.tail0000\.ts\.net/g, 'ws://127.0.0.1:8443'));
+  await suya.getByRole('button', { name: 'Coincide, autorizar' }).click();
+  comprobar(await seVe(tableta), 'se empareja y entra');
+  await cerrarVentana();
+  comprobar(await seVe(tableta), 'cerrar la ventana no le corta');
+  powershell('Restart-Service NexusRemoteNucleo,NexusRemoteEntrada,NexusRemoteSupervisor -Force');
+  await tableta.goto('about:blank');
+  await tableta.goto('http://127.0.0.1:8443/');
+  // El PC tarda un momento en volver: se insiste, como haria una persona.
+  await hasta(async () => {
+    if (await tableta.locator('#conectar').isEnabled()) await tableta.click('#conectar');
+    return hasta(() => tableta.evaluate(() => (globalThis.nexus?.fotogramas?.() ?? 0) > 0), 4_000);
+  }, 40_000);
+  comprobar(await seVe(tableta), 'y tras reiniciar los servicios vuelve a entrar sin nadie en el PC');
+  fotografiar('5-sin-nadie');
+  await otro.close();
+
+  console.log('Volver atras');
+  comprobar(instalador('quitar'), 'se quita');
+  comprobar(powershell('@(Get-Service NexusRemote*).Count') === '0', 'sin servicios');
 } catch (error) {
   comprobar(false, error.stack);
   fotografiar('fallo');
@@ -225,6 +319,17 @@ try {
 } finally {
   writeFileSync(join(capturas, 'iniciar.txt'), registro.replace(/(Testigo de alta:\s+)\S+/, '$1(oculto)'));
   await telefono?.close().catch(() => {});
+  try {
+    for (const nombre of ['nucleo', 'entrada', 'supervisor']) {
+      const log = join(process.env.ProgramData, 'NexusRemote', nombre, `${nombre}.log`);
+      console.log(`--- ${nombre}\n${readFileSync(log, 'utf8').split('\n').slice(-40).join('\n')}`);
+    }
+  } catch { /* ya no estan */ }
+  if (existsSync(INSTALADO)) {
+    try { powershell('Stop-Process -Name nexus-host -Force -ErrorAction SilentlyContinue'); } catch { /* ya no esta */ }
+    instalador('quitar');
+  }
+  rmSync(TAILSCALE, { recursive: true, force: true });
   for (const p of ['nexus-host', 'nexus-signaling']) {
     try { powershell(`Stop-Process -Name ${p} -Force -ErrorAction SilentlyContinue`); } catch { /* ya no esta */ }
   }

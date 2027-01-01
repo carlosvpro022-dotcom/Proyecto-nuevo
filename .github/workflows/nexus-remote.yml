@@ -171,17 +171,6 @@ jobs:
       - name: Pruebas en Windows
         run: cargo test --workspace --no-fail-fast
 
-      # Crea los servicios de verdad. La maquina se tira al acabar.
-      - name: El Supervisor y el agente, como servicios
-        shell: powershell
-        run: |
-          cargo build -p nexus-agent -p nexus-supervisor -p nexus-nucleo -p nexus-installer -p nexus-entrada --bins
-          if ($LASTEXITCODE) { exit 1 }
-          cargo build -p nexus-agent -p nexus-nucleo -p nexus-installer --examples
-          if ($LASTEXITCODE) { exit 1 }
-          Copy-Item target/debug/examples/nucleo_de_pruebas.exe, target/debug/examples/pedir.exe, target/debug/examples/casa_usada.exe, target/debug/examples/tailscale_de_mentira.exe target/debug
-          ./scripts/verificar-servicios.ps1 -Programas target/debug
-
   infraestructura:
     name: Infraestructura · validar la configuración
     runs-on: ubuntu-24.04
@@ -235,11 +224,37 @@ jobs:
         run: |
           (cd apps/windows-host && npm ci)
           (cd apps/web-client && npm ci)
-          ./scripts/empaquetar-windows.sh
+          ./scripts/empaquetar-windows.sh --pruebas
       - uses: actions/upload-artifact@v4
         with:
           name: paquete-windows
           path: nexus-remote/target/NexusRemote-prueba/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruebas-windows
+          path: nexus-remote/target/pruebas-windows/
+
+  # Crea los servicios de verdad, con los programas del paquete. La maquina se tira al
+  # acabar.
+  servicios-en-windows:
+    name: Los servicios en Windows
+    needs: paquete
+    runs-on: ${{ matrix.sistema }}
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema: [windows-2022, windows-2025]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{paquete,pruebas}-windows"
+          merge-multiple: true
+          path: programas
+      - name: Instalar, usar, romper, actualizar y quitar
+        shell: powershell
+        run: ./scripts/verificar-servicios.ps1 -Programas ..\programas
 
   # El mismo paquete que recibe la persona, usado como lo usaria ella.
   paquete-en-windows:

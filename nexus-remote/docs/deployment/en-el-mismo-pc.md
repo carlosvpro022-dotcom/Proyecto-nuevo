@@ -23,6 +23,14 @@ empresa: qué sabe y qué no está en el
 4. Siga desde el [paso 6](#6-arrancar-y-comprobar). En la aplicación, la *Dirección
    pública* es ese mismo nombre.
 
+### Que atienda sin ventanas abiertas
+
+Cuando ya entre desde el iPhone, `instalar-servicios.bat` lo deja como servicios de Windows:
+arranca con el PC y no hay que volver a emparejar. Cierre antes la aplicación y la ventana
+negra, y hágalo **delante del PC**: si algo falla puede quedarse sin acceso remoto.
+`quitar-servicios.bat` lo deshace. Todavía hace falta que alguien haya iniciado sesión en
+Windows para ver la pantalla.
+
 El resto de esta guía es para quien prefiera abrir puertos y no depender de nadie.
 
 ---

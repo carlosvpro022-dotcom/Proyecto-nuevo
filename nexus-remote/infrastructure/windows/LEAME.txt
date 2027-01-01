@@ -61,3 +61,22 @@ La guia completa esta en docs/deployment/en-el-mismo-pc.md del proyecto.
 
 La carpeta "datos" guarda la configuracion. El testigo y el token de DuckDNS van
 cifrados con su cuenta de Windows. No la copie a otro sitio ni la comparta.
+
+
+QUE ATIENDA SIN VENTANAS ABIERTAS
+=================================
+
+Cuando ya entre desde el iPhone con Tailscale. Hasta aqui, si se cierra la ventana
+negra o la aplicacion, el PC deja de atender. Instalado como servicio, arranca con
+Windows y se levanta solo si se cae.
+
+1. Cierre la aplicacion y la ventana negra.
+2. Abra instalar-servicios.bat y acepte el permiso de Windows.
+3. Compruebe que la lista de dispositivos es la suya.
+
+No hay que volver a emparejar. Para actualizar, repita lo mismo con la carpeta
+nueva. Para volver atras, quitar-servicios.bat. La ventana de NEXUS REMOTE queda en
+el menu Inicio. Para dar acceso a otro dispositivo, le pedira abrirla como
+administrador.
+
+Hagalo delante del PC: si algo falla, puede quedarse sin acceso remoto.

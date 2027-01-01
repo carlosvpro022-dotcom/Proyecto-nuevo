@@ -23,6 +23,10 @@ use windows::Win32::Security::{
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
 };
 use windows::Win32::Storage::FileSystem::{CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoUninitialize, IPersistFile,
+};
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
@@ -35,7 +39,8 @@ use windows::Win32::System::Services::{
     SERVICE_REQUIRED_PRIVILEGES_INFOW, SERVICE_RUNNING, SERVICE_STATUS,
     SERVICE_STATUS_CURRENT_STATE, SERVICE_STOPPED, SERVICE_WIN32_OWN_PROCESS, StartServiceW,
 };
-use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::core::{HSTRING, Interface as _, PCWSTR, PWSTR, w};
 
 /// Lo que se espera a que un servicio arranque o pare.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -385,6 +390,27 @@ impl Drop for Descriptor {
     fn drop(&mut self) {
         // SAFETY: lo reservo Windows con LocalAlloc y se libera una sola vez.
         unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
+    }
+}
+
+/// Deja en `at` un acceso directo a `program`.
+///
+/// # Errors
+///
+/// Si Windows no puede crearlo.
+pub fn shortcut(at: &Path, program: &Path) -> io::Result<()> {
+    // SAFETY: cada objeto es de este hilo y se suelta antes de salir de su bloque, y los
+    // textos viven durante las llamadas.
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        started.ok().map_err(code)?;
+        let done = (|| {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&HSTRING::from(program))?;
+            link.cast::<IPersistFile>()?.Save(&HSTRING::from(at), true)
+        })();
+        CoUninitialize();
+        done.map_err(code)
     }
 }
 

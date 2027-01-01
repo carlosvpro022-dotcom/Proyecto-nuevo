@@ -25,14 +25,24 @@ estaticas=target/$objetivo/estaticas
 mkdir -p "$estaticas"
 ln -sf "$(realpath "$(x86_64-w64-mingw32-g++ -print-file-name=libstdc++.a)")" "$estaticas/"
 
+# Todo de una vez: por separado, cada programa volveria a compilar las mismas
+# bibliotecas con otras opciones.
+#
 # `custom-protocol` es lo que hace que el panel vaya dentro del programa. Sin él,
 # la ventana intentaría abrir el servidor de desarrollo.
-cargo rustc --release --target "$objetivo" -p nexus-windows-host --bin nexus-host \
-  --features tauri/custom-protocol -- -L "native=$PWD/$estaticas"
-cargo build --release --target "$objetivo" -p nexus-signaling
-./scripts/compilar-diagnostico-windows.sh
+#
+# Con `--pruebas`, tambien los programas de verificar-servicios.ps1, que no van en el
+# paquete.
+pruebas=()
+[ "${1:-}" != --pruebas ] || pruebas=(nucleo_de_pruebas pedir casa_usada tailscale_de_mentira)
+programas=(nexus-host nexus-signaling nexus-supervisor nexus-entrada nexus-agente nexus-nucleo nexus-instalador)
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-L native=$PWD/$estaticas" \
+  cargo build --release --target "$objetivo" --features tauri/custom-protocol \
+  -p nexus-windows-host -p nexus-signaling -p nexus-supervisor -p nexus-entrada \
+  -p nexus-agent -p nexus-nucleo -p nexus-installer \
+  "${programas[@]/#/--bin=}" --example diagnostico "${pruebas[@]/#/--example=}"
 
-for exe in nexus-host.exe nexus-signaling.exe; do
+for exe in "${programas[@]/%/.exe}" examples/diagnostico.exe; do
   if x86_64-w64-mingw32-objdump -p "$salida/$exe" | grep -iE 'DLL Name: (lib|.*pthread)'; then
     echo "$exe depende de bibliotecas que Windows no trae" >&2
     exit 1
@@ -44,9 +54,14 @@ descarga=target/caddy_${caddy}_windows_amd64.zip
   "https://github.com/caddyserver/caddy/releases/download/v$caddy/$(basename "$descarga")"
 echo "$caddy_sha512  $descarga" | sha512sum -c -
 
+for prueba in "${pruebas[@]}"; do
+  install -D "$salida/examples/$prueba.exe" "target/pruebas-windows/$prueba.exe"
+done
+
 rm -rf "$carpeta" "$carpeta.zip"
 mkdir -p "$carpeta"
-cp "$salida"/{nexus-host.exe,nexus-signaling.exe,WebView2Loader.dll} "$carpeta/"
+for programa in "${programas[@]}"; do cp "$salida/$programa.exe" "$carpeta/"; done
+cp "$salida/WebView2Loader.dll" "$carpeta/"
 cp "$salida/examples/diagnostico.exe" "$carpeta/nexus-diagnostico.exe"
 cp -r apps/web-client/dist "$carpeta/web"
 unzip -qo "$descarga" caddy.exe -d "$carpeta"

@@ -1,20 +1,25 @@
 //! Tailscale: como se llama este equipo en la red privada, y que la entrada se vea en ella
 //! y solo en ella.
 
+#[cfg(windows)]
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::Command;
 
 use serde_json::Value;
 
 /// Donde escucha la entrada.
+#[cfg(windows)]
 const HERE: &str = "127.0.0.1:8443";
 
+#[cfg(windows)]
 fn program() -> Option<PathBuf> {
-    let base = std::env::var_os("ProgramFiles")?;
-    let program = PathBuf::from(base).join("Tailscale").join("tailscale.exe");
+    let base = nexus_service::Place::Programs.path().ok()?;
+    let program = base.join("Tailscale").join("tailscale.exe");
     program.is_file().then_some(program)
 }
 
+#[cfg(windows)]
 fn ask(args: &[&str]) -> Result<Value, String> {
     let program = program().ok_or("Tailscale no esta instalado")?;
     let output = Command::new(program)
@@ -25,6 +30,7 @@ fn ask(args: &[&str]) -> Result<Value, String> {
 }
 
 /// El nombre de este equipo, o `None` si aqui no hay Tailscale.
+#[cfg(windows)]
 pub fn name() -> Result<Option<String>, String> {
     if program().is_none() {
         return Ok(None);
@@ -36,6 +42,7 @@ pub fn name() -> Result<Option<String>, String> {
 }
 
 /// Comprueba que nadie la ha abierto a Internet y, si no se comparte todavia, la comparte.
+#[cfg(windows)]
 pub fn share() -> Result<(), String> {
     let shared = ask(&["serve", "status", "--json"])?;
     if funnel(&shared) {

@@ -55,6 +55,7 @@ máquinas con Windows real, no el PC del propietario.
 | **Autenticación mutua atada al canal** | Cada extremo firma las dos huellas DTLS de la sesión. Si el servidor sustituye una para interceptar, la sesión se aborta ([ADR-0009](docs/architecture/ADR-0009-atadura-de-sesion.md)). |
 | **Credenciales TURN temporales** | Derivación HMAC-SHA1 compatible con Coturn, verificada contra un vector de prueba público. |
 | **Panel del host** | Aplicación Tauri con 8 pantallas. Muestra datos reales del equipo, y comprueba contra el servidor de verdad. |
+| **Atender sin ventanas abiertas** | Como servicios de Windows, cada uno con lo justo: el que habla con la red no tiene privilegios. Se instalan sobre la aplicación sin volver a emparejar, se actualizan y se quitan ([ADR-0026](docs/architecture/ADR-0026-dos-servicios-y-agentes.md)). Probado en Windows Server 2022 y 2025 con Edge como teléfono y un Tailscale de mentira. En el PC del propietario, todavía no |
 | **PC del propietario** (Windows 11, 2560×1440) | Probado el 30/12/2026 con Edge en el mismo PC: emparejar, ver la pantalla, ratón, teclado y volver a abrir. Con el procesador la imagen iba a 28 por segundo; con la tarjeta gráfica, codificar su pantalla entera en movimiento mantiene **60** ([ADR-0018](docs/architecture/ADR-0018-codificador-de-la-tarjeta-grafica.md)) |
 
 ### Escrito, pero nadie lo ha visto en su entorno real
@@ -69,7 +70,7 @@ máquinas con Windows real, no el PC del propietario.
 
 | Pieza | Fase |
 | --- | --- |
-| Entrar sin que nadie haya iniciado sesión en Windows: servicio, pantalla de bloqueo y de inicio, UAC | 2 a 4 |
+| Entrar sin que nadie haya iniciado sesión en Windows: pantalla de bloqueo y de inicio, UAC | 4 |
 | IPv6 | 5 |
 | Cliente nativo de iPhone y iPad, con Face ID. Hace falta un Mac con Xcode | 6 |
 | Subir archivos desde el teléfono. El lado del PC ya está | 6 |

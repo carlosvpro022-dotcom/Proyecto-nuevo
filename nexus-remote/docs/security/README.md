@@ -57,6 +57,22 @@ que es el motivo de existir de este producto.
 Fuera de Windows no hay almacén del sistema y la clave queda en claro. El panel
 lo dice, en lugar de dejar la limitación escondida en un comentario.
 
+### Con los servicios instalados
+
+La clave la guarda la cuenta del núcleo, que ningún programa de la persona puede usar
+([ADR-0026](../architecture/ADR-0026-dos-servicios-y-agentes.md)). Quedan tres límites:
+
+- **La copia de la aplicación sigue en la carpeta de la persona**, cifrada como siempre: es
+  lo que permite volver atrás. Mientras exista, un programa que corra con esa cuenta puede
+  descifrarla y hacerse pasar por este PC ante los teléfonos. No puede con ella emparejar
+  otro ni leer lo que guarda el servicio. Cuando los servicios lleven un tiempo funcionando
+  se puede borrar, sabiendo que `quitar-servicios.bat` ya no devolvería el equipo a la
+  aplicación y habría que emparejar de nuevo.
+- **Si Windows no pregunta antes de dar permiso de administrador**, cualquier programa de la
+  persona puede emparejar un dispositivo. El instalador lo avisa.
+- **Los programas no están firmados**, y el instalador confía en la carpeta desde la que se
+  abre. Descomprima el paquete en una carpeta nueva.
+
 ### Sobre el acceso al disco
 
 Dos cosas que conviene tener claras de la transferencia de archivos:

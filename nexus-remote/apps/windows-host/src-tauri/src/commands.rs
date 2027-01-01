@@ -31,7 +31,15 @@ pub async fn panel(state: tauri::State<'_, Core>, ask: PanelAsk) -> PanelAnswer 
 pub fn reopen_as_admin(app: tauri::AppHandle) -> CmdResult<()> {
     #[cfg(windows)]
     {
-        std::env::current_exe()
+        // La instalada, si la hay: esta copia puede estar en una carpeta en la que escribe
+        // cualquier programa, y abrirla asi seria darle el permiso a el.
+        let installed = nexus_service::Place::Programs
+            .path()
+            .map(|programs| programs.join(r"NexusRemote\nexus-host.exe"))
+            .ok()
+            .filter(|program| program.is_file());
+        installed
+            .map_or_else(std::env::current_exe, Ok)
             .and_then(|program| nexus_service::open_as_admin(&program, crate::RELIEF))
             .map_err(|error| UiError {
                 code: "not_granted".to_owned(),

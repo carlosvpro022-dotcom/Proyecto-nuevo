@@ -91,6 +91,9 @@ quien la comprometiera no tendría ni la clave del equipo ni la lista de disposi
   único camino para llegar al PC: una versión que no arranca no lo deja incomunicado.
 - **Al quitarlo, la aplicación recibe lo del servicio**, no lo que tenía antes. Si no, un
   teléfono al que se le quitó el acceso mientras tanto volvería a entrar.
+- **Pregunta a Windows dónde están sus carpetas**, no a las variables de entorno, que las
+  cambia cualquier programa. La ventana, al pedir permiso de administrador, abre la copia de
+  `Archivos de programa` y no la que esté en Descargas.
 - **Las carpetas las crea ya cerradas.** Si en `ProgramData` hay una con ese nombre que no
   hizo un administrador, no sigue.
 - El cortafuegos se abre solo para el núcleo, solo UDP y solo en redes privadas.
@@ -112,9 +115,16 @@ comprueba en cada cambio. El 1/1/2027, en Windows Server 2022 y 2025:
 - La entrada, con un Tailscale de mentira que contesta como el de verdad: da la página a un
   dispositivo de la red privada, la niega a uno de Internet y el núcleo entra sin testigo.
 
-**Sin comprobar:** una sesión entera desde un teléfono con el núcleo como servicio,
+- El paquete que recibe el propietario (`scripts/verificar-en-windows.mjs`), con Edge como
+  teléfono: se empareja con la aplicación, se instalan los servicios y **entra sin volver a
+  emparejarse**, ve la pantalla y mueve el ratón. Otro dispositivo se empareja con acceso
+  desatendido, sigue conectado al cerrar la ventana, y tras reiniciar los servicios vuelve a
+  entrar sin que nadie toque el PC.
+
+**Sin comprobar:** un iPhone de verdad contra los servicios, el Tailscale de verdad,
 cambiar de una persona a otra con dos sesiones abiertas, el botón «Abrir como
-administrador» en un Windows, el sonido (esas máquinas no tienen) y Windows 10 u 11.
+administrador» en un Windows, el sonido (esas máquinas no tienen), un reinicio de verdad y
+Windows 10 u 11.
 
 ## Lo que se ha comprobado
 

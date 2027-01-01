@@ -15,12 +15,9 @@ const AGENT: &str = "nexus-agente.exe";
 const PAGE: &str = "web";
 /// Sin estos no hay nada que instalar.
 const NEEDED: [&str; 5] = [CORE, SUPERVISOR, AGENT, ENTRY, PAGE];
+pub const WINDOW: &str = "nexus-host.exe";
 /// La ventana y lo que necesita, y este mismo programa, para poder quitarlo.
-const ALSO: [&str; 3] = [
-    "nexus-host.exe",
-    "WebView2Loader.dll",
-    "nexus-instalador.exe",
-];
+const ALSO: [&str; 3] = [WINDOW, "WebView2Loader.dll", "nexus-instalador.exe"];
 
 /// Lo que se espera a que Windows suelte un programa que acaba de terminar.
 const PATIENCE: Duration = Duration::from_secs(10);
