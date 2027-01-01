@@ -4,22 +4,47 @@
 //! Aqui solo queda lo que no depende de el: como es este equipo y que esta hecho.
 
 // La firma de un comando de Tauri la impone su macro.
-#![allow(clippy::missing_errors_doc)]
+#![allow(clippy::needless_pass_by_value, clippy::missing_errors_doc)]
 
 use nexus_core::protocol::control::SystemStatus;
 use nexus_core::{MonitorLayout, Permission};
 use serde::Serialize;
 
+use crate::Core;
 use crate::error::UiError;
 use crate::host::EngineStatus;
-use crate::panel::{Panel, PanelAnswer, PanelAsk};
+use crate::panel::{PanelAnswer, PanelAsk};
 
 type CmdResult<T> = Result<T, UiError>;
 
 /// Pide algo al nucleo.
 #[tauri::command]
-pub async fn panel(state: tauri::State<'_, Panel>, ask: PanelAsk) -> PanelAnswer {
+pub async fn panel(state: tauri::State<'_, Core>, ask: PanelAsk) -> PanelAnswer {
     state.answer(ask).await
+}
+
+/// Cierra esta ventana y la abre como administrador, que es quien puede dar acceso al
+/// equipo cuando el nucleo es un servicio. Windows se lo pregunta a la persona; si dice
+/// que no, esta se queda como esta.
+#[tauri::command]
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub fn reopen_as_admin(app: tauri::AppHandle) -> CmdResult<()> {
+    #[cfg(windows)]
+    {
+        std::env::current_exe()
+            .and_then(|program| nexus_service::open_as_admin(&program, crate::RELIEF))
+            .map_err(|error| UiError {
+                code: "not_granted".to_owned(),
+                message: format!("No se abrio como administrador: {error}"),
+            })?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err(UiError {
+        code: "not_granted".to_owned(),
+        message: "Solo existe en Windows.".to_owned(),
+    })
 }
 
 /// Devuelve el estado real del equipo.

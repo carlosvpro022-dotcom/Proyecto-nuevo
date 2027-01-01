@@ -2631,6 +2631,7 @@ dependencies = [
  "nexus-file-transfer",
  "nexus-input",
  "nexus-keyvault",
+ "nexus-local-channel",
  "nexus-power",
  "nexus-security",
  "nexus-transport",
@@ -2701,6 +2702,19 @@ dependencies = [
  "tracing",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "nexus-nucleo"
+version = "0.1.0"
+dependencies = [
+ "nexus-agent",
+ "nexus-host-core",
+ "nexus-local-channel",
+ "nexus-service",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -2820,7 +2834,9 @@ dependencies = [
  "nexus-host-core",
  "nexus-input",
  "nexus-keyvault",
+ "nexus-local-channel",
  "nexus-security",
+ "nexus-service",
  "nexus-signaling",
  "serde",
  "serde_json",

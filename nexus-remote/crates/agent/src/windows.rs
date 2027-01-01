@@ -17,8 +17,6 @@ const REST: Duration = Duration::from_secs(10);
 
 /// Lo que puede ocupar una noticia del Supervisor.
 const NEWS_BYTES: u32 = 1024;
-/// Cada cuanto se vuelve a probar una tuberia ocupada.
-const BUSY_RETRY: Duration = Duration::from_millis(200);
 
 fn lane_name(prefix: &str, lane: &str) -> String {
     format!("{prefix}.{lane}")
@@ -81,7 +79,7 @@ impl Door {
 ///
 /// Si no se puede seguir atendiendo en el canal del Supervisor.
 pub async fn follow_supervisor(attacher: &Attacher) -> ChannelResult<Infallible> {
-    let mut listener = supervisor_listener().await;
+    let mut listener = Listener::open_when_free(SUPERVISOR_PIPE, &[Sid::system()]).await;
     let supervisor = Expected::Service(SUPERVISOR_SERVICE.to_owned());
     let mut door = None;
     loop {
@@ -108,27 +106,6 @@ pub async fn follow_supervisor(attacher: &Attacher) -> ChannelResult<Infallible>
             };
         }
         tracing::warn!("el Supervisor se fue");
-    }
-}
-
-/// Abre la tuberia del Supervisor, insistiendo mientras este ocupada.
-///
-/// Al reiniciarse el nucleo lo esta un momento: el Supervisor aun no ha soltado la de
-/// antes. Si la tuviera otro programa no le serviria de nada, porque el Supervisor
-/// comprueba quien atiende; aqui solo se puede decir y seguir intentandolo.
-async fn supervisor_listener() -> Listener {
-    let mut told = false;
-    loop {
-        match Listener::open(SUPERVISOR_PIPE, &[Sid::system()]) {
-            Ok(listener) => return listener,
-            Err(error) => {
-                if !told {
-                    tracing::warn!(%error, "la tuberia del Supervisor esta ocupada; se insiste");
-                }
-                told = true;
-                tokio::time::sleep(BUSY_RETRY).await;
-            }
-        }
     }
 }
 

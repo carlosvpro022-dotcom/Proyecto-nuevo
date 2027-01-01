@@ -15,6 +15,7 @@ import {
   toHostError,
   type DeviceSummary,
   type FeatureStatus,
+  type HostError,
   type HostSummary,
   type EngineStatus,
   type MonitorInfo,
@@ -105,7 +106,7 @@ export function App() {
   const [view, setView] = useState<ViewId>("dashboard");
   const [data, setData] = useState<HostData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<HostError | null>(null);
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<SignalingProbe | null>(null);
   const [checking, setChecking] = useState(false);
@@ -216,7 +217,7 @@ export function App() {
         await action();
         await reload();
       } catch (error) {
-        setActionError(toHostError(error).message);
+        setActionError(toHostError(error));
       } finally {
         setBusy(false);
       }
@@ -380,7 +381,22 @@ export function App() {
 
       {actionError && (
         <div style={{ marginBottom: "var(--space-5)", maxWidth: 1100 }}>
-          <Notice tone="danger">{actionError}</Notice>
+          {actionError.code === "needs_admin" ? (
+            <Notice tone="warn">
+              <div>{actionError.message}</div>
+              <button
+                type="button"
+                className="btn btn--primary"
+                style={{ marginTop: "var(--space-3)" }}
+                disabled={busy}
+                onClick={() => void run(() => api.reopenAsAdmin())}
+              >
+                Abrir como administrador
+              </button>
+            </Notice>
+          ) : (
+            <Notice tone="danger">{actionError.message}</Notice>
+          )}
         </div>
       )}
 
@@ -452,7 +468,7 @@ export function App() {
         <Settings
           summary={data.summary}
           busy={busy}
-          error={actionError}
+          error={actionError?.message ?? null}
           probe={probe}
           exposure={exposure}
           folders={folders}
@@ -472,7 +488,7 @@ export function App() {
               .checkSignaling(token.length > 0 ? token : undefined)
               .then(setProbe)
               .catch((error: unknown) => {
-                setActionError(toHostError(error).message);
+                setActionError(toHostError(error));
               })
               .finally(() => setChecking(false));
           }}

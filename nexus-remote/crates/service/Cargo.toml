@@ -21,4 +21,10 @@ workspace = true
 [target."cfg(windows)".dependencies]
 tokio = { version = "1.54.1", features = ["sync"] }
 tracing = "0.1.44"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Services"] }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Services",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,10 +1,11 @@
-//! Hablar con el administrador de servicios de Windows.
+//! Hablar con el administrador de servicios de Windows, y pedir permiso a la persona.
 
 // La API de Windows es insegura para Rust. Cada bloque lleva su motivo.
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
 use std::io;
+use std::path::Path;
 use std::sync::OnceLock;
 
 use tokio::sync::watch;
@@ -12,14 +13,17 @@ use windows::Win32::Foundation::{
     ERROR_CALL_NOT_IMPLEMENTED, ERROR_SERVICE_SPECIFIC_ERROR, NO_ERROR,
 };
 use windows::Win32::System::Services::{
-    RegisterServiceCtrlHandlerExW, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN,
-    SERVICE_ACCEPT_STOP, SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE,
-    SERVICE_CONTROL_SHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_RUNNING, SERVICE_START_PENDING,
+    CloseServiceHandle, OpenSCManagerW, OpenServiceW, RegisterServiceCtrlHandlerExW,
+    SC_MANAGER_CONNECT, SERVICE_ACCEPT_SESSIONCHANGE, SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_SESSIONCHANGE, SERVICE_CONTROL_SHUTDOWN,
+    SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
     SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STOP_PENDING,
     SERVICE_STOPPED, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS, SetServiceStatus,
     StartServiceCtrlDispatcherW,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::{HSTRING, PWSTR, w};
 
 /// Lo que puede tardar en parar, segun se le dice a Windows.
 const STOP_HINT_MS: u32 = 15_000;
@@ -52,6 +56,45 @@ struct Service {
 /// Windows solo admite funciones sueltas, sin nada con ellas: el servicio tiene que estar
 /// en algun sitio conocido.
 static SERVICE: OnceLock<Service> = OnceLock::new();
+
+/// Si existe un servicio con este nombre, este en marcha o no.
+#[must_use]
+pub fn is_installed(name: &str) -> bool {
+    // SAFETY: los nombres viven durante las llamadas, y cada manejador se cierra una vez.
+    unsafe {
+        let Ok(manager) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else {
+            return false;
+        };
+        let service = OpenServiceW(manager, &HSTRING::from(name), SERVICE_QUERY_STATUS);
+        let _ = CloseServiceHandle(manager);
+        service.is_ok_and(|service| CloseServiceHandle(service).is_ok())
+    }
+}
+
+/// Abre `program` como administrador. Windows se lo pregunta a la persona.
+///
+/// # Errors
+///
+/// Si no se encuentra, o la persona dice que no.
+pub fn open_as_admin(program: &Path, args: &str) -> io::Result<()> {
+    // SAFETY: los textos viven durante la llamada. Lo que devuelve no es un manejador de
+    // verdad: por encima de 32 es que salio bien.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            &HSTRING::from(program),
+            &HSTRING::from(args),
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
 
 /// Con lo que se le cuenta a Windows como va.
 struct Status(SERVICE_STATUS_HANDLE);

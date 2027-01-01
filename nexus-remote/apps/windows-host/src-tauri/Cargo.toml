@@ -28,6 +28,10 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 
+[target."cfg(windows)".dependencies]
+nexus-local-channel = { version = "0.1.0", path = "../../../crates/local-channel" }
+nexus-service = { version = "0.1.0", path = "../../../crates/service" }
+
 [dev-dependencies]
 nexus-agent = { version = "0.1.0", path = "../../../crates/agent" }
 nexus-audio = { version = "0.1.0", path = "../../../crates/audio" }

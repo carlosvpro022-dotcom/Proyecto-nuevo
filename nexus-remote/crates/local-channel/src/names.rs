@@ -12,6 +12,11 @@ pub const AGENT_PIPES: &str = "NexusRemote.agente";
 /// La tuberia por la que el nucleo escucha al Supervisor.
 pub const SUPERVISOR_PIPE: &str = "NexusRemote.supervisor";
 
+/// Por donde la ventana de la persona habla con el nucleo.
+pub const PANEL_PIPE: &str = "NexusRemote.ventana";
+/// Lo mismo, para dar acceso: solo entra un administrador.
+pub const PANEL_ADMIN_PIPE: &str = "NexusRemote.ventana.administrar";
+
 /// Que agente hay ahora en la pantalla.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -58,6 +58,14 @@ where
         }
     }
 
+    /// Cambia el maximo de un mensaje: en algunos canales la respuesta ocupa mas que la
+    /// pregunta.
+    #[must_use]
+    pub const fn with_limit(mut self, limit: u32) -> Self {
+        self.limit = limit;
+        self
+    }
+
     /// Admite ademas, detras de cada mensaje, hasta `limit` bytes de datos.
     #[must_use]
     pub const fn with_data(mut self, limit: u32) -> Self {

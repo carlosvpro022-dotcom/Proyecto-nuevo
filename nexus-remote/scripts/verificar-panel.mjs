@@ -125,6 +125,11 @@ async function main() {
         if (command in responses) return Promise.resolve(responses[command]);
         if (command === "cancel_pairing") return Promise.resolve(true);
         if (command === "cut_session") return Promise.resolve(null);
+        if (command === "reopen_as_admin") return Promise.resolve(null);
+        // Como contesta el servicio a una ventana abierta sin mas.
+        if (command === "set_signaling_url") {
+          return Promise.reject({ code: "needs_admin", message: "Hace falta permiso." });
+        }
         if (command === "list_monitors") return Promise.resolve(responses.list_monitors ?? []);
         return Promise.reject({
           code: "no_implementado",
@@ -169,6 +174,21 @@ async function main() {
     }
   } catch (error) {
     failures.push(`cortar: ${error.message}`);
+  }
+
+  // Si falta permiso, se ofrece pedirlo.
+  try {
+    await page.getByRole("button", { name: "Configuracion", exact: false }).first().click();
+    await page.locator("#signaling-url").fill("wss://otra.midominio.com/v1/signaling");
+    await page.getByRole("button", { name: "Guardar" }).first().click();
+    await page.getByRole("button", { name: "Abrir como administrador" }).click();
+    const pedido = await page.evaluate(() =>
+      window.__llamadas.some((una) => una.command === "reopen_as_admin"),
+    );
+    if (pedido) console.log("  ok  abrir como administrador");
+    else failures.push("administrador: el boton no pide nada");
+  } catch (error) {
+    failures.push(`administrador: ${error.message}`);
   }
 
   await browser.close();

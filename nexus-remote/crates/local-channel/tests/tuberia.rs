@@ -142,18 +142,26 @@ impl SomeoneElse {
     const SID: &str = "S-1-5-11";
 
     fn enter() -> Self {
-        let mine = HSTRING::from(Sid::of_this_process().unwrap().as_str());
+        Self::without(&mine())
+    }
+
+    /// Como este proceso, pero con esas cuentas o grupos solo para prohibir. Es lo que le
+    /// hace Windows a un administrador que no abre el programa como tal.
+    fn without(what: &[Sid]) -> Self {
         let (mut token, mut without) = (HANDLE::default(), HANDLE::default());
-        let mut sid = PSID::default();
+        let mut off = Vec::new();
         // SAFETY: todo apunta a variables de esta funcion. Cambia solo este hilo, y lo
         // poco que no se libera dura lo que dura la prueba.
         unsafe {
             OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &raw mut token).unwrap();
-            ConvertStringSidToSidW(&mine, &raw mut sid).unwrap();
-            let off = [SID_AND_ATTRIBUTES {
-                Sid: sid,
-                Attributes: 0,
-            }];
+            for one in what {
+                let mut sid = PSID::default();
+                ConvertStringSidToSidW(&HSTRING::from(one.as_str()), &raw mut sid).unwrap();
+                off.push(SID_AND_ATTRIBUTES {
+                    Sid: sid,
+                    Attributes: 0,
+                });
+            }
             let flags = CREATE_RESTRICTED_TOKEN_FLAGS(0);
             CreateRestrictedToken(token, flags, Some(&off), None, None, &raw mut without).unwrap();
             ImpersonateLoggedOnUser(without).unwrap();
@@ -186,6 +194,26 @@ async fn another_account_enters_only_if_listed_and_can_never_serve() {
     assert!(enters.is_ok(), "{enters:?}");
     assert!(denied(&stays_out.unwrap_err()));
     assert_eq!(serves.unwrap_err().kind(), ErrorKind::PermissionDenied);
+}
+
+#[tokio::test]
+async fn an_administrator_enters_only_when_running_as_such() {
+    let name = name("administrar");
+    let _listener = Listener::open(&name, &[Sid::administrators()]).unwrap();
+
+    // Sin la propia cuenta, que al servir esta siempre admitida: el servicio y la ventana
+    // tienen cuentas distintas, y aqui son el mismo proceso.
+    let as_admin = {
+        let _other = SomeoneElse::enter();
+        connect(&name, &me(), Duration::ZERO).await
+    };
+    let as_usual = {
+        let [this] = mine();
+        let _other = SomeoneElse::without(&[this, Sid::administrators()]);
+        connect(&name, &me(), Duration::ZERO).await
+    };
+    assert!(as_admin.is_ok(), "{as_admin:?}");
+    assert!(denied(&as_usual.unwrap_err()));
 }
 
 #[tokio::test]

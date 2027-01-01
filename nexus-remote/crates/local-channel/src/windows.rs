@@ -37,6 +37,8 @@ use crate::error::{ChannelError, ChannelResult};
 /// Cada cuanto se vuelve a mirar si el otro extremo ya esta.
 const RETRY: Duration = Duration::from_millis(50);
 
+/// Cada cuanto se vuelve a probar un nombre ocupado.
+const BUSY_RETRY: Duration = Duration::from_millis(200);
 /// Bytes de sobra para cualquier SID con su cabecera.
 const SID_ROOM: usize = 256;
 
@@ -54,6 +56,26 @@ impl Sid {
     /// El propio sistema (`LocalSystem`).
     pub fn system() -> Self {
         Self("S-1-5-18".to_owned())
+    }
+
+    /// Los administradores. Windows solo lo da por bueno en un programa abierto **como
+    /// administrador**: no basta con que la persona lo sea.
+    pub fn administrators() -> Self {
+        Self("S-1-5-32-544".to_owned())
+    }
+
+    /// La persona a la que sirve este servicio: la de `--cuenta S-1-5-21-...`, que esta en
+    /// la orden con la que Windows lo arranca y solo cambia un administrador.
+    ///
+    /// # Errors
+    ///
+    /// Si falta, no tiene esa forma o hay algo mas.
+    pub fn of_the_owner() -> ChannelResult<Self> {
+        let mut args = std::env::args().skip(1);
+        match (args.next().as_deref(), args.next(), args.next()) {
+            (Some("--cuenta"), Some(sid), None) => Self::parse(&sid),
+            _ => Err(ChannelError::Name),
+        }
     }
 
     /// Una cuenta ya escrita como `S-1-...`.
@@ -204,6 +226,37 @@ impl Listener {
         })
     }
 
+    /// Como [`Self::open`], pero si no se puede, lo dice una vez e insiste.
+    ///
+    /// Al reiniciarse un servicio su tuberia esta ocupada un momento: el otro extremo aun
+    /// no ha soltado la de antes. Si la tuviera otro programa no le serviria de nada,
+    /// porque quien entra comprueba quien atiende.
+    pub async fn open_when_free(name: &str, allowed: &[Sid]) -> Self {
+        let mut told = false;
+        loop {
+            match Self::open(name, allowed) {
+                Ok(listener) => return listener,
+                Err(error) => {
+                    if !told {
+                        tracing::warn!(canal = name, %error, "no se puede abrir; se insiste");
+                    }
+                    told = true;
+                    tokio::time::sleep(BUSY_RETRY).await;
+                }
+            }
+        }
+    }
+
+    /// Espera a cualquiera de las cuentas admitidas al abrirlo. Windows ya no deja entrar
+    /// a las demas.
+    ///
+    /// # Errors
+    ///
+    /// Como [`Self::accept`].
+    pub async fn accept_allowed(&mut self) -> ChannelResult<NamedPipeServer> {
+        self.next_visit(None).await
+    }
+
     /// Espera a que llegue quien debe, y despide a cualquier otro.
     ///
     /// Lo que devuelve es de quien llama y dura lo que quiera. La tuberia del siguiente
@@ -214,6 +267,10 @@ impl Listener {
     /// Si no se puede preparar la del siguiente. Un extrano, o alguien que entra y se
     /// va, no es un error: se anota y se sigue.
     pub async fn accept(&mut self, expected: &Expected) -> ChannelResult<NamedPipeServer> {
+        self.next_visit(Some(expected)).await
+    }
+
+    async fn next_visit(&mut self, expected: Option<&Expected>) -> ChannelResult<NamedPipeServer> {
         loop {
             let arrived = self.pipe.connect().await;
             let next = create(&self.name, &self.access, false)?;
@@ -221,7 +278,7 @@ impl Listener {
             let checked = arrived
                 .map_err(ChannelError::from)
                 .and_then(|()| visitor(&pipe))
-                .and_then(|pid| expected.check(pid));
+                .and_then(|pid| expected.map_or(Ok(()), |expected| expected.check(pid)));
             match checked {
                 Ok(()) => return Ok(pipe),
                 Err(error) => {

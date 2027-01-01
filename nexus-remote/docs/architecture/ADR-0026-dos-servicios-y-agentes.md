@@ -1,8 +1,8 @@
 # ADR-0026 · Dos servicios y un agente en cada escritorio
 
-**Estado:** aceptada por el propietario el 31/12/2026. El núcleo ya está separado y
-el Supervisor existe; falta que el núcleo sea un servicio. **Nada está instalado en el PC
-del propietario** · Completa el
+**Estado:** aceptada por el propietario el 31/12/2026. El núcleo y el Supervisor
+existen como servicios; faltan el instalador y la migración. **Nada está instalado en el
+PC del propietario** · Completa el
 [ADR-0002](ADR-0002-rust-y-tauri.md)
 
 ## Contexto
@@ -40,12 +40,42 @@ Es el único con todos los privilegios, así que es el que menos hace (`crates/s
 - **No crea carpetas.** Escribe su registro solo si el instalador dejó la carpeta hecha y
   protegida: en `ProgramData` cualquiera puede crearla antes y desviar lo que escriba.
 
+## El núcleo y la ventana
+
+`crates/nucleo` es el mismo núcleo de la aplicación, arrancado por Windows. Su cuenta no
+ve los archivos de la persona ni tiene escritorio; guarda su identidad y sus dispositivos
+en una carpeta que solo lee él (y un administrador).
+
+Si el servicio está instalado, la ventana de siempre deja de atender por su cuenta y
+**le pregunta a él**. Si no lo está, funciona como hasta ahora. Nunca los dos a la vez.
+
+Lo que se puede pedir es una lista cerrada (`PanelAsk`), por dos puertas:
+
+| Puerta | Quién entra | Qué puede |
+| --- | --- | --- |
+| La de la persona | Su cuenta | Mirar, aceptar una sesión de un dispositivo ya autorizado, y **quitar**: revocar, cortar, parar |
+| La de administrar | Un programa abierto como administrador | Además, **dar**: emparejar, ampliar permisos, compartir carpetas, cambiar de servidor o de puerto |
+
+Lo decide Windows al abrir la puerta. Así, un programa cualquiera que corra con la cuenta
+de la persona no puede autorizar un teléfono sin que ella acepte el aviso de Windows. La
+ventana ofrece «Abrir como administrador» cuando hace falta. **Solo protege si los avisos
+de Windows (UAC) están activados**: el instalador tendrá que comprobarlo y decirlo.
+
+## Cómo se comprueba
+
 `scripts/verificar-servicios.ps1` lo instala de verdad en una máquina de GitHub y lo
-comprueba en cada cambio, con un servicio sin privilegios en el sitio del núcleo.
-El 1/1/2027, en Windows Server 2022 y 2025: ese servicio ve la pantalla real, mueve el
-ratón, copia, pega y descarga un archivo que con su cuenta no puede leer; y al matar al
-agente o reiniciar el núcleo, todo vuelve solo. **Sin comprobar:** cambiar de una persona
-a otra con dos sesiones abiertas, el sonido (esas máquinas no tienen) y Windows 10 u 11.
+comprueba en cada cambio. El 1/1/2027, en Windows Server 2022 y 2025:
+
+- Un servicio sin privilegios ve la pantalla real, mueve el ratón, copia, pega y descarga
+  un archivo que con su cuenta no puede leer. Al matar al agente o reiniciar el núcleo,
+  todo vuelve solo.
+- El núcleo de verdad contesta a la ventana, su clave queda cifrada, al reiniciar es el
+  mismo equipo con la misma configuración, y por la puerta de la persona no se puede dar
+  acceso.
+
+**Sin comprobar:** una sesión entera desde un teléfono con el núcleo como servicio,
+cambiar de una persona a otra con dos sesiones abiertas, el botón «Abrir como
+administrador» en un Windows, el sonido (esas máquinas no tienen) y Windows 10 u 11.
 
 ## Lo que se ha comprobado
 

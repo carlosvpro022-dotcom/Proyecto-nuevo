@@ -373,6 +373,11 @@ function mapPairing(raw: RawPairingView): PairingView {
 }
 
 export const api = {
+  /** Cierra esta ventana y la abre como administrador. */
+  async reopenAsAdmin(): Promise<void> {
+    return call<void>("reopen_as_admin");
+  },
+
   async hostSummary(): Promise<HostSummary> {
     return mapSummary(await ask<RawHostSummary>("host_summary"));
   },

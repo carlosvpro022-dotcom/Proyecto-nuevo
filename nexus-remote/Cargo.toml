@@ -8,6 +8,7 @@ members = [
     "crates/input",
     "crates/keyvault",
     "crates/local-channel",
+    "crates/nucleo",
     "crates/power",
     "crates/transport",
     "crates/video",

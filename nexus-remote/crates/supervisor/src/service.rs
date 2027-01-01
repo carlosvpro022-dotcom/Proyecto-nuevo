@@ -42,20 +42,8 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// La cuenta en cuyo escritorio se puede poner un agente: `--cuenta S-1-5-21-...`.
-///
-/// Esta en la orden con la que Windows arranca el servicio, que solo cambia un
-/// administrador.
-fn owner() -> Result<Sid, String> {
-    let mut args = std::env::args().skip(1);
-    match (args.next().as_deref(), args.next(), args.next()) {
-        (Some("--cuenta"), Some(sid), None) => Sid::parse(&sid).map_err(|e| e.to_string()),
-        _ => Err("falta --cuenta con la cuenta de la persona".to_owned()),
-    }
-}
-
 fn body(mut events: Events) -> Result<(), String> {
-    let owner = owner()?;
+    let owner = Sid::of_the_owner().map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

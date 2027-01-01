@@ -304,6 +304,47 @@ impl From<SharedFolder> for SharedRoot {
     }
 }
 
+impl PanelAsk {
+    /// Si da acceso a alguien, lo amplia o cambia por donde se entra. Mirar, quitar y
+    /// cortar no: eso tiene que poder hacerse siempre.
+    ///
+    /// Solo lo exige el servicio ([`crate::panel_link`]): en la aplicacion de siempre todo
+    /// corre ya con la cuenta de la persona, y no habria a quien pedirselo.
+    #[must_use]
+    pub const fn needs_admin(&self) -> bool {
+        // Sin `_`: quien anada una peticion tiene que decidirlo.
+        match self {
+            Self::OpenPairing { .. }
+            | Self::ApprovePairing { .. }
+            | Self::SetDeviceProfile { .. }
+            | Self::SetSignalingUrl { .. }
+            | Self::SetNetworkExposure { .. }
+            | Self::SetSharedFolders { .. } => true,
+            Self::HostSummary
+            | Self::ListDevices
+            | Self::CurrentPairing
+            | Self::CancelPairing
+            | Self::PendingRequests
+            | Self::RefusePairing
+            // Es aceptar por esta vez a un dispositivo ya autorizado.
+            | Self::AnswerSession { .. }
+            | Self::RevokeDevice { .. }
+            | Self::DeleteDevice { .. }
+            | Self::CheckSignaling { .. }
+            // Vuelve a atender a los ya autorizados, y a nadie mas.
+            | Self::StartHost { .. }
+            | Self::StopHost
+            | Self::SetAttendOnOpen { .. }
+            | Self::RuntimeStatus
+            | Self::CutSession { .. }
+            | Self::SessionHistory
+            | Self::RefusedAttempts
+            | Self::NetworkExposure
+            | Self::SharedFolders => false,
+        }
+    }
+}
+
 /// Si se comprueba aqui que una carpeta existe antes de compartirla.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Folders {

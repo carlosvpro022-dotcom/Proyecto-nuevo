@@ -14,4 +14,4 @@ pub mod log;
 pub mod windows;
 
 #[cfg(windows)]
-pub use windows::{Events, run};
+pub use windows::{Events, is_installed, open_as_admin, run};
