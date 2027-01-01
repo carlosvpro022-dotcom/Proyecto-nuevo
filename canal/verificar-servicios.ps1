@@ -127,8 +127,8 @@ try {
   & icacls.exe $datos /setowner "*$($yo.User.Value)" | Out-Null
   Instalador instalar
   Comprobar ($codigo -ne 0 -and $dicho -like '*no es nuestra*') 'no se fia de una carpeta que no hizo'
-  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor) -and -not (Test-Path $instalado)) 'y no deja nada a medias'
-  if (Test-Path $datos) { Remove-Item $datos -Recurse -Force }
+  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor) -and -not (Test-Path $instalado) -and (Test-Path $datos)) 'y no deja nada a medias ni toca la carpeta'
+  Remove-Item $datos -Recurse -Force
 
   Instalador instalar
   Comprobar ($codigo -eq 0) 'instala'
@@ -214,3 +214,4 @@ try {
 }
 if ($script:mal) { "Fallan $($script:mal) comprobaciones."; exit 1 }
 'Todo bien.'
+exit 0
