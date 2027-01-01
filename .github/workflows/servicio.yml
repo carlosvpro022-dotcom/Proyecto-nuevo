@@ -4,34 +4,15 @@ on:
     branches: [claude/sonda-windows]
 permissions:
   contents: read
-env:
-  RUSTFLAGS: "-D warnings"
 jobs:
   sonda:
-    runs-on: windows-2022
-    timeout-minutes: 55
-    defaults:
-      run:
-        shell: powershell
-        working-directory: producto/nexus-remote
+    strategy:
+      fail-fast: false
+      matrix:
+        s: [windows-2025, windows-2022, windows-11-arm]
+    runs-on: ${{ matrix.s }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: { ref: feat/nexus-remote, path: producto }
-      - run: ..\..\canal\mirar.ps1 'al empezar'
-      - run: npm ci; npx vite build
-        working-directory: producto/nexus-remote/apps/windows-host
-      - run: cargo build -p nexus-windows-host
-      - run: ..\..\canal\mirar.ps1 'tras compilar el host'
-      - run: cargo test --workspace --no-fail-fast
-      - run: ..\..\canal\mirar.ps1 'tras las pruebas'
-        if: always()
-      - if: always()
-        run: |
-          cargo build -p nexus-agent -p nexus-supervisor -p nexus-nucleo -p nexus-installer -p nexus-entrada --bins
-          cargo build -p nexus-agent -p nexus-nucleo -p nexus-installer --examples
-          Copy-Item target/debug/examples/nucleo_de_pruebas.exe, target/debug/examples/pedir.exe, target/debug/examples/casa_usada.exe, target/debug/examples/tailscale_de_mentira.exe target/debug
-          ..\..\canal\mirar.ps1 'antes de los servicios'
-          ./scripts/verificar-servicios.ps1 -Programas target/debug
-      - run: ..\..\canal\mirar.ps1 'al acabar'
-        if: always()
+      - shell: powershell
+        run: ./canal/mando.ps1
