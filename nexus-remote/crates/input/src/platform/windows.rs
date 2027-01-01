@@ -130,6 +130,7 @@ impl WindowsInjector {
         // alineados, y `size` es el tamano real de la estructura que exige la
         // API. `SendInput` solo lee del slice durante la llamada.
         let sent = unsafe { SendInput(inputs, size) };
+        let why = std::io::Error::last_os_error();
 
         let expected = u32::try_from(inputs.len()).unwrap_or(u32::MAX);
         if sent == expected {
@@ -139,7 +140,7 @@ impl WindowsInjector {
             // aceptó. Suele significar que otra ventana con mas privilegios
             // tiene el foco, o que lo bloqueo un filtro de entrada.
             Err(InputError::SystemRejected(format!(
-                "SendInput acepto {sent} de {expected} eventos; \
+                "SendInput acepto {sent} de {expected} eventos ({why}); \
                  lo habitual es que la ventana activa tenga mas privilegios"
             )))
         }
