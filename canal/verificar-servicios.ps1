@@ -11,6 +11,9 @@ $destino = Join-Path $env:ProgramFiles 'NexusRemotePrueba'
 $datos = Join-Path $env:ProgramData 'NexusRemote'
 $instalado = Join-Path $env:ProgramFiles 'NexusRemote'
 $paquete = (Resolve-Path $Programas).Path
+$tailscale = Join-Path $env:ProgramFiles 'Tailscale'
+$entrada = 'NexusRemoteEntrada'
+$inicio = Join-Path ([Environment]::GetFolderPath('Startup')) 'NEXUS REMOTE servidor.lnk'
 $compartida = 'C:\Users\Public\nexus-prueba'
 $script:mal = 0
 
@@ -40,6 +43,10 @@ function Instalador([string]$que, [string]$desde = $paquete) {
   $script:dicho = (Get-Content "$destino\salida.txt", "$destino\error.txt" -Encoding UTF8) -join "`n"
   $script:dicho -split "`n" | ForEach-Object { "       | $_" }
   $script:codigo = $p.ExitCode
+}
+function Entrar([string]$ruta, [hashtable]$con = @{}) {
+  try { (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:8443$ruta" -Headers $con -TimeoutSec 5).StatusCode }
+  catch { if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 } }
 }
 function Hay([string]$servicio) { [bool](Get-Service $servicio -ErrorAction SilentlyContinue) }
 function Agentes { @(Get-Process nexus-agente -ErrorAction SilentlyContinue) }
@@ -122,6 +129,19 @@ try {
   'Instalar en un PC que ya se usaba'
   $casa = @(& "$destino\casa_usada.exe" sembrar)
   Comprobar ($casa.Count -eq 3) 'hay un equipo con dos dispositivos'
+  # Tailscale, de mentira: aqui no lo hay. Y el servidor de antes, que se abria solo.
+  New-Item -ItemType Directory -Force $tailscale, "$paquete\web" | Out-Null
+  Copy-Item (Join-Path $Programas 'tailscale_de_mentira.exe') "$tailscale\tailscale.exe"
+  Set-Content "$paquete\web\index.html" '<!doctype html><title>la pagina</title>' -Encoding ascii
+  Set-Content $inicio 'acceso directo' -Encoding ascii
+  New-Item "$tailscale\funnel" -ItemType File | Out-Null
+  Instalador instalar
+  Comprobar ($codigo -ne 0 -and $dicho -like '*Funnel*' -and -not (Hay $nucleo)) 'con Funnel abierto no instala'
+  Remove-Item "$tailscale\funnel"
+  $ocupa = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 8443); $ocupa.Start()
+  Instalador instalar
+  Comprobar ($codigo -ne 0 -and $dicho -like '*ya hay un servidor*' -and -not (Hay $nucleo)) 'ni con el servidor de antes en marcha'
+  $ocupa.Stop()
   # Una carpeta que otro preparo antes en ProgramData: no se usa, y no queda nada a medias.
   New-Item -ItemType Directory $datos | Out-Null
   & icacls.exe $datos /setowner "*$($yo.User.Value)" | Out-Null
@@ -150,6 +170,26 @@ try {
   Stop-Process -Id $pid1 -Force
   Comprobar (Esperar { $p = (Get-CimInstance Win32_Service -Filter "Name='$nucleo'").ProcessId; $p -and $p -ne $pid1 }) 'si el nucleo se cae, Windows lo levanta'
   Comprobar (Esperar { (Pedir host_summary) -like '{*' }) 'y vuelve a contestar'
+
+  'La entrada'
+  Comprobar (Esperar { (Entrar '/health') -eq 200 }) 'atiende en este equipo'
+  Comprobar ((Entrar '/') -eq 200) 'y da la pagina'
+  Comprobar ((Entrar '/' @{ 'X-Forwarded-For' = '100.64.0.2'; 'Tailscale-User-Login' = 'persona@example.com' }) -eq 200) 'a un dispositivo de la red privada tambien'
+  Comprobar ((Entrar '/' @{ 'X-Forwarded-For' = '203.0.113.9' }) -eq 403) 'a uno de Internet, no'
+  Comprobar ((Entrar '/' @{ 'X-Forwarded-For' = '203.0.113.9'; 'Tailscale-Funnel-Request' = '?1' }) -eq 403) 'ni por Funnel'
+  $escucha = @((Get-NetTCPConnection -LocalPort 8443 -State Listen).LocalAddress)
+  Comprobar ($escucha.Count -eq 1 -and $escucha[0] -eq '127.0.0.1') 'solo escucha en este equipo'
+  $s = Get-CimInstance Win32_Service -Filter "Name='$entrada'"
+  Comprobar ($s.StartName -eq "NT SERVICE\$entrada" -and $s.StartMode -eq 'Auto') 'tiene su propia cuenta'
+  Comprobar ("$(& sc.exe qprivs $entrada)" -notmatch 'Se(?!ChangeNotify)\w+Privilege') 'sin privilegios'
+  $de = (Get-Acl "$datos\nucleo").Access.IdentityReference.Value
+  Comprobar (-not ($de -match $entrada)) 'y no puede leer lo del nucleo'
+  Comprobar ((Get-Content "$tailscale\pedido.txt") -contains 'serve --bg 8443') 'se comparte por Tailscale'
+  Comprobar (-not (Test-Path $inicio)) 'el servidor de antes ya no se abre solo'
+  Comprobar ($antes.signaling_url -eq 'ws://127.0.0.1:8443/v1/signaling') 'el nucleo sabe llegar a ella'
+  Comprobar ((Pedir start_host "{'enrollmentToken':null}") -like '{*') 'se le dice que atienda'
+  Comprobar (Esperar { (Pedir runtime_status | ConvertFrom-Json).available }) 'y la entrada lo reconoce sin testigo'
+  Pedir stop_host | Out-Null
 
   'Lo que puede pedir la ventana'
   $servidor = "{'url':'wss://nexus.invalid/v1/signaling'}"
@@ -185,7 +225,7 @@ try {
   Comprobar ($nuevo.active_devices -eq 1) 'el dispositivo quitado no vuelve'
   $roto = "$destino\roto"
   New-Item -ItemType Directory $roto | Out-Null
-  Copy-Item "$paquete\*.exe" $roto
+  Copy-Item "$paquete\*.exe", "$paquete\web" $roto -Recurse
   Copy-Item "$env:SystemRoot\System32\whoami.exe" "$roto\nexus-nucleo.exe"
   Instalador instalar $roto
   Comprobar ($codigo -ne 0 -and $dicho -like '*Todo queda como estaba*') 'si la version nueva no va, lo dice'
@@ -194,10 +234,11 @@ try {
   Comprobar (-not (Get-ChildItem $instalado | Where-Object { $_.Name -match 'nuevo|anterior' })) 'sin restos'
 
   'Quitar'
-  $registroDelNucleo = Registro 'nucleo'
+  $registroDelNucleo = Registro 'nucleo'; $registroDeLaEntrada = Registro 'entrada'
   Instalador quitar $instalado
   Comprobar ($codigo -eq 0) 'se quita, desde donde se instalo'
-  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor)) 'sin servicios'
+  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor) -and -not (Hay $entrada)) 'sin servicios'
+  Comprobar (Test-Path $inicio) 'el servidor de antes vuelve a abrirse solo'
   Comprobar ((Agentes).Count -eq 0 -and -not (Test-Path $instalado) -and -not (Test-Path $datos)) 'sin procesos ni carpetas'
   Comprobar (-not (Get-NetFirewallRule -DisplayName 'NEXUS REMOTE - servicio' -ErrorAction SilentlyContinue)) 'sin regla en el cortafuegos'
   $vuelta = @(& "$destino\casa_usada.exe" ver)
@@ -206,8 +247,9 @@ try {
 } finally {
   '--- supervisor'; Registro 'supervisor'
   '--- nucleo'; if ($registroDelNucleo) { $registroDelNucleo } else { Registro 'nucleo' }
+  '--- entrada'; if ($registroDeLaEntrada) { $registroDeLaEntrada } else { Registro 'entrada' }
   '--- agente'; Get-Content "$env:LOCALAPPDATA\NexusRemote\agente.log" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 30
-  foreach ($s in $supervisor, $nucleo) {
+  foreach ($s in $supervisor, $nucleo, $entrada) {
     Stop-Service $s -Force -ErrorAction SilentlyContinue
     & sc.exe delete $s | Out-Null
   }
