@@ -54,9 +54,28 @@ fn vigem() -> R {
     if std::env::args().nth(2).is_none() { b.unplug(n)?; println!("desenchufado"); }
     Ok(())
 }
+fn mira() -> Option<(u16,i16)> { let mut s = XINPUT_STATE::default(); (unsafe { XInputGetState(0, &mut s) } == 0).then_some((s.Gamepad.wButtons.0, s.Gamepad.sThumbLX)) }
+fn hasta(ms: u64, f: impl Fn() -> bool) -> Option<u128> { let t = Instant::now(); while t.elapsed() < Duration::from_millis(ms) { if f() { return Some(t.elapsed().as_millis()); } std::thread::sleep(Duration::from_millis(2)); } None }
+fn repetir(veces: usize, pausa: u64) -> R {
+    for v in 0..veces {
+        let t = Instant::now();
+        let i = InputInjector::TryCreate()?; i.InitializeGamepadInjection()?;
+        let abre = t.elapsed().as_millis();
+        let aparece = hasta(3000, || mira().is_some());
+        let pon = |si: bool| -> windows::core::Result<()> { let m = InjectedInputGamepadInfo::new()?; if si { m.SetButtons(GamepadButtons::A)?; m.SetLeftThumbstickX(0.5)?; } i.InjectGamepadInput(&m) };
+        let mut vio = vec![];
+        for _ in 0..3 { pon(true)?; vio.push(hasta(400, || mira().is_some_and(|m| m.0 == 0x1000))); pon(false)?; hasta(400, || mira().is_some_and(|m| m.0 == 0)); }
+        let wgi = { pon(true)?; let r = hasta(400, || Gamepad::Gamepads().is_ok_and(|g| g.into_iter().any(|g| g.GetCurrentReading().is_ok_and(|r| r.Buttons.0 == 4)))); pon(false)?; r };
+        let tarde = if vio.iter().all(Option::is_none) { std::thread::sleep(Duration::from_secs(2)); pon(true)?; let r = hasta(1000, || mira().is_some_and(|m| m.0 == 0x1000)); Some(r) } else { None };
+        i.UninitializeGamepadInjection()?;
+        println!("VEZ {v}: abre {abre} aparece {aparece:?} vio {vio:?} wgi {wgi:?} tarde {tarde:?} se va {:?}", hasta(3000, || mira().is_none()));
+        std::thread::sleep(Duration::from_millis(pausa));
+    }
+    Ok(())
+}
 fn main() {
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     std::panic::set_hook(Box::new(|i| println!("PANICO {i}"))); println!("arranca"); let que = std::env::args().nth(1).unwrap_or_default();
-    let r = match que.as_str() { "leer" => { leer(14); Ok(()) } "windows" => windows_solo(), _ => vigem() };
+    let r = match que.as_str() { "leer" => { leer(14); Ok(()) } "windows" => windows_solo(), "repetir" => repetir(std::env::args().nth(2).unwrap().parse().unwrap(), std::env::args().nth(3).unwrap().parse().unwrap()), _ => vigem() };
     if let Err(e) = r { println!("NO {que}: {e:?}"); }
 }
