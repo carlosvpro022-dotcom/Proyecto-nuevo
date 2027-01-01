@@ -10,10 +10,16 @@ use zeroize::Zeroizing;
 
 use crate::error::{ChannelError, ChannelResult};
 
-/// Bytes que ocupa el tamano delante de cada mensaje.
-const HEADER: usize = 4;
+/// Lo que va delante: cuanto ocupa el mensaje y cuanto sus datos, en 4 bytes cada uno.
+const HEADER: usize = 8;
+
+/// Un mensaje y los datos que traia, vacios si no traia.
+pub type Received<In> = (In, Zeroizing<Vec<u8>>);
 
 /// Un extremo del canal: recibe `In` y envia `Out`, y nada mas.
+///
+/// Un mensaje puede llevar detras datos en bruto —un fotograma, un trozo de archivo—
+/// si el canal los admite ([`Self::with_data`]). Por omision no.
 ///
 /// `In` debe ser una enumeracion cerrada con `#[serde(deny_unknown_fields)]`: lo que
 /// no encaja se rechaza y el canal deja de servir, porque ninguna de nuestras piezas
@@ -21,9 +27,11 @@ const HEADER: usize = 4;
 pub struct Channel<S, In, Out> {
     stream: S,
     limit: u32,
+    data_limit: u32,
     header: [u8; HEADER],
-    /// El mensaje que se esta leyendo, ya del tamano anunciado.
-    body: Option<Zeroizing<Vec<u8>>>,
+    /// El mensaje que se esta leyendo con sus datos, ya del tamano anunciado, y donde
+    /// empiezan estos.
+    body: Option<(Zeroizing<Vec<u8>>, usize)>,
     /// Cuanto se ha leido de la cabecera o del mensaje.
     filled: usize,
     broken: bool,
@@ -41,6 +49,7 @@ where
         Self {
             stream,
             limit,
+            data_limit: 0,
             header: [0; HEADER],
             body: None,
             filled: 0,
@@ -49,7 +58,25 @@ where
         }
     }
 
+    /// Admite ademas, detras de cada mensaje, hasta `limit` bytes de datos.
+    #[must_use]
+    pub const fn with_data(mut self, limit: u32) -> Self {
+        self.data_limit = limit;
+        self
+    }
+
     /// El siguiente mensaje, o `None` si el otro extremo cerro.
+    ///
+    /// Es [`Self::recv_with`] para los canales que no llevan datos.
+    ///
+    /// # Errors
+    ///
+    /// Los mismos.
+    pub async fn recv(&mut self) -> ChannelResult<Option<In>> {
+        Ok(self.recv_with().await?.map(|(message, _)| message))
+    }
+
+    /// El siguiente mensaje con sus datos, o `None` si el otro extremo cerro.
     ///
     /// Se puede abandonar a medias (en un `select!`) sin perder nada: la llamada
     /// siguiente continua donde quedo.
@@ -58,7 +85,7 @@ where
     ///
     /// Si el mensaje no cabe, no esta en la lista o llega cortado. Despues de
     /// cualquiera de ellos el canal ya no sirve.
-    pub async fn recv(&mut self) -> ChannelResult<Option<In>> {
+    pub async fn recv_with(&mut self) -> ChannelResult<Option<Received<In>>> {
         if self.broken {
             return Err(ChannelError::Broken);
         }
@@ -67,7 +94,7 @@ where
         result
     }
 
-    async fn read_message(&mut self) -> ChannelResult<Option<In>> {
+    async fn read_message(&mut self) -> ChannelResult<Option<Received<In>>> {
         if self.body.is_none() {
             while self.filled < HEADER {
                 let n = read_some(&mut self.stream, &mut self.header[self.filled..]).await?;
@@ -76,22 +103,28 @@ where
                 }
                 self.advance(n)?;
             }
-            // El tamano se mira antes de reservar memoria.
-            let size = u32::from_le_bytes(self.header);
-            check_size(u64::from(size), self.limit)?;
-            self.body = Some(Zeroizing::new(vec![0; size as usize]));
+            // Los tamanos se miran antes de reservar memoria.
+            let both = u64::from_le_bytes(self.header);
+            let (size, data) = (both as u32, (both >> 32) as u32);
+            check_size(u64::from(size), 1, self.limit)?;
+            check_size(u64::from(data), 0, self.data_limit)?;
+            let whole = size as usize + data as usize;
+            self.body = Some((Zeroizing::new(vec![0; whole]), size as usize));
             self.filled = 0;
         }
-        while let Some(body) = self.body.as_mut().filter(|b| self.filled < b.len()) {
+        while let Some((body, _)) = self.body.as_mut().filter(|(b, _)| self.filled < b.len()) {
             let n = read_some(&mut self.stream, &mut body[self.filled..]).await?;
             self.advance(n)?;
         }
         self.filled = 0;
-        let body = self.body.take().unwrap_or_default();
+        let (mut body, data_at) = self.body.take().unwrap_or_default();
         // El motivo de serde cita el contenido, y por aqui pasan contrasenas.
-        serde_json::from_slice(&body)
-            .map(Some)
-            .map_err(|_| ChannelError::Unknown)
+        let message =
+            serde_json::from_slice(&body[..data_at]).map_err(|_| ChannelError::Unknown)?;
+        body.copy_within(data_at.., 0);
+        let data = body.len() - data_at;
+        body.truncate(data);
+        Ok(Some((message, body)))
     }
 
     const fn advance(&mut self, n: usize) -> ChannelResult<()> {
@@ -102,7 +135,16 @@ where
         Ok(())
     }
 
-    /// Envia un mensaje entero.
+    /// Envia un mensaje entero, sin datos.
+    ///
+    /// # Errors
+    ///
+    /// Los mismos que [`Self::send_with`].
+    pub async fn send(&mut self, message: &Out) -> ChannelResult<()> {
+        self.send_with(message, &[]).await
+    }
+
+    /// Envia un mensaje entero con sus datos detras.
     ///
     /// Al contrario que [`Self::recv`], no se debe abandonar a medias: si se hace,
     /// el canal queda inservible en lugar de enviar basura.
@@ -111,13 +153,15 @@ where
     ///
     /// Si el mensaje pasa del maximo, que no estropea el canal, o si falla la
     /// escritura.
-    pub async fn send(&mut self, message: &Out) -> ChannelResult<()> {
+    pub async fn send_with(&mut self, message: &Out, data: &[u8]) -> ChannelResult<()> {
         if self.broken {
             return Err(ChannelError::Broken);
         }
-        let frame = encode(message, self.limit)?;
+        check_size(data.len() as u64, 0, self.data_limit)?;
+        let frame = encode(message, self.limit, data.len() as u32)?;
         self.broken = true;
         self.stream.write_all(&frame).await?;
+        self.stream.write_all(data).await?;
         self.stream.flush().await?;
         self.broken = false;
         Ok(())
@@ -132,25 +176,26 @@ async fn read_some<S: AsyncRead + Unpin>(stream: &mut S, into: &mut [u8]) -> io:
     }
 }
 
-const fn check_size(size: u64, limit: u32) -> ChannelResult<()> {
-    if size == 0 || size > limit as u64 {
+const fn check_size(size: u64, least: u64, limit: u32) -> ChannelResult<()> {
+    if size < least || size > limit as u64 {
         return Err(ChannelError::Size { size, limit });
     }
     Ok(())
 }
 
-/// El mensaje con su tamano delante.
+/// El mensaje con la cabecera delante. Los datos se escriben aparte, sin copiarlos.
 ///
 /// Se mide antes de escribirlo: asi la memoria se reserva una vez y no quedan copias
 /// sin borrar de un bufer que fue creciendo.
-fn encode<T: Serialize>(message: &T, limit: u32) -> ChannelResult<Zeroizing<Vec<u8>>> {
+fn encode<T: Serialize>(message: &T, limit: u32, data: u32) -> ChannelResult<Zeroizing<Vec<u8>>> {
     let mut count = Count(0);
     serde_json::to_writer(&mut count, message).map_err(|_| ChannelError::Unknown)?;
-    check_size(count.0, limit)?;
+    check_size(count.0, 1, limit)?;
     let size = count.0 as u32;
 
     let mut frame = Zeroizing::new(Vec::with_capacity(HEADER + size as usize));
     frame.extend_from_slice(&size.to_le_bytes());
+    frame.extend_from_slice(&data.to_le_bytes());
     serde_json::to_writer(&mut *frame, message).map_err(|_| ChannelError::Unknown)?;
     Ok(frame)
 }
@@ -192,6 +237,7 @@ mod tests {
 
     fn framed(body: &[u8]) -> Vec<u8> {
         let mut bytes = (body.len() as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&[0; 4]);
         bytes.extend_from_slice(body);
         bytes
     }
@@ -240,9 +286,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_size_out_of_range_is_refused_before_reading_the_message() {
-        for size in [0, LIMIT + 1, u32::MAX] {
+        for (size, data) in [(0, 0), (LIMIT + 1, 0), (u32::MAX, 0), (1, 1), (1, u32::MAX)] {
             let (mut channel, mut far) = pair();
             far.write_all(&size.to_le_bytes()).await.unwrap();
+            far.write_all(&data.to_le_bytes()).await.unwrap();
             assert!(matches!(
                 channel.recv().await,
                 Err(ChannelError::Size { .. })
@@ -261,6 +308,7 @@ mod tests {
                 text: String::new(),
             },
             LIMIT,
+            0,
         )
         .unwrap()
         .len()
@@ -277,6 +325,27 @@ mod tests {
         ));
         a.send(&fits).await.unwrap();
         assert_eq!(b.recv().await.unwrap(), Some(fits));
+    }
+
+    #[tokio::test]
+    async fn data_travels_behind_its_message_and_only_if_allowed() {
+        let (near, far) = duplex(16);
+        let mut a = Channel::<_, Order, Order>::new(near, LIMIT).with_data(1_000);
+        let mut b = Channel::<_, Order, Order>::new(far, LIMIT).with_data(1_000);
+        let data: Vec<u8> = (0..1_000).map(|n| n as u8).collect();
+        let sending = tokio::spawn({
+            let data = data.clone();
+            async move {
+                assert!(a.send_with(&Order::Ping, &[0; 1_001]).await.is_err());
+                a.send_with(&Order::Ping, &data).await.unwrap();
+                a.send(&Order::Ping).await.unwrap();
+            }
+        });
+        let (order, received) = b.recv_with().await.unwrap().unwrap();
+        assert_eq!((order, &*received), (Order::Ping, &data));
+        let (order, received) = b.recv_with().await.unwrap().unwrap();
+        assert_eq!((order, received.len()), (Order::Ping, 0));
+        sending.await.unwrap();
     }
 
     #[tokio::test]
