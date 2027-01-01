@@ -1,0 +1,18 @@
+[package]
+name = "sonda-canal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+nexus-local-channel = { path = "/home/user/Proyecto-nuevo/nexus-remote/crates/local-channel" }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["rt", "time", "net"] }
+[dependencies.windows]
+version = "=0.62.2"
+features = ["Win32_Foundation","Win32_Security","Win32_System_Services","Win32_System_Threading","Win32_System_RemoteDesktop","Win32_System_Environment"]
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+panic = "abort"
