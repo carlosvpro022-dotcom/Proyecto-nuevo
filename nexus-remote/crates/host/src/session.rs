@@ -22,12 +22,11 @@ use nexus_core::{
     CoreError, Permission, PermissionSet, QualityPreset, QualityProfile, RequestId, Timestamp,
 };
 use nexus_file_transfer::AccessPolicy;
-use nexus_file_transfer::error::FileError;
 use nexus_input::{InputInjector, resolve};
 use nexus_power::{PowerControl, PowerError, default_power};
 
 use crate::error::{HostError, HostResult};
-use crate::files::{Download, FileService, TransferReport, deny_code, deny_message};
+use crate::files::{Download, FileRefusal, FileService, Files, TransferReport};
 
 /// Lo que el host devuelve por el canal de control.
 ///
@@ -67,7 +66,9 @@ pub struct SessionHandler {
     current_request: RequestId,
     /// La orden de raton o teclado mas nueva que se ha atendido, si hay alguna.
     last_input: Option<RequestId>,
-    files: FileService,
+    files: Box<dyn Files>,
+    /// Las carpetas en vigor, para saber si cambian.
+    shared: AccessPolicy,
     /// Descargas aceptadas que todavia no se han puesto en marcha.
     ///
     /// Esta aqui, y no se envia desde `handle`, porque enviar un archivo tarda
@@ -125,7 +126,8 @@ impl SessionHandler {
             // Sin carpetas declaradas no se comparte nada. Es el valor por
             // omision a proposito: el acceso al disco se concede, no se hereda
             // de tener permiso de archivos.
-            files: FileService::new(AccessPolicy::empty()),
+            files: Box::new(FileService::new(AccessPolicy::empty())),
+            shared: AccessPolicy::empty(),
             pending_downloads: Vec::new(),
             sound: false,
             sound_requests: 0,
@@ -160,8 +162,16 @@ impl SessionHandler {
     /// rechaza todas las rutas. Son dos concesiones separadas a proposito, una
     /// del dispositivo y otra del disco.
     #[must_use]
-    pub fn with_shared_folders(mut self, policy: AccessPolicy) -> Self {
-        self.files = FileService::new(policy);
+    pub fn with_shared_folders(self, policy: AccessPolicy) -> Self {
+        self.with_files(Box::new(FileService::new(AccessPolicy::empty())), policy)
+    }
+
+    /// Lo mismo, con los archivos en manos de otro. Ver [`Files`].
+    #[must_use]
+    pub fn with_files(mut self, mut files: Box<dyn Files>, policy: AccessPolicy) -> Self {
+        files.set_policy(policy.clone());
+        self.files = files;
+        self.shared = policy;
         self
     }
 
@@ -171,10 +181,11 @@ impl SessionHandler {
     ///
     /// [`HostError::Protocol`] si un aviso no se puede codificar.
     pub fn set_shared_folders(&mut self, policy: AccessPolicy) -> HostResult<Vec<String>> {
-        if *self.files.policy() == policy {
+        if self.shared == policy {
             return Ok(Vec::new());
         }
-        let cortadas = self.files.set_policy(policy, Timestamp::now());
+        let cortadas = self.files.set_policy(policy.clone());
+        self.shared = policy;
         cortadas.into_iter().map(Self::event).collect()
     }
 
@@ -190,7 +201,7 @@ impl SessionHandler {
     /// Indica si el host comparte alguna carpeta en esta sesion.
     #[must_use]
     pub fn shares_no_folders(&self) -> bool {
-        self.files.shares_nothing()
+        self.shared.is_empty()
     }
 
     /// Transferencias de archivos activas.
@@ -396,28 +407,26 @@ impl SessionHandler {
                 self.answer_file(hecho)
             }
             ControlRequest::DownloadStart { path } => {
-                let hecho = self.files.start_download(&path, Timestamp::now()).map(
-                    |(response, download)| {
+                let hecho = self
+                    .files
+                    .start_download(&path)
+                    .map(|(response, download)| {
                         // No se envia nada aqui: la descarga sale en su propia
                         // tarea para no dejar el raton esperando detras.
                         self.pending_downloads.push(download);
                         Respuesta::Control(response)
-                    },
-                );
+                    });
                 self.answer_file(hecho)
             }
             ControlRequest::UploadStart { path, size_bytes } => {
                 let hecho = self
                     .files
-                    .start_upload(&path, size_bytes, Timestamp::now())
+                    .start_upload(&path, size_bytes)
                     .map(Respuesta::Control);
                 self.answer_file(hecho)
             }
             ControlRequest::TransferCancel { transfer_id } => {
-                let hecho = self
-                    .files
-                    .cancel(transfer_id, Timestamp::now())
-                    .map(Respuesta::Evento);
+                let hecho = self.files.cancel(transfer_id).map(Respuesta::Evento);
                 self.answer_file(hecho)
             }
             ControlRequest::Power { action } => self.run_power(action),
@@ -477,18 +486,17 @@ impl SessionHandler {
     ///
     /// El permiso ya se comprobo al abrir la transferencia: un marco solo puede
     /// alimentar una subida que este manejador acepto, y
-    /// [`FileService::on_frame`](crate::files::FileService::on_frame) rechaza
+    /// [`Files::on_frame`] rechaza
     /// cualquier identificador que no sea uno de los suyos.
     ///
     /// # Errors
     ///
     /// [`HostError::Protocol`] solo si la respuesta no se puede codificar.
     pub fn handle_file_frame(&mut self, raw: &[u8]) -> HostResult<Option<String>> {
-        match self.files.on_frame(raw, Timestamp::now()) {
+        match self.files.on_frame(raw) {
             Ok(Some(event)) => Self::event(event).map(Some),
             Ok(None) => Ok(None),
-            Err(error) => {
-                tracing::warn!(%error, "se rechazo un marco del canal de archivos");
+            Err(refusal) => {
                 self.refused = self.refused.saturating_add(1);
                 // Un evento y no una respuesta: esto no contesta a ninguna
                 // peticion del canal de control, asi que no hay identificador
@@ -498,8 +506,8 @@ impl SessionHandler {
                     transfer_id: nexus_file_transfer::Frame::parse(raw)
                         .ok()
                         .map(|f| f.transfer_id()),
-                    code: deny_code(&error).to_owned(),
-                    message: deny_message(&error),
+                    code: refusal.code,
+                    message: refusal.message,
                 })
                 .map(Some)
             }
@@ -515,7 +523,7 @@ impl SessionHandler {
         &mut self,
         report: &TransferReport,
     ) -> HostResult<Option<String>> {
-        match self.files.on_report(report, Timestamp::now()) {
+        match self.files.on_report(report) {
             Some(event) => Self::event(event).map(Some),
             None => Ok(None),
         }
@@ -534,7 +542,6 @@ impl SessionHandler {
         let antes = std::mem::replace(&mut self.permissions, permissions);
         let ahora = &self.permissions;
         let perdido = |p: Permission| antes.has(p) && !ahora.has(p);
-        let now = Timestamp::now();
 
         let entrada = perdido(Permission::ControlPointer) || perdido(Permission::ControlKeyboard);
         let leer = perdido(Permission::FileRead);
@@ -547,10 +554,10 @@ impl SessionHandler {
         let mut avisos = Vec::new();
         if leer {
             self.pending_downloads.clear();
-            avisos.extend(self.files.cancel_downloads(now));
+            avisos.extend(self.files.cancel_downloads());
         }
         if escribir {
-            avisos.extend(self.files.cancel_uploads(now));
+            avisos.extend(self.files.cancel_uploads());
         }
         avisos.push(HostEvent::PermissionsChanged {
             permissions: self.permissions.clone(),
@@ -575,7 +582,7 @@ impl SessionHandler {
         if let Err(error) = self.injector.release_all() {
             tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
         }
-        self.files.end(Timestamp::now());
+        self.files.end();
         self.pending_downloads.clear();
     }
 
@@ -624,10 +631,7 @@ impl SessionHandler {
     }
 
     /// Contesta a una operacion de archivos, sea respuesta o evento.
-    fn answer_file(
-        &mut self,
-        hecho: Result<Respuesta, nexus_file_transfer::error::FileError>,
-    ) -> HostResult<Option<String>> {
+    fn answer_file(&mut self, hecho: Result<Respuesta, FileRefusal>) -> HostResult<Option<String>> {
         match hecho {
             Ok(respuesta) => {
                 self.applied = self.applied.saturating_add(1);
@@ -676,9 +680,9 @@ impl SessionHandler {
         self.deny(code, &message)
     }
 
-    /// Rechaza una operacion de archivos con su codigo estable.
-    fn refuse_file(&mut self, error: &FileError) -> HostResult<String> {
-        self.deny(deny_code(error), &deny_message(error))
+    /// Rechaza una operacion de archivos con el motivo que ya trae.
+    fn refuse_file(&mut self, refusal: &FileRefusal) -> HostResult<String> {
+        self.deny(&refusal.code, &refusal.message)
     }
 
     /// Codifica un aviso del host para el canal de control.

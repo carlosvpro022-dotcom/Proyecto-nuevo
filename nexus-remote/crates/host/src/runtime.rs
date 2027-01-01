@@ -40,7 +40,7 @@ use nexus_core::{
     CapabilitySet, CloseReason, DeviceId, DeviceInfo, PairingId, Permission, PermissionSet,
     QualityProfile, SessionId, Timestamp,
 };
-use nexus_file_transfer::{AccessPolicy, Frame, SharedRoot};
+use nexus_file_transfer::{AccessPolicy, SharedRoot};
 use nexus_input::InputInjector;
 use nexus_security::registry::DeviceRecord;
 use nexus_security::{AuthRole, BindingProof, DeviceIdentity, DevicePublicKey, SessionBinding};
@@ -1975,32 +1975,6 @@ fn arrancar_descargas(
     }
 }
 
-/// Por debajo de esto no merece la pena otro trozo: ver [`leer_tanda`].
-const TROZO_MINIMO: usize = 4 * 1024;
-
-/// Lee del disco los trozos de una tanda, ya listos para enviar.
-///
-/// El ultimo nunca es minusculo, porque de uno asi no se sabe cuando llega.
-/// Devuelve tambien los bytes del archivo que llevan y si es el final.
-fn leer_tanda(
-    lector: &mut nexus_file_transfer::ChunkReader,
-    bytes: usize,
-) -> nexus_file_transfer::FileResult<(Vec<Vec<u8>>, usize, bool)> {
-    let mut trozos = Vec::new();
-    let mut leidos = 0;
-    while bytes.saturating_sub(leidos) >= TROZO_MINIMO {
-        let Some(marco) = lector.next_frame_up_to(bytes - leidos)? else {
-            return Ok((trozos, leidos, true));
-        };
-        trozos.push(marco.encode());
-        match marco {
-            Frame::Data { payload, .. } => leidos += payload.len(),
-            Frame::End { .. } | Frame::Abort { .. } => return Ok((trozos, leidos, true)),
-        }
-    }
-    Ok((trozos, leidos, false))
-}
-
 /// Envia un archivo por el canal de archivos, tanda a tanda.
 ///
 /// Corre en su propia tarea por una razon concreta: enviar dos gigabytes desde
@@ -2016,11 +1990,11 @@ async fn enviar_archivo(
 ) {
     let Download {
         transfer_id,
-        reader,
+        source,
         cancelled,
         ..
     } = descarga;
-    let mut lector = reader;
+    let mut lector = source;
     let mut enviados = 0_u64;
     let mut ritmo = Courier::default();
 
@@ -2035,25 +2009,25 @@ async fn enviar_archivo(
         // porque no se puede prestar a otro hilo.
         let bytes = ritmo.next_burst(Instant::now());
         let leido = tokio::task::spawn_blocking(move || {
-            let tanda = leer_tanda(&mut lector, bytes);
+            let tanda = lector.read_burst(bytes);
             (tanda, lector)
         })
         .await;
-        let (trozos, bytes, final_) = match leido {
+        let tanda = match leido {
             Ok((Ok(tanda), devuelto)) => {
                 lector = devuelto;
                 tanda
             }
-            Ok((Err(error), _)) => break TransferOutcome::Failed(error.to_string()),
+            Ok((Err(error), _)) => break TransferOutcome::Failed(error),
             Err(error) => break TransferOutcome::Failed(error.to_string()),
         };
 
         let empieza = Instant::now();
-        if let Err(error) = envia.deliver(&trozos).await {
+        if let Err(error) = envia.deliver(&tanda.frames).await {
             break TransferOutcome::Failed(error.to_string());
         }
-        enviados = enviados.saturating_add(bytes as u64);
-        if final_ {
+        enviados = enviados.saturating_add(tanda.bytes as u64);
+        if tanda.last {
             break TransferOutcome::Completed;
         }
 
@@ -2065,7 +2039,7 @@ async fn enviar_archivo(
             sent_bytes: enviados,
             outcome: None,
         });
-        let pausa = ritmo.delivered(Instant::now(), bytes, empieza.elapsed());
+        let pausa = ritmo.delivered(Instant::now(), tanda.bytes, empieza.elapsed());
         tokio::time::sleep(pausa).await;
     };
 

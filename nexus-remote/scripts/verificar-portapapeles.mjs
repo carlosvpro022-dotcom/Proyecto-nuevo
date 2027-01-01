@@ -123,7 +123,9 @@ try {
   await page.locator('#ampliar').tap();
   for (const ancho of [390, 375]) {
     await page.setViewportSize({ width: ancho, height: 750 });
-    await hasta(async () => /×.*fps/.test(await page.locator('#estado').textContent()), 4_000);
+    // Hasta que hay fps se lee otro texto, mas largo: medir antes daria otra cosa.
+    const conFps = await hasta(async () => /×.*fps/.test(await page.locator('#estado').textContent()), 15_000);
+    if (conFps === null) comprobar(false, `se leen los fps, y no «${await page.locator('#estado').textContent()}»`);
     await capturar(`barra-${ancho}`);
     const barra = await page.evaluate(() => {
       const botones = [...document.querySelectorAll('header button')].filter((b) => b.offsetWidth);

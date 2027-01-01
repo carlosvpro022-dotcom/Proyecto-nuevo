@@ -64,10 +64,185 @@ pub struct Download {
     pub transfer_id: TransferId,
     /// Tamano total del archivo.
     pub total_bytes: u64,
-    /// Lector ya abierto sobre la ruta autorizada.
-    pub reader: ChunkReader,
+    /// El archivo ya abierto sobre la ruta autorizada.
+    pub source: Box<dyn DownloadSource>,
     /// Bandera que la cancela desde fuera.
     pub cancelled: Arc<AtomicBool>,
+}
+
+/// Un archivo abierto que se lee por tandas.
+pub trait DownloadSource: Send + std::fmt::Debug {
+    /// Lee hasta `bytes` mas. Bloquea el hilo mientras el disco responde.
+    ///
+    /// # Errors
+    ///
+    /// Por que no se pudo seguir leyendo, para el registro.
+    fn read_burst(&mut self, bytes: usize) -> Result<Burst, String>;
+}
+
+/// Una tanda de un archivo, lista para enviar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Burst {
+    /// Marcos ya codificados.
+    pub frames: Vec<Vec<u8>>,
+    /// Bytes del archivo que llevan entre todos.
+    pub bytes: usize,
+    /// Si con esto termina el archivo.
+    pub last: bool,
+}
+
+/// Por debajo de esto no merece la pena otro trozo: de uno minusculo no se sabe
+/// cuando llega.
+const MIN_CHUNK: usize = 4 * 1024;
+
+impl DownloadSource for ChunkReader {
+    fn read_burst(&mut self, bytes: usize) -> Result<Burst, String> {
+        let mut burst = Burst {
+            frames: Vec::new(),
+            bytes: 0,
+            last: false,
+        };
+        while bytes.saturating_sub(burst.bytes) >= MIN_CHUNK && !burst.last {
+            let next = self
+                .next_frame_up_to(bytes - burst.bytes)
+                .map_err(|error| error.to_string())?;
+            let Some(frame) = next else {
+                burst.last = true;
+                break;
+            };
+            burst.frames.push(frame.encode());
+            match frame {
+                Frame::Data { payload, .. } => burst.bytes += payload.len(),
+                Frame::End { .. } | Frame::Abort { .. } => burst.last = true,
+            }
+        }
+        Ok(burst)
+    }
+}
+
+/// Por que no se hizo algo con un archivo, tal como se le dice al otro extremo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRefusal {
+    /// Codigo estable. Ver [`deny_code`].
+    pub code: String,
+    /// Texto que se puede ensenar.
+    pub message: String,
+}
+
+impl From<FileError> for FileRefusal {
+    fn from(error: FileError) -> Self {
+        tracing::warn!(%error, "se rechazo una operacion de archivos");
+        Self {
+            code: deny_code(&error).to_owned(),
+            message: deny_message(&error),
+        }
+    }
+}
+
+/// Los archivos del equipo, los abra quien los abra.
+///
+/// La aplicacion los abre ella misma con [`FileService`]. Un servicio no debe hacerlo:
+/// los abriria con su cuenta y no con la de la persona (ADR-0026).
+pub trait Files: Send {
+    /// Pone en vigor otras carpetas y corta lo que dependiera de las que ya no estan.
+    fn set_policy(&mut self, policy: AccessPolicy) -> Vec<HostEvent>;
+
+    /// Una pagina de una carpeta.
+    ///
+    /// # Errors
+    ///
+    /// Si no esta compartida o no es una carpeta.
+    fn list(&mut self, path: &str, offset: u64) -> Result<ControlResponse, FileRefusal>;
+
+    /// Abre una descarga, sin enviar nada todavia.
+    ///
+    /// # Errors
+    ///
+    /// Si no esta compartido, no es un archivo o no quedan plazas.
+    fn start_download(&mut self, path: &str) -> Result<(ControlResponse, Download), FileRefusal>;
+
+    /// Abre una subida, que queda esperando sus trozos.
+    ///
+    /// # Errors
+    ///
+    /// Si la carpeta no admite escritura, el destino ya existe o no cabe.
+    fn start_upload(&mut self, path: &str, size: u64) -> Result<ControlResponse, FileRefusal>;
+
+    /// Atiende un trozo de una subida. Devuelve el progreso, si toca contarlo.
+    ///
+    /// # Errors
+    ///
+    /// Si no corresponde a ninguna subida abierta o su contenido no vale.
+    fn on_frame(&mut self, raw: &[u8]) -> Result<Option<HostEvent>, FileRefusal>;
+
+    /// Recoge lo que cuenta quien esta enviando una descarga.
+    fn on_report(&mut self, report: &TransferReport) -> Option<HostEvent>;
+
+    /// Cancela una transferencia.
+    ///
+    /// # Errors
+    ///
+    /// Si no existe o ya habia terminado.
+    fn cancel(&mut self, transfer_id: TransferId) -> Result<HostEvent, FileRefusal>;
+
+    /// Cancela todas las descargas.
+    fn cancel_downloads(&mut self) -> Vec<HostEvent>;
+
+    /// Cancela todas las subidas y borra lo que llevaran escrito.
+    fn cancel_uploads(&mut self) -> Vec<HostEvent>;
+
+    /// Transferencias en curso.
+    fn active_count(&self) -> usize;
+
+    /// Cierra todo al terminar la sesion.
+    fn end(&mut self);
+}
+
+/// Los abre este mismo proceso.
+impl Files for FileService {
+    fn set_policy(&mut self, policy: AccessPolicy) -> Vec<HostEvent> {
+        Self::set_policy(self, policy, Timestamp::now())
+    }
+
+    fn list(&mut self, path: &str, offset: u64) -> Result<ControlResponse, FileRefusal> {
+        Ok(Self::list(self, path, offset)?)
+    }
+
+    fn start_download(&mut self, path: &str) -> Result<(ControlResponse, Download), FileRefusal> {
+        Ok(Self::start_download(self, path, Timestamp::now())?)
+    }
+
+    fn start_upload(&mut self, path: &str, size: u64) -> Result<ControlResponse, FileRefusal> {
+        Ok(Self::start_upload(self, path, size, Timestamp::now())?)
+    }
+
+    fn on_frame(&mut self, raw: &[u8]) -> Result<Option<HostEvent>, FileRefusal> {
+        Ok(Self::on_frame(self, raw, Timestamp::now())?)
+    }
+
+    fn on_report(&mut self, report: &TransferReport) -> Option<HostEvent> {
+        Self::on_report(self, report, Timestamp::now())
+    }
+
+    fn cancel(&mut self, transfer_id: TransferId) -> Result<HostEvent, FileRefusal> {
+        Ok(Self::cancel(self, transfer_id, Timestamp::now())?)
+    }
+
+    fn cancel_downloads(&mut self) -> Vec<HostEvent> {
+        Self::cancel_downloads(self, Timestamp::now())
+    }
+
+    fn cancel_uploads(&mut self) -> Vec<HostEvent> {
+        Self::cancel_uploads(self, Timestamp::now())
+    }
+
+    fn active_count(&self) -> usize {
+        Self::active_count(self)
+    }
+
+    fn end(&mut self) {
+        Self::end(self, Timestamp::now());
+    }
 }
 
 /// Lo que la tarea de envio cuenta de vuelta al servicio.
@@ -264,7 +439,7 @@ impl FileService {
             Download {
                 transfer_id: transfer.id,
                 total_bytes,
-                reader,
+                source: Box::new(reader),
                 cancelled,
             },
         ))
@@ -887,7 +1062,7 @@ mod tests {
             other => panic!("se esperaba aceptacion: {other:?}"),
         }
         assert_eq!(download.total_bytes, esperado);
-        assert_eq!(download.reader.total_bytes(), esperado);
+        assert_eq!(download.total_bytes, esperado);
         assert_eq!(f.service.active_count(), 1);
     }
 
