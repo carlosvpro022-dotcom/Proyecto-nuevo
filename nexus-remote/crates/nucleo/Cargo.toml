@@ -19,9 +19,10 @@ workspace = true
 [target."cfg(windows)".dependencies]
 nexus-agent = { version = "0.1.0", path = "../agent" }
 nexus-host-core = { version = "0.1.0", path = "../host" }
+nexus-keyvault = { version = "0.1.0", path = "../keyvault" }
 nexus-local-channel = { version = "0.1.0", path = "../local-channel" }
 nexus-service = { version = "0.1.0", path = "../service" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1.44"
 
 [target."cfg(windows)".dev-dependencies]

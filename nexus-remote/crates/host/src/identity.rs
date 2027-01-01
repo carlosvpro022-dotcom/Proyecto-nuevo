@@ -124,6 +124,64 @@ pub fn load_or_create_with(data_dir: &Path, vault: &dyn Vault) -> HostResult<Loa
     })
 }
 
+/// Si ya hay una identidad guardada en esta carpeta.
+#[must_use]
+pub fn exists(data_dir: &Path) -> bool {
+    data_dir.join(KEY_FILE_NAME).exists()
+}
+
+/// Que equipo es el de esta carpeta, sin abrir su clave. `None` si no hay identidad.
+///
+/// # Errors
+///
+/// Si hay clave pero el identificador falta o no es valido.
+pub fn stored_id(data_dir: &Path) -> HostResult<Option<DeviceId>> {
+    if exists(data_dir) {
+        read_id(&data_dir.join(ID_FILE_NAME)).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn read_id(path: &Path) -> HostResult<DeviceId> {
+    std::fs::read_to_string(path)
+        .map_err(|source| HostError::Io {
+            path: path.display().to_string(),
+            source,
+        })?
+        .trim()
+        .parse::<DeviceId>()
+        .map_err(|e| HostError::InvalidInput(format!("identificador del host corrupto: {e}")))
+}
+
+/// Guarda aqui, cifrada con este almacen, la identidad que el equipo tenia en otro sitio.
+///
+/// # Errors
+///
+/// [`HostError::InvalidInput`] si ya hay una —nunca se sustituye— o no se puede cifrar,
+/// [`HostError::Security`] si la clave no es valida, y [`HostError::Io`] si no se puede
+/// escribir.
+pub fn adopt(
+    data_dir: &Path,
+    device_id: DeviceId,
+    secret: &[u8],
+    vault: &dyn Vault,
+) -> HostResult<DeviceIdentity> {
+    if exists(data_dir) {
+        return Err(HostError::InvalidInput(
+            "este equipo ya tiene identidad".to_owned(),
+        ));
+    }
+    let identity = DeviceIdentity::from_secret_bytes(device_id, secret)?;
+    let sealed = vault
+        .seal(secret)
+        .map_err(|e| HostError::InvalidInput(e.to_string()))?;
+    // La clave, la ultima: es la que dice que esta hecho.
+    write_text(&data_dir.join(ID_FILE_NAME), &device_id.to_string())?;
+    write_secret(&data_dir.join(KEY_FILE_NAME), &sealed)?;
+    Ok(identity)
+}
+
 fn load(key_path: &Path, id_path: &Path, vault: &dyn Vault) -> HostResult<LoadedIdentity> {
     let guardado = std::fs::read(key_path).map_err(|source| HostError::Io {
         path: key_path.display().to_string(),
@@ -160,14 +218,7 @@ fn load(key_path: &Path, id_path: &Path, vault: &dyn Vault) -> HostResult<Loaded
         )));
     }
 
-    let device_id = std::fs::read_to_string(id_path)
-        .map_err(|source| HostError::Io {
-            path: id_path.display().to_string(),
-            source,
-        })?
-        .trim()
-        .parse::<DeviceId>()
-        .map_err(|e| HostError::InvalidInput(format!("identificador del host corrupto: {e}")))?;
+    let device_id = read_id(id_path)?;
 
     let identity = DeviceIdentity::from_secret_bytes(device_id, &secret)?;
 

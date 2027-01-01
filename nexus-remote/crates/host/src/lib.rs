@@ -6,6 +6,7 @@
 //!
 //! - [`host`]: el equipo, sus dispositivos y el emparejamiento.
 //! - [`store`]: la base de datos; [`identity`]: la clave del equipo.
+//! - [`first_run`]: pasar de la aplicacion al servicio sin dejar de ser el mismo.
 //! - [`supervisor`]: arrancar y parar; [`runtime`]: conectar y atender.
 //! - [`desktop`]: lo que se ve y se maneja, aqui o en otro proceso.
 //! - [`panel`]: lo que la ventana puede pedir; [`panel_link`]: pedirlo a un servicio.
@@ -21,6 +22,7 @@ pub mod desktop;
 pub mod door;
 pub mod error;
 pub mod files;
+pub mod first_run;
 pub mod host;
 pub mod identity;
 pub mod instance;

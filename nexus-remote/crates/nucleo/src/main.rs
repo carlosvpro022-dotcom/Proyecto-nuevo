@@ -27,9 +27,9 @@ mod service {
 
     use nexus_agent::RemoteDesktop;
     use nexus_agent::windows::follow_supervisor;
-    use nexus_host_core::HostService;
     use nexus_host_core::panel::{Folders, Panel};
     use nexus_host_core::panel_link::listen;
+    use nexus_host_core::{HostService, first_run, identity};
     use nexus_local_channel::Sid;
     use nexus_local_channel::names::CORE_SERVICE;
     use nexus_service::Events;
@@ -64,7 +64,23 @@ mod service {
 
     fn body(mut events: Events) -> Result<(), String> {
         let owner = Sid::of_the_owner().map_err(|e| e.to_string())?;
-        let host = HostService::open(&folder()?).map_err(|e| e.to_string())?;
+        let folder = folder()?;
+        let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+        if !identity::exists(&folder) {
+            tracing::info!("sin identidad todavia: se espera al instalador");
+            let vault = nexus_keyvault::default_vault();
+            let who = runtime.block_on(async {
+                tokio::select! {
+                    () = events.stopped() => None,
+                    who = first_run::wait(&folder, vault.as_ref()) => Some(who),
+                }
+            });
+            match who {
+                None => return Ok(()),
+                Some(who) => who.map_err(|e| format!("el instalador: {e}"))?,
+            };
+        }
+        let host = HostService::open(&folder).map_err(|e| e.to_string())?;
         tracing::info!(equipo = %host.device_id(), "el nucleo empieza");
         // El enlace con el agente va en sus propios hilos: la red no lo hace esperar.
         let desktop = Arc::new(RemoteDesktop::new().map_err(|e| e.to_string())?);
@@ -73,7 +89,6 @@ mod service {
             .runtime()
             .spawn(async move { follow_supervisor(&attacher).await });
 
-        let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
         let panel = Arc::new(Panel::new(host, desktop, Folders::Unseen));
         let result = runtime.block_on(async {
             panel.attend_if_configured().await;

@@ -1,7 +1,7 @@
 # ADR-0026 · Dos servicios y un agente en cada escritorio
 
 **Estado:** aceptada por el propietario el 31/12/2026. El núcleo y el Supervisor
-existen como servicios; faltan el instalador y la migración. **Nada está instalado en el
+existen como servicios, y hay instalador. Falta la entrada. **Nada está instalado en el
 PC del propietario** · Completa el
 [ADR-0002](ADR-0002-rust-y-tauri.md)
 
@@ -61,6 +61,26 @@ de la persona no puede autorizar un teléfono sin que ella acepte el aviso de Wi
 ventana ofrece «Abrir como administrador» cuando hace falta. **Solo protege si los avisos
 de Windows (UAC) están activados**: el instalador tendrá que comprobarlo y decirlo.
 
+## Instalar, actualizar y quitar
+
+`crates/installer`, un programa que se vuelve a abrir pidiendo permiso a Windows.
+
+- **El equipo sigue siendo el mismo.** Su clave está cifrada para la cuenta de la persona
+  y el servicio tiene otra, así que nadie más que el servicio puede guardarla para sí. El
+  instalador la abre y se la pasa por un canal local en el que solo entra un administrador
+  y solo atiende el servicio. No toca el disco hasta que está cifrada, y se admite una sola
+  vez: un equipo con identidad nunca la cambia.
+- **Lo de la aplicación no se toca.** Se copia, y queda como copia de seguridad.
+- **Se comprueba antes de darlo por bueno**: mismo equipo, mismos dispositivos, clave
+  cifrada. Si algo falla, se deshace.
+- **Actualizar guarda los programas de antes** hasta que los nuevos contestan. Puede ser el
+  único camino para llegar al PC: una versión que no arranca no lo deja incomunicado.
+- **Al quitarlo, la aplicación recibe lo del servicio**, no lo que tenía antes. Si no, un
+  teléfono al que se le quitó el acceso mientras tanto volvería a entrar.
+- **Las carpetas las crea ya cerradas.** Si en `ProgramData` hay una con ese nombre que no
+  hizo un administrador, no sigue.
+- El cortafuegos se abre solo para el núcleo, solo UDP y solo en redes privadas.
+
 ## Cómo se comprueba
 
 `scripts/verificar-servicios.ps1` lo instala de verdad en una máquina de GitHub y lo
@@ -72,6 +92,9 @@ comprueba en cada cambio. El 1/1/2027, en Windows Server 2022 y 2025:
 - El núcleo de verdad contesta a la ventana, su clave queda cifrada, al reiniciar es el
   mismo equipo con la misma configuración, y por la puerta de la persona no se puede dar
   acceso.
+- El instalador, con un equipo usado con dos dispositivos: lo instala y es el mismo; se le
+  quita uno y se actualiza, y no vuelve; una versión rota se deshace sola; y al quitarlo no
+  quedan servicios, procesos, carpetas ni regla, y el dispositivo quitado sigue fuera.
 
 **Sin comprobar:** una sesión entera desde un teléfono con el núcleo como servicio,
 cambiar de una persona a otra con dos sesiones abiertas, el botón «Abrir como

@@ -18,7 +18,7 @@ use nexus_core::{DeviceId, DeviceInfo, DevicePlatform, DeviceRole, PermissionSet
 use nexus_security::identity::DevicePublicKey;
 use nexus_security::registry::{DeviceRecord, DeviceRegistry};
 use nexus_security::{SecurityError, SecurityResult};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::error::{HostError, HostResult};
 
@@ -84,6 +84,9 @@ pub struct Store {
     connection: Connection,
 }
 
+/// Como se llama el archivo dentro de la carpeta de datos.
+pub const DATABASE_FILE_NAME: &str = "nexus-host.db";
+
 impl Store {
     /// Abre (o crea) la base de datos en la ruta indicada y aplica migraciones.
     ///
@@ -97,6 +100,20 @@ impl Store {
         store.backup_before_migrating(path)?;
         store.migrate()?;
         Ok(store)
+    }
+
+    /// Escribe en `to`, que no puede existir, una copia entera y coherente de `from`, que
+    /// no cambia: tampoco se pasa a esta version.
+    ///
+    /// Copiar los archivos a mano no lo seria: lo ultimo puede estar en el de al lado.
+    ///
+    /// # Errors
+    ///
+    /// [`HostError::Database`] si `from` no existe, `to` si, o no se puede escribir.
+    pub fn copy(from: &std::path::Path, to: &std::path::Path) -> HostResult<()> {
+        let connection = Connection::open_with_flags(from, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        connection.execute("VACUUM INTO ?1", params![to.to_string_lossy()])?;
+        Ok(())
     }
 
     /// Abre una base de datos en memoria. Para pruebas.
@@ -1353,5 +1370,27 @@ mod tests {
             .map(|(_, r)| r.info.display_name)
             .collect();
         assert_eq!(names, vec!["segundo", "tercero", "primero"]);
+    }
+
+    #[test]
+    fn a_copy_has_everything_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, copy) = (dir.path().join("uno.db"), dir.path().join("dos.db"));
+        assert!(Store::copy(&first, &copy).is_err());
+        assert!(!first.exists());
+        let store = Store::open(&first).unwrap();
+        store.set_setting("clave", "valor").unwrap();
+        Store::copy(&first, &copy).unwrap();
+        assert!(Store::copy(&first, &copy).is_err());
+
+        let other = Store::open(&copy).unwrap();
+        assert_eq!(
+            other.get_setting("clave").unwrap().as_deref(),
+            Some("valor")
+        );
+        assert_eq!(
+            other.schema_version().unwrap(),
+            store.schema_version().unwrap()
+        );
     }
 }

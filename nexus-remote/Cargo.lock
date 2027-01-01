@@ -2659,6 +2659,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-installer"
+version = "0.1.0"
+dependencies = [
+ "nexus-core",
+ "nexus-host-core",
+ "nexus-keyvault",
+ "nexus-local-channel",
+ "nexus-security",
+ "nexus-service",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "nexus-integration-tests"
 version = "0.1.0"
 dependencies = [
@@ -2710,6 +2725,7 @@ version = "0.1.0"
 dependencies = [
  "nexus-agent",
  "nexus-host-core",
+ "nexus-keyvault",
  "nexus-local-channel",
  "nexus-service",
  "serde_json",

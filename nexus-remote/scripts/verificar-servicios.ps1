@@ -9,6 +9,8 @@ if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Esto solo se ejecuta en GitHub' }
 $nucleo = 'NexusRemoteNucleo'; $supervisor = 'NexusRemoteSupervisor'
 $destino = Join-Path $env:ProgramFiles 'NexusRemotePrueba'
 $datos = Join-Path $env:ProgramData 'NexusRemote'
+$instalado = Join-Path $env:ProgramFiles 'NexusRemote'
+$paquete = (Resolve-Path $Programas).Path
 $compartida = 'C:\Users\Public\nexus-prueba'
 $script:mal = 0
 
@@ -32,11 +34,19 @@ function Orden([string]$servicio, [string]$linea) {
   if ($cambio.ReturnValue -ne 0) { throw "no se puede cambiar $servicio" }
 }
 function Pedir { (& "$destino\pedir.exe" @args) -join '' }
+# Lo que escribe va a un archivo: lo que un programa pone como error haria parar el guion.
+function Instalador([string]$que, [string]$desde = $paquete) {
+  $p = Start-Process "$desde\nexus-instalador.exe" $que -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput "$destino\salida.txt" -RedirectStandardError "$destino\error.txt"
+  $script:dicho = (Get-Content "$destino\salida.txt", "$destino\error.txt" -Encoding UTF8) -join "`n"
+  $script:dicho -split "`n" | ForEach-Object { "       | $_" }
+  $script:codigo = $p.ExitCode
+}
+function Hay([string]$servicio) { [bool](Get-Service $servicio -ErrorAction SilentlyContinue) }
 function Agentes { @(Get-Process nexus-agente -ErrorAction SilentlyContinue) }
 function Vuelta([int]$n, [string]$como) { @(Registro 'nucleo' | Where-Object { $_ -match "VUELTA $n $como" }).Count -gt 0 }
 
 New-Item -ItemType Directory -Force $destino, $compartida | Out-Null
-foreach ($programa in 'nexus-supervisor', 'nexus-agente', 'nexus-nucleo', 'nucleo_de_pruebas', 'pedir') {
+foreach ($programa in 'nexus-supervisor', 'nexus-agente', 'nucleo_de_pruebas', 'pedir', 'casa_usada') {
   Copy-Item (Join-Path $Programas "$programa.exe") $destino
 }
 Set-Content -Path "$compartida\de-la-persona.txt" -Value 'diez bytes' -NoNewline -Encoding ascii
@@ -104,14 +114,44 @@ try {
   $suelto = Start-Process "$destino\nexus-supervisor.exe" "--cuenta $($yo.User.Value)" -Wait -PassThru -WindowStyle Hidden
   Comprobar ($suelto.ExitCode -ne 0) 'el Supervisor no corre si no lo arranca Windows'
 
-  'El nucleo de verdad'
-  Stop-Service $nucleo
-  Orden $supervisor "`"$destino\nexus-supervisor.exe`" --cuenta $($yo.User.Value)"
-  Orden $nucleo "`"$destino\nexus-nucleo.exe`" --cuenta $($yo.User.Value)"
-  Start-Service $nucleo, $supervisor
+  '--- supervisor'; Registro 'supervisor'
+  '--- nucleo de pruebas'; Registro 'nucleo'
+  foreach ($s in $supervisor, $nucleo) { Stop-Service $s; Servicio delete $s }
+  Remove-Item $datos -Recurse -Force
+
+  'Instalar en un PC que ya se usaba'
+  $casa = @(& "$destino\casa_usada.exe" sembrar)
+  Comprobar ($casa.Count -eq 3) 'hay un equipo con dos dispositivos'
+  # Una carpeta que otro preparo antes en ProgramData: no se usa, y no queda nada a medias.
+  New-Item -ItemType Directory $datos | Out-Null
+  & icacls.exe $datos /setowner "*$($yo.User.Value)" | Out-Null
+  Instalador instalar
+  Comprobar ($codigo -ne 0 -and $dicho -like '*no es nuestra*') 'no se fia de una carpeta que no hizo'
+  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor) -and -not (Test-Path $instalado) -and (Test-Path $datos)) 'y no deja nada a medias ni toca la carpeta'
+  Remove-Item $datos -Recurse -Force
+
+  Instalador instalar
+  Comprobar ($codigo -eq 0) 'instala'
   Comprobar (Esperar { (Agentes).Count -eq 1 }) 'tiene agente'
   $antes = Pedir host_summary | ConvertFrom-Json
-  Comprobar ($antes.device_id -and $antes.key_protected) 'contesta a la ventana, y su clave esta cifrada'
+  Comprobar ($antes.device_id -eq $casa[0]) 'es el mismo equipo'
+  Comprobar ($antes.active_devices -eq 2) 'con los mismos dispositivos'
+  Comprobar ($antes.key_protected) 'y su clave esta cifrada'
+  $s = Get-CimInstance Win32_Service -Filter "Name='$nucleo'"
+  Comprobar ($s.StartName -eq "NT SERVICE\$nucleo" -and $s.StartMode -eq 'Auto') 'el nucleo arranca con Windows, con su cuenta'
+  Comprobar ("$(& sc.exe qprivs $nucleo)" -notmatch 'Se(?!ChangeNotify)\w+Privilege') 'y sin privilegios'
+  $permisos = (Get-Acl "$datos\nucleo").Access.IdentityReference.Value
+  Comprobar (-not ($permisos -match 'Users|Everyone|Authenticated')) 'su carpeta no es de nadie mas'
+  Comprobar (-not ((Get-Acl "$instalado\nexus-nucleo.exe").Access | Where-Object { $_.IdentityReference -match 'Users' -and $_.FileSystemRights -match 'Write|Modify|FullControl' })) 'y los programas solo los cambia un administrador'
+  $regla = @(Get-NetFirewallRule -DisplayName 'NEXUS REMOTE - servicio')
+  $de = ($regla | Get-NetFirewallApplicationFilter).Program
+  Comprobar ($regla.Count -eq 1 -and $regla[0].Profile -eq 'Private' -and $de -eq "$instalado\nexus-nucleo.exe") 'el cortafuegos solo se abre en redes privadas y para el nucleo'
+  $pid1 = (Get-CimInstance Win32_Service -Filter "Name='$nucleo'").ProcessId
+  Stop-Process -Id $pid1 -Force
+  Comprobar (Esperar { $p = (Get-CimInstance Win32_Service -Filter "Name='$nucleo'").ProcessId; $p -and $p -ne $pid1 }) 'si el nucleo se cae, Windows lo levanta'
+  Comprobar (Esperar { (Pedir host_summary) -like '{*' }) 'y vuelve a contestar'
+
+  'Lo que puede pedir la ventana'
   $servidor = "{'url':'wss://nexus.invalid/v1/signaling'}"
   $no = Pedir --por-la-de-la-persona set_signaling_url $servidor
   Comprobar ($no -like 'NO needs_admin*') 'sin ser administrador no se puede dar acceso'
@@ -133,9 +173,39 @@ try {
   Comprobar (Esperar { (Agentes).Count -eq 1 }) 'y vuelve a tener agente'
   Stop-Service $nucleo
   Comprobar ((Pedir host_summary) -like 'NO service*') 'parado, la ventana lo dice'
+  Start-Service $nucleo
+
+  'Actualizar'
+  $uno = (Pedir list_devices | ConvertFrom-Json) | Where-Object { $_.name -eq 'Telefono' }
+  Pedir revoke_device "{'deviceId':'$($uno.id)'}" | Out-Null
+  Comprobar ((Pedir host_summary | ConvertFrom-Json).active_devices -eq 1) 'se quita un dispositivo'
+  Instalador instalar
+  $nuevo = Pedir host_summary | ConvertFrom-Json
+  Comprobar ($codigo -eq 0 -and $nuevo.device_id -eq $casa[0]) 'se instala encima, y sigue siendo el mismo'
+  Comprobar ($nuevo.active_devices -eq 1) 'el dispositivo quitado no vuelve'
+  $roto = "$destino\roto"
+  New-Item -ItemType Directory $roto | Out-Null
+  Copy-Item "$paquete\*.exe" $roto
+  Copy-Item "$env:SystemRoot\System32\whoami.exe" "$roto\nexus-nucleo.exe"
+  Instalador instalar $roto
+  Comprobar ($codigo -ne 0 -and $dicho -like '*Todo queda como estaba*') 'si la version nueva no va, lo dice'
+  Comprobar (Esperar { (Pedir host_summary) -like '{*' } 10) 'y sigue la de antes'
+  Comprobar (Esperar { (Agentes).Count -eq 1 }) 'con su agente'
+  Comprobar (-not (Get-ChildItem $instalado | Where-Object { $_.Name -match 'nuevo|anterior' })) 'sin restos'
+
+  'Quitar'
+  $registroDelNucleo = Registro 'nucleo'
+  Instalador quitar $instalado
+  Comprobar ($codigo -eq 0) 'se quita, desde donde se instalo'
+  Comprobar (-not (Hay $nucleo) -and -not (Hay $supervisor)) 'sin servicios'
+  Comprobar ((Agentes).Count -eq 0 -and -not (Test-Path $instalado) -and -not (Test-Path $datos)) 'sin procesos ni carpetas'
+  Comprobar (-not (Get-NetFirewallRule -DisplayName 'NEXUS REMOTE - servicio' -ErrorAction SilentlyContinue)) 'sin regla en el cortafuegos'
+  $vuelta = @(& "$destino\casa_usada.exe" ver)
+  Comprobar ($vuelta[0] -eq $casa[0]) 'la aplicacion vuelve a ser el mismo equipo'
+  Comprobar ($vuelta -contains 'Tableta True' -and $vuelta -contains 'Telefono False') 'y lo que se quito sigue quitado'
 } finally {
   '--- supervisor'; Registro 'supervisor'
-  '--- nucleo'; Registro 'nucleo'
+  '--- nucleo'; if ($registroDelNucleo) { $registroDelNucleo } else { Registro 'nucleo' }
   '--- agente'; Get-Content "$env:LOCALAPPDATA\NexusRemote\agente.log" -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -Last 30
   foreach ($s in $supervisor, $nucleo) {
     Stop-Service $s -Force -ErrorAction SilentlyContinue
@@ -144,3 +214,4 @@ try {
 }
 if ($script:mal) { "Fallan $($script:mal) comprobaciones."; exit 1 }
 'Todo bien.'
+exit 0

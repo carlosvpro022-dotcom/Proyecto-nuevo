@@ -17,6 +17,9 @@ pub const PANEL_PIPE: &str = "NexusRemote.ventana";
 /// Lo mismo, para dar acceso: solo entra un administrador.
 pub const PANEL_ADMIN_PIPE: &str = "NexusRemote.ventana.administrar";
 
+/// Por donde el instalador le dice al nucleo quien es, la primera vez.
+pub const FIRST_RUN_PIPE: &str = "NexusRemote.estreno";
+
 /// Que agente hay ahora en la pantalla.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

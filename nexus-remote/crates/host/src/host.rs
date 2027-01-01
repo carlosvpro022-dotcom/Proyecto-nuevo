@@ -187,7 +187,7 @@ impl HostService {
                 "la clave privada del host no esta cifrada en disco"
             );
         }
-        let store = Store::open(&data_dir.join("nexus-host.db"))?;
+        let store = Store::open(&data_dir.join(crate::store::DATABASE_FILE_NAME))?;
         let interrumpidas = store.close_interrupted_sessions(Timestamp::now())?;
         if interrumpidas > 0 {
             tracing::warn!(
