@@ -20,6 +20,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | [12 · Puesta en producción](12-puesta-en-produccion.md) | Qué contratar, cómo arrancar, restaurar y atender cada aviso |
 | [13 · Guía de uso](13-guia-de-uso.md) | Las tareas de cada día, por rol |
 | [14 · Revisión de seguridad](14-revision-de-seguridad.md) | Hallazgos corregidos y abiertos |
+| [15 · Alojamiento](15-alojamiento.md) | Comparación de precios y recomendación |
 
 ## Estado
 
@@ -32,7 +33,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | 5. CRM y ventas | Aceptada por el propietario el 31/12/2026 ([informe](08-informe-fase-5.md)) |
 | 6. Inteligencia artificial | Aceptada por el propietario el 01/01/2027, con los criterios 6.2 y 6.3 pendientes ([informe](09-informe-fase-6.md)) |
 | 7. Marketing y publicidad | Aceptada por el propietario el 01/01/2027, con el criterio 7.7 pendiente ([informe](10-informe-fase-7.md)) |
-| 8. Panel general y salida a producción | Autorizada el 01/01/2027, sin publicar nada. Construida; faltan 8.5 y 8.6, que necesitan publicar ([informe](11-informe-fase-8.md)) |
+| 8. Panel general y salida a producción | Aceptada por el propietario el 01/01/2027, con los criterios 8.5 y 8.6 pendientes y sin publicar nada ([informe](11-informe-fase-8.md)) |
 
 No se escribe código de producto de una fase sin autorización expresa del
 propietario. La autorización se anota en esta tabla con su fecha.

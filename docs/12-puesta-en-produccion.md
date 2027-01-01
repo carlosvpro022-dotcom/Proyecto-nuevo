@@ -13,6 +13,8 @@
 | Vigilante externo | Un servicio que visite una dirección cada pocos minutos y avise al móvil o al correo |
 | Sitio para las copias | Fuera de Supabase y del alojamiento, para no perderlo todo a la vez |
 
+Precios y recomendación: [15 · Alojamiento](15-alojamiento.md).
+
 ## 2. Imágenes
 
 ```bash
