@@ -440,21 +440,29 @@ impl HostDeProducto {
         let (tx, eventos) = tokio::sync::mpsc::channel(64);
         let (parar, apagado) = tokio::sync::oneshot::channel();
 
+        // Sin pantalla propia tambien es la declarada, y no la del equipo que ejecuta la
+        // prueba: en Windows, el host miraria la de verdad.
+        let (monitores, capturers) = pantalla
+            .unwrap_or_else(|| (Self::layout(), Arc::new(PantallaSintetica(Self::layout()))));
+        let escritorio = nexus_host_core::desktop::LocalDesktop {
+            injectors: Arc::new(inyector.clone()),
+            capturers,
+            ..Default::default()
+        };
+
         let runtime = nexus_host_core::runtime::HostRuntime::new(
             nexus_host_core::runtime::RuntimeConfig {
                 url: server.url.clone(),
                 device: host.info.clone(),
                 enrollment_token: Some(TOKEN.to_owned()),
-                monitors: pantalla
-                    .as_ref()
-                    .map_or_else(Self::layout, |(layout, _)| layout.clone()),
+                monitors: monitores,
                 udp_port: 0,
                 public_endpoint: direccion,
                 shared_roots: carpetas,
             },
             host.duplicate_identity(),
             registro,
-            Arc::new(inyector.clone()),
+            Arc::new(escritorio),
             tx,
         )
         .with_door(puerta.clone())
@@ -463,13 +471,6 @@ impl HostDeProducto {
             Some(emparejador) => runtime.with_pairing(emparejador),
             None => runtime,
         };
-
-        // Sin pantalla propia tambien es la declarada, y no la del equipo que ejecuta la
-        // prueba: en Windows, el host miraria la de verdad.
-        let runtime = runtime.with_capturers(match pantalla {
-            Some((_, fuente)) => fuente,
-            None => Arc::new(PantallaSintetica(Self::layout())),
-        });
 
         let tarea = tokio::spawn(async move {
             runtime

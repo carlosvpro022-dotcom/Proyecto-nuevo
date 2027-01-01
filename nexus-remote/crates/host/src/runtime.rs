@@ -31,7 +31,6 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use nexus_clipboard::{Clipboard, default_clipboard};
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::protocol::control::HostEvent;
 use nexus_core::protocol::signaling::{ClientToServer, GuestList, PairingOutcome, ServerToClient};
@@ -56,12 +55,13 @@ use crate::adapt::Adaptation;
 use crate::admission::{self, Decision};
 use crate::courier::Courier;
 use crate::cut::SessionCut;
+use crate::desktop::Desktop;
 use crate::door::{ANSWER_TIMEOUT, Caller, SessionDoor};
 use crate::files::{Download, TransferOutcome, TransferReport};
 use crate::host::PairingAnswer;
-use crate::screen::{CapturerSource, PlatformCapturers, ScreenCommand, ScreenOutput};
+use crate::screen::{ScreenCommand, ScreenOutput};
 use crate::session::SessionHandler;
-use crate::sound::{self, SoundControl, SoundOutput, SoundSource};
+use crate::sound::{self, SoundControl, SoundOutput};
 use crate::uplink::{News, Presentation, Uplink};
 
 /// Datos con los que arranca el bucle.
@@ -76,7 +76,7 @@ pub struct RuntimeConfig {
     /// Monitores del equipo al arrancar, para resolver las coordenadas.
     ///
     /// Solo valen si no se puede saber los que hay en cada momento. Ver
-    /// [`CapturerSource::monitors`].
+    /// [`Desktop::monitors`].
     pub monitors: MonitorLayout,
     /// Puerto UDP fijo para la conexion cifrada, o `0` para uno automatico.
     ///
@@ -167,9 +167,6 @@ pub trait InjectorSource: Send + Sync {
     /// Crea un backend para una sesion.
     fn create(&self) -> Box<dyn InputInjector + Send>;
 }
-
-/// De donde sale el portapapeles de cada sesion.
-pub type ClipboardSource = fn() -> Box<dyn Clipboard>;
 
 /// Lo que va ocurriendo, para la interfaz y el historial.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,14 +296,9 @@ pub struct HostRuntime {
     config: RuntimeConfig,
     identity: Arc<DeviceIdentity>,
     lookup: Arc<dyn DeviceLookup>,
-    injectors: Arc<dyn InjectorSource>,
+    /// Lo que las sesiones ven y manejan.
+    desktop: Arc<dyn Desktop>,
     events: mpsc::Sender<RuntimeEvent>,
-    /// De donde sale el capturador de pantalla de cada sesion.
-    capturers: Arc<dyn CapturerSource>,
-    /// De donde sale el portapapeles de cada sesion.
-    clipboards: ClipboardSource,
-    /// De donde sale el sonido de cada sesion.
-    sounds: SoundSource,
     /// Quien contesta a los dispositivos nuevos.
     desk: Arc<dyn PairingDesk>,
     /// El timbre: por donde una persona acepta una sesion en este PC.
@@ -350,18 +342,15 @@ impl HostRuntime {
         config: RuntimeConfig,
         identity: DeviceIdentity,
         lookup: Arc<dyn DeviceLookup>,
-        injectors: Arc<dyn InjectorSource>,
+        desktop: Arc<dyn Desktop>,
         events: mpsc::Sender<RuntimeEvent>,
     ) -> Self {
         Self {
             config,
             identity: Arc::new(identity),
             lookup,
-            injectors,
+            desktop,
             events,
-            capturers: Arc::new(PlatformCapturers),
-            clipboards: default_clipboard,
-            sounds: nexus_audio::default_capturer,
             desk: Arc::new(NoPairing),
             door: SessionDoor::new(),
             cut: SessionCut::new(),
@@ -394,34 +383,6 @@ impl HostRuntime {
     #[must_use]
     pub fn with_cut(mut self, cut: SessionCut) -> Self {
         self.cut = cut;
-        self
-    }
-
-    /// Cambia de donde sale el capturador de pantalla.
-    ///
-    /// Por omision es el de la plataforma. Las pruebas de extremo a extremo
-    /// ponen aqui un capturador sintetico, que no es captura real pero recorre
-    /// el mismo camino: codificar, trocear en RTP y llegar al otro lado.
-    #[must_use]
-    pub fn with_capturers(mut self, capturers: Arc<dyn CapturerSource>) -> Self {
-        self.capturers = capturers;
-        self
-    }
-
-    /// Cambia de donde sale el portapapeles.
-    ///
-    /// Por omision es el del equipo. Las pruebas ponen uno en memoria, que ademas no
-    /// pisa lo que la persona tenga copiado.
-    #[must_use]
-    pub fn with_clipboards(mut self, clipboards: ClipboardSource) -> Self {
-        self.clipboards = clipboards;
-        self
-    }
-
-    /// Cambia de donde sale el sonido. Por omision es el del equipo.
-    #[must_use]
-    pub fn with_sounds(mut self, sounds: SoundSource) -> Self {
-        self.sounds = sounds;
         self
     }
 
@@ -955,7 +916,7 @@ impl HostRuntime {
         let (reportes, mut recibe_reportes) = mpsc::channel::<TransferReport>(REPORT_QUEUE_DEPTH);
         let limite = tokio::time::sleep(BINDING_TIMEOUT);
         tokio::pin!(limite);
-        let (mut pantallas, _vigia) = vigilar_pantallas(&self.capturers);
+        let (mut pantallas, _vigia) = vigilar_pantallas(&self.desktop);
 
         loop {
             tokio::select! {
@@ -1063,13 +1024,14 @@ impl HostRuntime {
 
         let handler = SessionHandler::new(
             permissions.clone(),
-            pantallas_de_ahora(&self.capturers)
+            pantallas_de_ahora(&self.desktop)
                 .await
                 .unwrap_or_else(|| self.config.monitors.clone()),
-            self.injectors.create(),
+            self.desktop.injector(),
         )
-        .with_shared_folders(self.carpetas())
-        .with_clipboard((self.clipboards)());
+        .with_files(self.desktop.files(), self.carpetas())
+        .with_clipboard(self.desktop.clipboard())
+        .with_power(self.desktop.power());
 
         self.emit(RuntimeEvent::SessionStarted {
             session_id: estado.session_id,
@@ -1151,7 +1113,7 @@ impl HostRuntime {
         if let Some(bombeo) = bombeo {
             bombeo.sincronizar(handler, perdio_el_hilo, estado.red);
         }
-        sincronizar_sonido(sonido, handler, peer, estado.red, self.sounds);
+        sincronizar_sonido(sonido, handler, peer, estado.red, &self.desktop);
     }
 
     /// Pone en marcha el envio de la pantalla de una sesion ya autenticada.
@@ -1183,7 +1145,7 @@ impl HostRuntime {
         let visto = (calidad, monitor_de(handler), calidad.scale_percent);
         let (ordenes, recibe_ordenes) = std::sync::mpsc::channel();
         let (fotogramas, recibe_fotogramas) = mpsc::channel::<ScreenOutput>(FRAME_QUEUE_DEPTH);
-        let fuente = Arc::clone(&self.capturers);
+        let escritorio = Arc::clone(&self.desktop);
         let envia = fotogramas;
         let (perfil, (monitor, _), _) = visto;
 
@@ -1199,7 +1161,7 @@ impl HostRuntime {
         let hilo = std::thread::Builder::new()
             .name("nexus-pantalla".to_owned())
             .spawn(move || {
-                crate::screen::serve(fuente.as_ref(), monitor, &perfil, &recibe_ordenes, &envia);
+                escritorio.serve_screen(monitor, &perfil, &recibe_ordenes, &envia);
             });
 
         match hilo {
@@ -1656,7 +1618,7 @@ const ENTRE_PANTALLAS: Duration = Duration::from_secs(1);
 ///
 /// En un hilo aparte: mientras Windows recoloca las pantallas puede tardar, y el bucle
 /// de la sesion atiende el raton.
-async fn pantallas_de_ahora(fuente: &Arc<dyn CapturerSource>) -> Option<MonitorLayout> {
+async fn pantallas_de_ahora(fuente: &Arc<dyn Desktop>) -> Option<MonitorLayout> {
     let fuente = Arc::clone(fuente);
     tokio::task::spawn_blocking(move || fuente.monitors())
         .await
@@ -1665,9 +1627,7 @@ async fn pantallas_de_ahora(fuente: &Arc<dyn CapturerSource>) -> Option<MonitorL
 }
 
 /// Mira cada poco que monitores hay, hasta que se suelta lo que devuelve.
-fn vigilar_pantallas(
-    fuente: &Arc<dyn CapturerSource>,
-) -> (mpsc::Receiver<MonitorLayout>, JoinSet<()>) {
+fn vigilar_pantallas(fuente: &Arc<dyn Desktop>) -> (mpsc::Receiver<MonitorLayout>, JoinSet<()>) {
     let (envia, recibe) = mpsc::channel(1);
     let fuente = Arc::clone(fuente);
     let mut vigia = JoinSet::new();
@@ -1736,7 +1696,7 @@ fn sincronizar_sonido(
     handler: &SessionHandler,
     peer: &PeerSession,
     red: Option<u32>,
-    fuente: SoundSource,
+    escritorio: &Arc<dyn Desktop>,
 ) {
     let Some(peticion) = handler.sound_wanted() else {
         *sonido = None;
@@ -1752,9 +1712,10 @@ fn sincronizar_sonido(
     let control = SoundControl::new(red);
     let (envia, recibe) = mpsc::channel(sound::QUEUE_DEPTH);
     let suyo = Arc::clone(&control);
+    let escritorio = Arc::clone(escritorio);
     let hilo = std::thread::Builder::new()
         .name("nexus-sonido".to_owned())
-        .spawn(move || sound::serve(fuente, &suyo, &envia));
+        .spawn(move || escritorio.serve_sound(&suyo, &envia));
     if let Err(error) = hilo {
         // Sin hilo no hay quien envie: el reenvio acaba enseguida.
         tracing::error!(%error, "no se pudo crear el hilo del sonido");

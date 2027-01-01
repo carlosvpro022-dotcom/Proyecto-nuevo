@@ -784,7 +784,7 @@ fn start_attending(
         std::sync::Arc::new(crate::supervisor::StoreLookup::new(std::sync::Arc::clone(
             &state.host,
         ))),
-        std::sync::Arc::new(crate::runtime::PlatformInjectors),
+        std::sync::Arc::new(crate::desktop::LocalDesktop::default()),
         events,
     )
     .with_pairing(std::sync::Arc::new(crate::supervisor::StoreLookup::new(

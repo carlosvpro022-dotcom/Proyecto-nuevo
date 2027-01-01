@@ -16,8 +16,8 @@ pub use nexus_host_core::{
 };
 // El nucleo vive en `nexus-host-core`. Aqui se sigue llamando como siempre.
 pub use nexus_host_core::{
-    adapt, admission, courier, cut, door, error, files, host, identity, instance, runtime, screen,
-    session, signaling, sound, store, supervisor, system,
+    adapt, admission, courier, cut, desktop, door, error, files, host, identity, instance, runtime,
+    screen, session, signaling, sound, store, supervisor, system,
 };
 
 /// Cada cuanto se mira si otra copia pidio ver esta ventana.

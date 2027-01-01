@@ -56,6 +56,7 @@ use nexus_security::DeviceIdentity;
 use nexus_signaling::{AppState, Config};
 use nexus_windows_host::HostService;
 use nexus_windows_host::cut::SessionCut;
+use nexus_windows_host::desktop::LocalDesktop;
 use nexus_windows_host::door::SessionDoor;
 use nexus_windows_host::runtime::{HostRuntime, InjectorSource, RuntimeConfig, RuntimeEvent};
 use nexus_windows_host::screen::CapturerSource;
@@ -547,12 +548,14 @@ async fn main() {
         },
         identity,
         Arc::clone(&registro) as _,
-        Arc::new(EntradaEscrita),
+        Arc::new(LocalDesktop {
+            injectors: Arc::new(EntradaEscrita),
+            capturers: Arc::new(PantallaSintetica),
+            clipboards: || Box::new(PortapapelesEscrito),
+            sounds: || Box::new(Tonos::default()),
+        }),
         eventos,
     )
-    .with_capturers(Arc::new(PantallaSintetica))
-    .with_clipboards(|| Box::new(PortapapelesEscrito))
-    .with_sounds(|| Box::new(Tonos::default()))
     .with_pairing(registro)
     .with_door(puerta)
     .with_cut(corte);

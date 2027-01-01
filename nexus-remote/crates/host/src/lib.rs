@@ -7,6 +7,7 @@
 //! - [`host`]: el equipo, sus dispositivos y el emparejamiento.
 //! - [`store`]: la base de datos; [`identity`]: la clave del equipo.
 //! - [`supervisor`]: arrancar y parar; [`runtime`]: conectar y atender.
+//! - [`desktop`]: lo que se ve y se maneja, aqui o en otro proceso.
 //! - [`session`]: cada orden que llega, y si se permite.
 
 #![forbid(unsafe_code)]
@@ -15,6 +16,7 @@ pub mod adapt;
 pub mod admission;
 pub mod courier;
 pub mod cut;
+pub mod desktop;
 pub mod door;
 pub mod error;
 pub mod files;
