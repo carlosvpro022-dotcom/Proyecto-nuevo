@@ -1,85 +1,248 @@
-//! El mando de juego que crea el propio Windows 11 (ADR-0028).
+//! El mando de juego en Windows, con el controlador ViGEmBus (ADR-0028).
 //!
-//! Los juegos lo ven como uno de Xbox, sin instalar ningun controlador. No esta en
-//! Windows Server, y alli conectarlo da error.
+//! Windows no deja a un programa normal hacerse pasar por un mando: hace falta un
+//! controlador. ViGEmBus crea uno de Xbox 360, que es el que entienden casi todos los
+//! juegos. Lo instala la persona; si no esta, conectar el mando da error.
+//!
+//! Se le habla con las ordenes que define su propio codigo (`ViGEm/km/BusShared.h`).
+
+// Las llamadas a la API de Windows son intrinsecamente inseguras para Rust.
+// Cada bloque `unsafe` de este archivo lleva su justificacion.
+#![allow(unsafe_code)]
+
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use nexus_core::protocol::input::GamepadState;
-use windows::Gaming::Input::GamepadButtons;
-use windows::UI::Input::Preview::Injection::{InjectedInputGamepadInfo, InputInjector};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
+    CM_Get_Device_Interface_ListW, CR_SUCCESS,
+};
+use windows::Win32::Foundation::{ERROR_IO_PENDING, HANDLE};
+use windows::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
+use windows::Win32::System::IO::{DeviceIoControl, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::Threading::CreateEventW;
+use windows::core::GUID;
 
 use crate::error::{InputError, InputResult};
 use crate::gamepad::GamepadDevice;
 
-/// Que boton de Windows es cada uno de los nuestros.
-const BUTTONS: [(u16, GamepadButtons); 14] = [
-    (GamepadState::UP, GamepadButtons::DPadUp),
-    (GamepadState::DOWN, GamepadButtons::DPadDown),
-    (GamepadState::LEFT, GamepadButtons::DPadLeft),
-    (GamepadState::RIGHT, GamepadButtons::DPadRight),
-    (GamepadState::MENU, GamepadButtons::Menu),
-    (GamepadState::VIEW, GamepadButtons::View),
-    (GamepadState::LEFT_STICK, GamepadButtons::LeftThumbstick),
-    (GamepadState::RIGHT_STICK, GamepadButtons::RightThumbstick),
-    (GamepadState::LEFT_SHOULDER, GamepadButtons::LeftShoulder),
-    (GamepadState::RIGHT_SHOULDER, GamepadButtons::RightShoulder),
-    (GamepadState::A, GamepadButtons::A),
-    (GamepadState::B, GamepadButtons::B),
-    (GamepadState::X, GamepadButtons::X),
-    (GamepadState::Y, GamepadButtons::Y),
-];
+/// Como se anuncia el controlador.
+static BUS: GUID = GUID::from_u128(0x96E4_2B22_F5E9_42F8_B043_ED0F_932F_014F);
+
+// Las ordenes del controlador.
+const PLUG: u32 = 0x002A_A004;
+const UNPLUG: u32 = 0x002A_A008;
+const CHECK_VERSION: u32 = 0x002A_A00C;
+const WAIT_READY: u32 = 0x002A_A010;
+const SUBMIT: u32 = 0x002A_A808;
+
+/// La version de estas ordenes.
+const VERSION: u32 = 1;
+/// Cuantos sitios se prueban: otro programa puede tener ya algun mando.
+const SLOTS: u32 = 16;
+
+/// Una orden sobre un mando, o la version por la que se pregunta.
+#[repr(C)]
+struct Order {
+    size: u32,
+    serial: u32,
+}
+
+/// Que mando se conecta.
+#[repr(C)]
+struct Plug {
+    size: u32,
+    serial: u32,
+    /// Cero es uno de Xbox 360.
+    kind: u32,
+    vendor: u16,
+    product: u16,
+}
+
+/// Como esta el mando. Detras de la cabecera va lo mismo que leen los juegos.
+#[repr(C)]
+struct Report {
+    size: u32,
+    serial: u32,
+    buttons: u16,
+    left_trigger: u8,
+    right_trigger: u8,
+    left_x: i16,
+    left_y: i16,
+    right_x: i16,
+    right_y: i16,
+}
 
 /// Un mando conectado a este Windows.
-pub struct WindowsGamepad(InputInjector);
+pub struct WindowsGamepad {
+    bus: Bus,
+    serial: u32,
+}
 
 impl WindowsGamepad {
-    /// Lo conecta.
+    /// Lo conecta, y espera a que Windows lo tenga listo.
     pub fn connect() -> InputResult<Self> {
-        let injector = InputInjector::TryCreate().map_err(rejected)?;
-        injector.InitializeGamepadInjection().map_err(rejected)?;
-        Ok(Self(injector))
+        let bus = Bus::open()?;
+        let plugged = (1..=SLOTS).find_map(|serial| {
+            let plug = Plug {
+                size: size::<Plug>(),
+                serial,
+                kind: 0,
+                vendor: 0x045E,
+                product: 0x028E,
+            };
+            bus.send(PLUG, &plug).ok().map(|()| serial)
+        });
+        let serial = plugged.ok_or_else(|| rejected("el controlador no admite otro mando"))?;
+        let pad = Self { bus, serial };
+        pad.bus.send(WAIT_READY, &pad.order())?;
+        // Recien conectado, las palancas no estan del todo en el centro.
+        pad.put(&GamepadState::default())?;
+        Ok(pad)
+    }
+
+    fn put(&self, state: &GamepadState) -> InputResult<()> {
+        // Los botones van en los mismos bits que los nuestros.
+        let report = Report {
+            size: size::<Report>(),
+            serial: self.serial,
+            buttons: state.buttons,
+            left_trigger: state.left_trigger,
+            right_trigger: state.right_trigger,
+            left_x: state.left_x,
+            left_y: state.left_y,
+            right_x: state.right_x,
+            right_y: state.right_y,
+        };
+        self.bus.send(SUBMIT, &report)
+    }
+
+    const fn order(&self) -> Order {
+        Order {
+            size: size::<Order>(),
+            serial: self.serial,
+        }
     }
 }
 
 impl GamepadDevice for WindowsGamepad {
     fn show(&mut self, state: &GamepadState) -> InputResult<()> {
-        put(&self.0, state).map_err(rejected)
+        self.put(state)
     }
 }
 
 impl Drop for WindowsGamepad {
     fn drop(&mut self) {
-        // Si falla no hay nada mas que hacer: Windows lo quita al acabar el programa.
-        let _ = self.0.UninitializeGamepadInjection();
+        // Si falla no importa: el controlador lo quita al cerrarse el programa.
+        let _ = self.bus.send(UNPLUG, &self.order());
     }
 }
 
-fn put(injector: &InputInjector, state: &GamepadState) -> windows::core::Result<()> {
-    let info = InjectedInputGamepadInfo::new()?;
-    let pressed = BUTTONS
-        .iter()
-        .filter(|(ours, _)| state.buttons & ours != 0)
-        .fold(GamepadButtons::None, |all, (_, theirs)| all | *theirs);
-    info.SetButtons(pressed)?;
-    info.SetLeftTrigger(f64::from(state.left_trigger) / f64::from(u8::MAX))?;
-    info.SetRightTrigger(f64::from(state.right_trigger) / f64::from(u8::MAX))?;
-    // El recorrido negativo tiene un paso mas: se recorta para no pasarse de -1.
-    let stick = |at: i16| (f64::from(at) / f64::from(i16::MAX)).max(-1.0);
-    info.SetLeftThumbstickX(stick(state.left_x))?;
-    info.SetLeftThumbstickY(stick(state.left_y))?;
-    info.SetRightThumbstickX(stick(state.right_x))?;
-    info.SetRightThumbstickY(stick(state.right_y))?;
-    injector.InjectGamepadInput(&info)
+/// El controlador, abierto. Al cerrarlo se desconecta lo que se conecto con el.
+struct Bus {
+    device: File,
+    /// Por donde avisa de que acabo cada orden.
+    done: OwnedHandle,
 }
 
-#[allow(clippy::needless_pass_by_value)]
-fn rejected(error: windows::core::Error) -> InputError {
-    InputError::SystemRejected(error.to_string())
+impl Bus {
+    fn open() -> InputResult<Self> {
+        let path = bus_path().ok_or_else(|| rejected("no esta instalado ViGEmBus"))?;
+        let device = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(FILE_FLAG_OVERLAPPED.0)
+            .open(path)
+            .map_err(rejected)?;
+        // SEGURIDAD: no recibe punteros, y el identificador que devuelve es nuevo y no lo
+        // tiene nadie mas.
+        let done = unsafe {
+            let event = CreateEventW(None, true, false, None).map_err(rejected)?;
+            OwnedHandle::from_raw_handle(event.0)
+        };
+        let bus = Self { device, done };
+        let version = Order {
+            size: size::<Order>(),
+            serial: VERSION,
+        };
+        bus.send(CHECK_VERSION, &version)?;
+        Ok(bus)
+    }
+
+    /// Da una orden y espera a que acabe.
+    fn send<T>(&self, code: u32, order: &T) -> InputResult<()> {
+        let device = HANDLE(self.device.as_raw_handle());
+        let mut wait = OVERLAPPED {
+            hEvent: HANDLE(self.done.as_raw_handle()),
+            ..OVERLAPPED::default()
+        };
+        let mut written = 0;
+        // SEGURIDAD: `order` y `wait` viven hasta que `GetOverlappedResult` dice que la
+        // orden acabo, porque se le pide esperar. Si no llego a empezar, nadie los usa.
+        // Los dos identificadores son de `self` y siguen abiertos.
+        unsafe {
+            let started = DeviceIoControl(
+                device,
+                code,
+                Some(std::ptr::from_ref(order).cast()),
+                size::<T>(),
+                None,
+                0,
+                None,
+                Some(&raw mut wait),
+            );
+            match started {
+                Err(error) if error.code() != ERROR_IO_PENDING.to_hresult() => Err(error),
+                _ => GetOverlappedResult(device, &raw const wait, &raw mut written, true),
+            }
+        }
+        .map_err(rejected)
+    }
+}
+
+/// Donde esta el controlador, si esta instalado.
+fn bus_path() -> Option<String> {
+    let mut length = 0;
+    // SEGURIDAD: solo escribe el tamano en `length`.
+    let found = unsafe {
+        CM_Get_Device_Interface_List_SizeW(
+            &raw mut length,
+            &raw const BUS,
+            None,
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+        )
+    };
+    if found != CR_SUCCESS {
+        return None;
+    }
+    let mut paths = vec![0; usize::try_from(length).ok()?];
+    // SEGURIDAD: escribe como mucho lo que mide `paths`, que se le da como porcion.
+    let found = unsafe {
+        CM_Get_Device_Interface_ListW(
+            &raw const BUS,
+            None,
+            &mut paths,
+            CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
+        )
+    };
+    let first = paths.split(|unit| *unit == 0).next()?;
+    (found == CR_SUCCESS && !first.is_empty()).then(|| String::from_utf16_lossy(first))
+}
+
+/// Lo que ocupa una orden. Todas son de unos pocos bytes.
+#[allow(clippy::cast_possible_truncation)]
+const fn size<T>() -> u32 {
+    size_of::<T>() as u32
+}
+
+fn rejected(why: impl std::fmt::Display) -> InputError {
+    InputError::SystemRejected(why.to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    #![allow(unsafe_code)]
-
     use super::*;
     use crate::gamepad::HeldGamepad;
     use std::time::{Duration, Instant};
@@ -104,11 +267,18 @@ mod tests {
 
     /// Crea un mando de verdad y lo mira con la misma funcion que usan los juegos.
     ///
-    /// Aparte porque necesita un Windows 11 sin ningun mando conectado. En Windows
-    /// Server no se puede: ver el trabajo «El mando en Windows 11» de la integracion.
+    /// Aparte porque necesita el controlador, que en Windows Server no funciona: ver el
+    /// trabajo «El mando en Windows 11» de la integracion. Se repite porque otra manera
+    /// de hacerlo solo iba bien las primeras veces.
     #[test]
-    #[ignore = "necesita Windows 11 y ningun otro mando"]
+    #[ignore = "necesita Windows 11 con ViGEmBus y ningun otro mando"]
     fn los_juegos_ven_el_mando_tal_como_se_pone() {
+        for _ in 0..10 {
+            check_once();
+        }
+    }
+
+    fn check_once() {
         assert!(seen().is_none(), "ya hay un mando conectado");
         let start = Instant::now();
         let held = HeldGamepad::open(WindowsGamepad::connect).expect("Windows lo crea");
@@ -116,7 +286,7 @@ mod tests {
         println!("lo ven a los {:?}", wait("aparece", || seen().is_some()));
 
         // Nuestros botones van en el mismo orden que los que leen los juegos.
-        for (button, _) in BUTTONS {
+        for button in (0..16).map(|n| 1 << n).filter(|n| n & 0x0C00 == 0) {
             let state = GamepadState {
                 buttons: button,
                 ..GamepadState::default()
@@ -136,21 +306,20 @@ mod tests {
             right_y: 16_384,
         };
         held.show(state).expect("se pone");
-        let near = |a: i16, b: i16| i32::from(a).abs_diff(i32::from(b)) <= 2;
         let took = wait("gatillos y palancas", || {
             seen().is_some_and(|pad| {
                 pad.bLeftTrigger == 255
-                    && pad.bRightTrigger.abs_diff(128) <= 1
-                    && near(pad.sThumbLX, state.left_x)
-                    && near(pad.sThumbLY, state.left_y)
-                    && near(pad.sThumbRX, state.right_x)
-                    && near(pad.sThumbRY, state.right_y)
+                    && pad.bRightTrigger == 128
+                    && pad.sThumbLX == state.left_x
+                    && pad.sThumbLY == state.left_y
+                    && pad.sThumbRX == state.right_x
+                    && pad.sThumbRY == state.right_y
             })
         });
         println!("un cambio se ve a los {took:?}");
 
         let took = wait("se suelta solo", || {
-            seen().is_some_and(|pad| pad.bLeftTrigger == 0 && near(pad.sThumbLX, 0))
+            seen().is_some_and(|pad| pad.bLeftTrigger == 0 && pad.sThumbLX == 0)
         });
         println!("sin noticias se suelta a los {took:?}");
         drop(held);

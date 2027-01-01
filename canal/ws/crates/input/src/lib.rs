@@ -21,7 +21,7 @@
 //! ## De plataforma
 //!
 //! - [`platform::windows`]: las llamadas a `SendInput`.
-//! - `platform::gamepad`: el mando que crea Windows 11 (ADR-0028).
+//! - `platform::gamepad`: el mando, con el controlador ViGEmBus (ADR-0028).
 //!
 //! La separacion es deliberada: toda la validacion que protege al host ocurre
 //! en la mitad portable, que se prueba de forma exhaustiva en cualquier
