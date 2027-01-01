@@ -9,10 +9,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        s: [windows-2025, windows-2022, windows-11-arm]
+        s: [windows-11-arm]
     runs-on: ${{ matrix.s }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: powershell
-        run: ./canal/mando.ps1
+        run: ./canal/nativo.ps1

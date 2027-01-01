@@ -1,0 +1,61 @@
+mod bus;
+use std::time::{Duration, Instant};
+use windows::Gaming::Input::{Gamepad, GamepadButtons, RawGameController};
+use windows::UI::Input::Preview::Injection::{InjectedInputGamepadInfo, InputInjector};
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+type R = Result<(), Box<dyn std::error::Error>>;
+fn leer(cuanto: u64) {
+    let fin = Instant::now() + Duration::from_secs(cuanto);
+    let mut antes = String::new();
+    while Instant::now() < fin {
+        let mut ve = String::new();
+        for n in 0..4 {
+            let mut s = XINPUT_STATE::default();
+            if unsafe { XInputGetState(n, &mut s) } == 0 {
+                ve += &format!("XInput{n} botones {:04x} izq {} gat {}; ", s.Gamepad.wButtons.0, s.Gamepad.sThumbLX, s.Gamepad.bRightTrigger);
+            }
+        }
+        if let Ok(g) = Gamepad::Gamepads() {
+            for g in g { if let Ok(r) = g.GetCurrentReading() { ve += &format!("WGI {:x} {:.2}; ", r.Buttons.0, r.LeftThumbstickX); } }
+        }
+        if let Ok(g) = RawGameController::RawGameControllers() { ve += &format!("crudos {}", g.Size().unwrap_or(0)); }
+        if ve != antes { println!("LEE {ve}"); antes = ve; }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+fn windows_solo() -> R {
+    let i = InputInjector::TryCreate()?;
+    i.InitializeGamepadInjection()?;
+    println!("PONE con lo de Windows");
+    std::thread::sleep(Duration::from_secs(2));
+    for v in 0..6 {
+        let m = InjectedInputGamepadInfo::new()?;
+        if v % 2 == 0 { m.SetButtons(GamepadButtons::A)?; m.SetLeftThumbstickX(0.5)?; m.SetRightTrigger(1.0)?; }
+        i.InjectGamepadInput(&m)?;
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    i.UninitializeGamepadInjection()?;
+    Ok(())
+}
+fn vigem() -> R {
+    let b = bus::Bus::open()?;
+    let t = Instant::now(); let mut n = 1;
+    while let Err(e) = b.plug(n) { println!("hueco {n}: {e}"); n += 1; if n > 4 { return Err(e.into()); } }
+    let puesto = t.elapsed(); b.ready(n)?;
+    println!("PONE con ViGEm: enchufar {puesto:?}, listo {:?}", t.elapsed());
+    std::thread::sleep(Duration::from_secs(2));
+    for v in 0..6 {
+        let g = if v % 2 == 0 { bus::Report { buttons: 0x1000, lx: 16000, rt: 255, ..Default::default() } } else { bus::Report::default() };
+        let t = Instant::now(); b.send(n, g)?; println!("enviado en {:?}", t.elapsed());
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    if std::env::args().nth(2).is_none() { b.unplug(n)?; println!("desenchufado"); }
+    Ok(())
+}
+fn main() {
+    let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+    std::panic::set_hook(Box::new(|i| println!("PANICO {i}"))); println!("arranca"); let que = std::env::args().nth(1).unwrap_or_default();
+    let r = match que.as_str() { "leer" => { leer(9); Ok(()) } "windows" => windows_solo(), _ => vigem() };
+    if let Err(e) = r { println!("NO {que}: {e:?}"); }
+}
