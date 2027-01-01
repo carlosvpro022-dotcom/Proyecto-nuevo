@@ -11,7 +11,7 @@
 
 use nexus_core::monitor::MonitorLayout;
 use nexus_core::protocol::input::{
-    InputEvent, KeyCode, KeyState, Modifiers, PointerButton, ScrollDelta,
+    GamepadState, InputEvent, KeyCode, KeyState, Modifiers, PointerButton, ScrollDelta,
 };
 
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,10 @@ pub enum ResolvedInput {
         /// Teclas a pulsar.
         keys: Vec<KeyCode>,
     },
+    /// Conectar un mando de juego, o desconectarlo.
+    ConnectGamepad(bool),
+    /// Poner asi el mando conectado.
+    Gamepad(GamepadState),
 }
 
 /// Traduce un evento del protocolo a una orden absoluta.
@@ -111,6 +115,7 @@ pub fn resolve(
             modifiers: *modifiers,
             keys: keys.clone(),
         }),
+        InputEvent::Gamepad { state } => Ok(ResolvedInput::Gamepad(*state)),
     }
 }
 

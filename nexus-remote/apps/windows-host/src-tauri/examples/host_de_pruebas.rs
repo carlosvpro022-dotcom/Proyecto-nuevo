@@ -259,6 +259,10 @@ struct EntradaEscrita;
 /// Si se hace como Windows con un juego que no deja mover el raton desde fuera.
 static SIN_RATON: AtomicBool = AtomicBool::new(false);
 
+/// Lo que hace el equipo con los mandos, segun la ultima orden `mando`: `bien`, `falta` si
+/// no puede crearlos, o `perdido` si lo crea y luego deja de admitirlo.
+static MANDO: Mutex<String> = Mutex::new(String::new());
+
 impl InjectorSource for EntradaEscrita {
     fn create(&self) -> Box<dyn InputInjector + Send> {
         Box::new(Self)
@@ -271,6 +275,13 @@ impl InputInjector for EntradaEscrita {
     }
 
     fn inject(&mut self, input: &ResolvedInput) -> InputResult<()> {
+        let mando = MANDO.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if matches!(
+            (mando.as_str(), input),
+            ("falta", ResolvedInput::ConnectGamepad(true)) | ("perdido", ResolvedInput::Gamepad(_))
+        ) {
+            return Err(InputError::SystemRejected("prueba".to_owned()));
+        }
         if SIN_RATON.load(Ordering::Relaxed) {
             return Err(InputError::SystemRejected("prueba".to_owned()));
         }
@@ -452,6 +463,17 @@ fn atender_ordenes(
             ("cortar", _) => {
                 if let Some(sesion) = *en_curso.lock().unwrap_or_else(PoisonError::into_inner) {
                     corte.cut(sesion);
+                }
+            }
+            ("mando", como) => {
+                como.clone_into(&mut MANDO.lock().unwrap_or_else(PoisonError::into_inner));
+            }
+            ("solo-ver", _) => {
+                for dispositivo in host.list_devices().unwrap_or_default() {
+                    let quedan = PermissionSet::view_only();
+                    if let Err(error) = host.set_device_permissions(dispositivo.info.id, quedan) {
+                        eprintln!("[ordenes] {error}");
+                    }
                 }
             }
             ("raton", como) => SIN_RATON.store(como == "no", Ordering::Relaxed),

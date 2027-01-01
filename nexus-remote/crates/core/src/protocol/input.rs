@@ -100,6 +100,63 @@ pub struct ScrollDelta {
     pub y: i16,
 }
 
+/// Como esta un mando de juego en un momento dado.
+///
+/// Va entero y no boton a boton: por el canal de los movimientos se pierden mensajes, y
+/// asi el siguiente lo corrige todo. Los rangos son los de un mando de Xbox, y al ser
+/// enteros no hay ningun valor fuera de ellos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GamepadState {
+    /// Botones pulsados, uno por bit. Ver las constantes de este tipo.
+    pub buttons: u16,
+    /// Gatillo izquierdo, de 0 a 255.
+    pub left_trigger: u8,
+    /// Gatillo derecho, de 0 a 255.
+    pub right_trigger: u8,
+    /// Palanca izquierda, positivo a la derecha.
+    pub left_x: i16,
+    /// Palanca izquierda, positivo hacia arriba.
+    pub left_y: i16,
+    /// Palanca derecha, positivo a la derecha.
+    pub right_x: i16,
+    /// Palanca derecha, positivo hacia arriba.
+    pub right_y: i16,
+}
+
+impl GamepadState {
+    /// Cruceta hacia arriba.
+    pub const UP: u16 = 1;
+    /// Cruceta hacia abajo.
+    pub const DOWN: u16 = 1 << 1;
+    /// Cruceta a la izquierda.
+    pub const LEFT: u16 = 1 << 2;
+    /// Cruceta a la derecha.
+    pub const RIGHT: u16 = 1 << 3;
+    /// Boton de menu, el de empezar.
+    pub const MENU: u16 = 1 << 4;
+    /// Boton de vista, el de volver.
+    pub const VIEW: u16 = 1 << 5;
+    /// Palanca izquierda pulsada.
+    pub const LEFT_STICK: u16 = 1 << 6;
+    /// Palanca derecha pulsada.
+    pub const RIGHT_STICK: u16 = 1 << 7;
+    /// Boton superior izquierdo.
+    pub const LEFT_SHOULDER: u16 = 1 << 8;
+    /// Boton superior derecho.
+    pub const RIGHT_SHOULDER: u16 = 1 << 9;
+    /// Boton A.
+    pub const A: u16 = 1 << 12;
+    /// Boton B.
+    pub const B: u16 = 1 << 13;
+    /// Boton X.
+    pub const X: u16 = 1 << 14;
+    /// Boton Y.
+    pub const Y: u16 = 1 << 15;
+
+    /// Los bits que no son ningun boton.
+    const UNUSED: u16 = 0b11 << 10;
+}
+
 /// Evento de entrada enviado del controlador al host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -153,6 +210,14 @@ pub enum InputEvent {
         /// Teclas a pulsar mientras los modificadores estan activos.
         keys: Vec<KeyCode>,
     },
+    /// Pone el mando de juego como esta ahora el de quien controla.
+    ///
+    /// Antes hay que conectarlo con `SetGamepadConnected`. Hay que repetirlo aunque no
+    /// cambie nada: si deja de llegar, el host lo suelta todo.
+    Gamepad {
+        /// Como esta.
+        state: GamepadState,
+    },
 }
 
 impl InputEvent {
@@ -172,6 +237,7 @@ impl InputEvent {
                 x.is_finite() && y.is_finite() && (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y)
             }
             Self::PointerButton { .. } | Self::Scroll { .. } => true,
+            Self::Gamepad { state } => state.buttons & GamepadState::UNUSED == 0,
             Self::Key { code, .. } => code.is_well_formed(),
             Self::Text { text } => !text.is_empty() && text.len() <= Self::MAX_TEXT_LEN,
             Self::Chord { keys, .. } => {
@@ -183,11 +249,13 @@ impl InputEvent {
     }
 
     /// Indica si el evento necesita el permiso de teclado en lugar de raton.
+    ///
+    /// El mando tambien: son botones, y no da mas poder que el teclado.
     #[must_use]
     pub const fn needs_keyboard_permission(&self) -> bool {
         matches!(
             self,
-            Self::Key { .. } | Self::Text { .. } | Self::Chord { .. }
+            Self::Key { .. } | Self::Text { .. } | Self::Chord { .. } | Self::Gamepad { .. }
         )
     }
 }
@@ -302,6 +370,33 @@ mod tests {
             }
             .needs_keyboard_permission()
         );
+    }
+
+    #[test]
+    fn un_mando_solo_admite_sus_botones_y_sus_rangos() {
+        let leer = |botones: &str, palanca: &str| {
+            serde_json::from_str::<InputEvent>(&format!(
+                r#"{{"kind":"gamepad","state":{{"buttons":{botones},"left_trigger":255,
+                "right_trigger":0,"left_x":{palanca},"left_y":0,"right_x":0,"right_y":0}}}}"#
+            ))
+        };
+        let bueno = leer("4097", "-32768").expect("se lee");
+        assert!(bueno.is_valid() && bueno.needs_keyboard_permission());
+        assert_eq!(
+            bueno,
+            InputEvent::Gamepad {
+                state: GamepadState {
+                    buttons: GamepadState::A | GamepadState::UP,
+                    left_trigger: 255,
+                    left_x: i16::MIN,
+                    ..GamepadState::default()
+                }
+            }
+        );
+        assert!(!leer("1024", "0").expect("se lee").is_valid());
+        for malo in ["32768", "0.5", "null"] {
+            assert!(leer("0", malo).is_err(), "{malo}");
+        }
     }
 
     #[test]

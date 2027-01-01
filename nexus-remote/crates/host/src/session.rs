@@ -22,7 +22,7 @@ use nexus_core::{
     CoreError, Permission, PermissionSet, QualityPreset, QualityProfile, RequestId, Timestamp,
 };
 use nexus_file_transfer::AccessPolicy;
-use nexus_input::{InputInjector, resolve};
+use nexus_input::{InputInjector, ResolvedInput, resolve};
 use nexus_power::{PowerControl, PowerError, default_power};
 
 use crate::error::{HostError, HostResult};
@@ -66,6 +66,10 @@ pub struct SessionHandler {
     current_request: RequestId,
     /// La orden de raton o teclado mas nueva que se ha atendido, si hay alguna.
     last_input: Option<RequestId>,
+    /// Lo mismo, del mando: lo que se pierde de uno no afecta al otro.
+    last_gamepad: Option<RequestId>,
+    /// Si esta sesion ha conectado un mando.
+    gamepad: bool,
     files: Box<dyn Files>,
     /// Las carpetas en vigor, para saber si cambian.
     shared: AccessPolicy,
@@ -123,6 +127,8 @@ impl SessionHandler {
             power: default_power(),
             current_request: RequestId::FIRST,
             last_input: None,
+            last_gamepad: None,
+            gamepad: false,
             // Sin carpetas declaradas no se comparte nada. Es el valor por
             // omision a proposito: el acceso al disco se concede, no se hereda
             // de tener permiso de archivos.
@@ -316,8 +322,8 @@ impl SessionHandler {
     /// Atiende un mensaje del canal de los movimientos.
     ///
     /// Alli las cosas se pierden y se adelantan unas a otras, asi que solo se admite lo
-    /// que lo aguanta: mover el raton. Un movimiento que llega despues de algo mas
-    /// nuevo no se aplica, porque llevaria el cursor hacia atras.
+    /// que lo aguanta: mover el raton, y como esta el mando. Lo que llega despues de
+    /// algo mas nuevo no se aplica, porque llevaria el cursor o el mando hacia atras.
     ///
     /// # Errors
     ///
@@ -327,17 +333,20 @@ impl SessionHandler {
             Ok(decodificado) => decodificado,
             Err(reason) => return self.deny("bad_request", &reason).map(Some),
         };
-        if !matches!(
-            request,
+        let ultima = match request {
             ControlRequest::Input {
-                event: InputEvent::PointerMove { .. }
+                event: InputEvent::PointerMove { .. },
+            } => self.last_input,
+            ControlRequest::Input {
+                event: InputEvent::Gamepad { .. },
+            } => self.last_gamepad,
+            _ => {
+                return self
+                    .deny("bad_request", "por este canal solo van los movimientos")
+                    .map(Some);
             }
-        ) {
-            return self
-                .deny("bad_request", "por este canal solo se mueve el raton")
-                .map(Some);
-        }
-        if self.last_input.is_some_and(|ultima| id <= ultima) {
+        };
+        if ultima.is_some_and(|ultima| id <= ultima) {
             return Ok(None);
         }
         self.attend(id, request)
@@ -376,7 +385,12 @@ impl SessionHandler {
     fn dispatch(&mut self, request: ControlRequest) -> HostResult<Option<String>> {
         match request {
             ControlRequest::Input { event } => {
-                self.last_input = self.last_input.max(Some(self.current_request));
+                let ultima = if matches!(event, InputEvent::Gamepad { .. }) {
+                    &mut self.last_gamepad
+                } else {
+                    &mut self.last_input
+                };
+                *ultima = (*ultima).max(Some(self.current_request));
                 self.handle_input(&event)
             }
             // No cuenta como orden: no cambia nada, y quien mira la pantalla la usa
@@ -470,6 +484,7 @@ impl SessionHandler {
             }
             // Aqui solo se apunta: quien captura es otro hilo, y si no puede lo dice
             // con `HostEvent::SoundStopped`.
+            ControlRequest::SetGamepadConnected { connected } => self.set_gamepad(connected),
             ControlRequest::SetAudioEnabled { enabled } => {
                 self.sound_requests += u64::from(enabled);
                 self.sound = enabled;
@@ -550,6 +565,9 @@ impl SessionHandler {
         if entrada {
             self.release_inputs();
         }
+        if !self.permissions.has(Permission::ControlKeyboard) {
+            self.disconnect_gamepad();
+        }
         self.sound &= self.permissions.has(Permission::ReceiveAudio);
         let mut avisos = Vec::new();
         if leer {
@@ -582,6 +600,7 @@ impl SessionHandler {
         if let Err(error) = self.injector.release_all() {
             tracing::warn!(%error, "no se pudo soltar lo que quedaba pulsado");
         }
+        self.disconnect_gamepad();
         self.files.end();
         self.pending_downloads.clear();
     }
@@ -611,12 +630,45 @@ impl SessionHandler {
         }
     }
 
+    /// Conecta o desconecta el mando de juego.
+    fn set_gamepad(&mut self, connected: bool) -> HostResult<Option<String>> {
+        match self
+            .injector
+            .inject(&ResolvedInput::ConnectGamepad(connected))
+        {
+            Ok(()) => {
+                self.gamepad = connected;
+                self.applied = self.applied.saturating_add(1);
+                self.respond(ControlResponse::Ack).map(Some)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "no se pudo conectar el mando");
+                self.deny("gamepad_unavailable", "el equipo no puede crear un mando")
+                    .map(Some)
+            }
+        }
+    }
+
+    /// Desconecta el mando, si esta sesion conecto uno.
+    fn disconnect_gamepad(&mut self) {
+        if std::mem::take(&mut self.gamepad)
+            && let Err(error) = self.injector.inject(&ResolvedInput::ConnectGamepad(false))
+        {
+            tracing::warn!(%error, "no se pudo desconectar el mando");
+        }
+    }
+
     /// Traduce un evento de entrada a coordenadas reales y lo inyecta.
     ///
     /// Un evento valido no lleva respuesta: la pantalla ya es la respuesta.
     /// Solo se contesta cuando algo falla, para que el otro extremo sepa por
     /// que no se movio nada.
     fn handle_input(&mut self, event: &InputEvent) -> HostResult<Option<String>> {
+        if matches!(event, InputEvent::Gamepad { .. }) && !self.gamepad {
+            return self
+                .deny("injection_failed", "no hay ningun mando conectado")
+                .map(Some);
+        }
         let resolved = match resolve(event, &self.monitors, self.active_monitor) {
             Ok(resolved) => resolved,
             Err(error) => return self.deny("invalid_input", &error.to_string()).map(Some),
@@ -733,9 +785,9 @@ impl SessionHandler {
 mod tests {
     use super::*;
     use nexus_core::monitor::MonitorInfo;
-    use nexus_core::protocol::input::{InputEvent, KeyState, PointerButton};
+    use nexus_core::protocol::input::{GamepadState, InputEvent, KeyState, PointerButton};
     use nexus_core::{Permission, QualityPreset, QualityProfile};
-    use nexus_input::{RecordingInjector, ResolvedInput};
+    use nexus_input::RecordingInjector;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
@@ -839,6 +891,98 @@ mod tests {
                 }
             })
         }
+    }
+
+    fn mando(buttons: u16) -> ControlRequest {
+        ControlRequest::Input {
+            event: InputEvent::Gamepad {
+                state: GamepadState {
+                    buttons,
+                    ..GamepadState::default()
+                },
+            },
+        }
+    }
+
+    #[test]
+    fn el_mando_solo_se_mueve_conectado_y_se_desconecta_con_la_sesion() {
+        let conectar = |connected| ControlRequest::SetGamepadConnected { connected };
+        let conectado = ResolvedInput::ConnectGamepad;
+        let mut probe = Probe::with(PermissionSet::standard());
+        let a = GamepadState::A;
+        assert!(matches!(
+            probe.send(mando(a)),
+            Some(ControlResponse::Denied { .. })
+        ));
+        assert!(probe.injector.injected().is_empty());
+
+        assert_eq!(probe.send(conectar(true)), Some(ControlResponse::Ack));
+        assert_eq!(probe.send(mando(a)), None);
+        let pulsado = ResolvedInput::Gamepad(GamepadState {
+            buttons: a,
+            ..GamepadState::default()
+        });
+        assert_eq!(probe.injector.injected(), [conectado(true), pulsado]);
+
+        probe.handler.end();
+        probe.handler.end();
+        let hecho = probe.injector.injected();
+        assert_eq!(hecho[2..], [conectado(false)], "una vez, y no dos");
+    }
+
+    #[test]
+    fn sin_permiso_de_teclado_no_hay_mando_y_quitarlo_lo_desconecta() {
+        let conectar = ControlRequest::SetGamepadConnected { connected: true };
+        let mut probe = Probe::with(PermissionSet::view_only());
+        for request in [conectar.clone(), mando(0)] {
+            assert!(matches!(
+                probe.send(request),
+                Some(ControlResponse::Denied { code, .. }) if code == "permission_denied"
+            ));
+        }
+        assert!(probe.injector.injected().is_empty());
+
+        let mut probe = Probe::with(PermissionSet::standard());
+        probe.send(conectar);
+        let sin_teclado =
+            PermissionSet::from_iter([Permission::ViewScreen, Permission::ControlPointer]);
+        probe.handler.set_permissions(sin_teclado).expect("avisa");
+        assert_eq!(
+            probe.injector.injected(),
+            [true, false].map(ResolvedInput::ConnectGamepad)
+        );
+    }
+
+    #[test]
+    fn por_el_canal_de_los_movimientos_el_mando_y_el_raton_no_se_estorban() {
+        let mut probe = Probe::with(PermissionSet::standard());
+        probe.send(ControlRequest::SetGamepadConnected { connected: true });
+        let mut mandar = |id, request| {
+            let raw = Envelope::at(
+                Timestamp(1),
+                ControlMessage::request(RequestId(id), request),
+            )
+            .encode()
+            .expect("codifica");
+            probe.handler.handle_pointer(&raw).expect("no falla")
+        };
+        let mover = ControlRequest::Input {
+            event: InputEvent::PointerMove { x: 0.5, y: 0.5 },
+        };
+        assert_eq!(mandar(20, mando(GamepadState::A)), None);
+        // Es mas viejo que lo del mando, pero no mas que lo ultimo del raton.
+        assert_eq!(mandar(15, mover), None);
+        // Este si llega tarde: pondria el mando como ya no esta.
+        assert_eq!(mandar(19, mando(0)), None);
+        assert!(
+            mandar(30, ControlRequest::SetGamepadConnected { connected: false })
+                .expect("contesta")
+                .contains("bad_request"),
+            "conectarlo no puede perderse"
+        );
+        let hecho = probe.injector.injected();
+        assert_eq!(hecho.len(), 3, "{hecho:?}");
+        assert!(matches!(hecho[2], ResolvedInput::MoveCursor { .. }));
     }
 
     #[test]

@@ -1,0 +1,56 @@
+# ADR-0028 · Jugar en el PC con un mando conectado al iPad
+
+Estado: aceptada, el 01/01/2027. Pedida por el propietario.
+
+## Contexto
+
+El mando se conecta por Bluetooth al iPad, no al PC. Steam Link solo sirve para juegos de Steam.
+Un juego de Windows espera un mando conectado a ese Windows, así que hay que crear uno.
+
+## Decisión
+
+1. **La página lee el mando con la función del navegador** (`navigator.getGamepads`). No hay que
+   instalar nada en el iPad.
+2. **Viaja entero cada vez**: botones, gatillos y palancas. Va por el canal de los movimientos
+   ([ADR-0021](ADR-0021-movimientos-del-raton-aparte.md)), donde lo perdido no se repite, y el
+   siguiente lo corrige.
+3. **Conectarlo es una petición aparte**, `set_gamepad_connected`, que sí se contesta. El PC no
+   crea ningún mando hasta que se pide, y lo quita al acabar la sesión.
+4. **Sin noticias durante un segundo, se suelta todo.** La página repite el estado cada cuarto de
+   segundo aunque no cambie. Así un corte no deja el acelerador apretado.
+5. **Usa el permiso del teclado.** No da más poder que él. Un permiso nuevo obligaría a tocar los
+   dispositivos ya emparejados, y una versión anterior no podría leer su registro.
+6. **En Windows lo crea [ViGEmBus](https://github.com/nefarius/ViGEmBus)**, un controlador firmado
+   que usan otros programas de este tipo. Los juegos ven un mando de Xbox 360. Se instala aparte,
+   lo decide la persona, y sin él todo lo demás funciona igual.
+
+## Alternativas descartadas
+
+- **La inyección de mandos del propio Windows** (`InputInjector`). No pide instalar nada, pero en
+  Windows 11 los juegos dejaron de ver los botones después de unas cuantas conexiones, y desde un
+  usuario sin privilegios no apareció ningún mando, aunque Windows contestaba que sí.
+- **Una biblioteca para hablar con ViGEmBus.** Son cinco órdenes; se escriben con el paquete
+  `windows`, que ya se usaba.
+
+## Comprobado
+
+En Windows 11 (ARM, en GitHub), leyendo el mando con XInput, la función que usan los juegos:
+
+- 34 conexiones y 340 pulsaciones, todas vistas, también desde un usuario sin privilegios.
+- Los 14 botones, los gatillos y las palancas, en 10 conexiones seguidas. Conectarlo tarda entre
+  11 y 78 ms, y un cambio se ve entre 1,5 y 12 ms después.
+- Sin noticias se suelta solo, y al acabar el programa desaparece.
+
+`scripts/verificar-mando.mjs`, en Chromium y con la conexión de verdad: cada botón llega al suyo,
+60 estados por segundo, y vuelve solo tras un corte. Ahí el mando es inventado.
+
+**Sin probar**: un mando de verdad en Safari, un juego de verdad, y Windows en un procesador Intel
+o AMD.
+
+## Consecuencias
+
+- El proyecto ViGEmBus está archivado desde noviembre de 2023: funciona en Windows 11, pero no
+  habrá correcciones. En Windows Server no funciona.
+- Un juego con antitrampas puede no aceptarlo. No se intenta evitar.
+- Un solo mando, sin vibración, y sin el botón de Xbox, que se lo queda el iPad.
+- Con el mando puesto, la pantalla del iPad no se apaga sola.

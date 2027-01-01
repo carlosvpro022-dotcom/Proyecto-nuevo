@@ -24,7 +24,7 @@ const INSISTIR_MS = 120_000;
 const ESPERAS_MS = [0, 1_000, 2_000, 3_000];
 
 /** Lo que cuenta una conexion. */
-export interface Avisos extends Pick<Observador, "paso" | "pantalla" | "pantallas" | "sonido" | "sinSonido" | "sinRaton"> {
+export interface Avisos extends Pick<Observador, "paso" | "pantalla" | "pantallas" | "sonido" | "sinSonido" | "sinRaton" | "sinMando"> {
   /** Se perdio el camino y se esta intentando volver. */
   volviendo(): void;
   /** Se habla con el PC, por primera vez o de nuevo. */
@@ -108,6 +108,7 @@ export class Conexion {
         sonido: (flujo) => this.avisos.sonido(flujo),
         sinSonido: (aviso) => this.avisos.sinSonido(aviso),
         sinRaton: () => this.avisos.sinRaton(),
+        sinMando: (negado) => this.avisos.sinMando(negado),
         pantallas: (vista) => {
           this.vista = vista;
           this.avisos.pantallas(vista);
@@ -226,10 +227,15 @@ export class Conexion {
     this.despertar = null;
   }
 
-  /** Envia un evento de raton o teclado. Sin sesion se pierde, y es lo correcto:
+  /** Si ahora mismo hay una sesion con el PC. */
+  viva(): boolean {
+    return this.sesion !== null;
+  }
+
+  /** Envia un evento de raton, teclado o mando. Sin sesion se pierde, y es lo correcto:
    *  lo que se pulso mirando una imagen parada no debe llegar despues. */
-  enviarEntrada(evento: Record<string, unknown>): void {
-    this.sesion?.enviarEntrada(evento);
+  enviarEntrada(evento: Record<string, unknown>, seguro = false): void {
+    this.sesion?.enviarEntrada(evento, seguro);
   }
 
   /** Pasa a ver la siguiente pantalla del PC. */

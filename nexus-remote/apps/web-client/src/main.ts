@@ -8,6 +8,7 @@
 import { Conexion } from "./conexion.js";
 import { conectarEntrada } from "./entrada.js";
 import { Explorador } from "./explorador.js";
+import { Mando } from "./mando.js";
 import { Sonido } from "./sonido.js";
 import { copiarDelPc, Fallo, pegarEnElPc } from "./portapapeles.js";
 import { cargarIdentidad, huellaCorta, type Identidad } from "./identidad.js";
@@ -146,6 +147,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     // mueve, y los clics caen donde se quedo el de verdad.
     sinRaton: () =>
       avisar("Windows no deja mover el ratón. Suele ser un juego con antitrampas: ciérrelo en el PC."),
+    sinMando: (negado) => (negado ? mando.negar() : mando.fallo()),
     volviendo: () => {
       // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
       document.body.classList.add("volviendo");
@@ -155,6 +157,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
       const volvia = document.body.classList.contains("volviendo");
       document.body.classList.remove("volviendo");
       sonido.volver();
+      mando.volver();
       // Al actualizar el PC se corta la sesion, y al volver sola seguiria con la
       // pagina de antes. Se mira despues de volver, para no hacer esperar a nadie.
       if (volvia) {
@@ -176,6 +179,11 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     oir.setAttribute("aria-pressed", String(sonido.encendido));
     if (limpiar && aviso) {
       avisar(aviso);
+    }
+  });
+  const mando = new Mando(conexion, (texto) => {
+    if (limpiar) {
+      avisar(texto);
     }
   });
   oir.onclick = () => {
@@ -264,6 +272,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     clearInterval(reloj);
     ritmo = "";
     entrada.soltar();
+    mando.soltar();
     sonido.apagar();
     conexion.cerrar();
     video.srcObject = null;

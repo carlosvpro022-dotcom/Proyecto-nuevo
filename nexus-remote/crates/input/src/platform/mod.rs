@@ -7,6 +7,8 @@
 //! [`default_injector`] devuelve el que corresponde a esta compilacion.
 
 #[cfg(windows)]
+mod gamepad;
+#[cfg(windows)]
 pub mod windows;
 
 use crate::inject::InputInjector;

@@ -171,6 +171,28 @@ jobs:
       - name: Pruebas en Windows
         run: cargo test --workspace --no-fail-fast
 
+  mando:
+    name: El mando en Windows 11
+    # Es el único Windows 11 que hay aquí: en Windows Server, ViGEmBus no funciona.
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nexus-remote
+      - name: Instalar ViGEmBus
+        shell: powershell
+        run: |
+          $version = 'v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe'
+          Invoke-WebRequest -UseBasicParsing "https://github.com/nefarius/ViGEmBus/releases/download/$version" -OutFile vigem.exe
+          if ((Get-FileHash vigem.exe).Hash -ne '89220A7865076B342892F98865F3499FB7C4CFD673159E89D352C360FD014C6A') { throw 'no es el de siempre' }
+          $p = Start-Process .\vigem.exe '/exenoui /qn /norestart' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "codigo $($p.ExitCode)" }
+      - name: Poner un mando y mirarlo como un juego
+        working-directory: nexus-remote
+        run: cargo test -p nexus-input -- --ignored --nocapture --test-threads 1 mando
+
   infraestructura:
     name: Infraestructura · validar la configuración
     runs-on: ubuntu-24.04
@@ -340,11 +362,13 @@ jobs:
         run: node scripts/verificar-archivos.mjs
       - name: Oir el PC
         run: node scripts/verificar-sonido.mjs
+      - name: El mando
+        run: node scripts/verificar-mando.mjs
       - name: Lo mismo, con el escritorio en manos de un agente
         env:
           NEXUS_PRUEBAS_AGENTE: 1
         run: |
-          for cual in cliente-web pantallas portapapeles archivos sonido; do
+          for cual in cliente-web pantallas portapapeles archivos sonido mando; do
             node "scripts/verificar-$cual.mjs"
           done
       - name: Los guiones con una red privada

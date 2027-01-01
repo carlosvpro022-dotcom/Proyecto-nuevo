@@ -201,6 +201,14 @@ pub enum ControlRequest {
         /// Si el audio debe transmitirse.
         enabled: bool,
     },
+    /// Conecta al equipo un mando de juego, o lo desconecta.
+    ///
+    /// Se contesta cuando los juegos ya pueden verlo. Como esta se dice con
+    /// [`InputEvent::Gamepad`].
+    SetGamepadConnected {
+        /// Si debe estar conectado.
+        connected: bool,
+    },
 }
 
 impl ControlRequest {
@@ -236,6 +244,7 @@ impl ControlRequest {
             Self::SystemStatus => Permission::SystemInfo,
             Self::Power { action } => action.required_permission(),
             Self::SetAudioEnabled { .. } => Permission::ReceiveAudio,
+            Self::SetGamepadConnected { .. } => Permission::ControlKeyboard,
         }
     }
 }

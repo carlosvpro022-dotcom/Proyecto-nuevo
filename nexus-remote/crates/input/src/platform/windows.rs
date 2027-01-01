@@ -40,7 +40,7 @@
 
 use std::collections::BTreeSet;
 
-use nexus_core::protocol::input::{KeyState, PointerButton};
+use nexus_core::protocol::input::{GamepadState, KeyState, PointerButton};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, MOUSE_EVENT_FLAGS,
@@ -55,8 +55,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::absolute::VirtualDesktop;
 use crate::error::{InputError, InputResult};
+use crate::gamepad::HeldGamepad;
 use crate::inject::InputInjector;
 use crate::keymap::{self, VirtualKey};
+use crate::platform::gamepad::WindowsGamepad;
 use crate::resolve::ResolvedInput;
 
 /// Unidades que Windows considera un "clic" de rueda.
@@ -77,6 +79,7 @@ pub struct WindowsInjector {
     /// ella. Guardarla permite soltar exactamente la misma tecla que se pulso.
     pressed_keys: BTreeSet<(u16, bool)>,
     pressed_buttons: BTreeSet<u8>,
+    gamepad: Option<HeldGamepad>,
 }
 
 impl WindowsInjector {
@@ -91,6 +94,7 @@ impl WindowsInjector {
             desktop: read_virtual_desktop()?,
             pressed_keys: BTreeSet::new(),
             pressed_buttons: BTreeSet::new(),
+            gamepad: None,
         })
     }
 
@@ -112,6 +116,16 @@ impl WindowsInjector {
     #[must_use]
     pub const fn desktop(&self) -> VirtualDesktop {
         self.desktop
+    }
+
+    /// Conecta un mando, si no hay ya uno que sirva, o quita el que haya.
+    fn connect_gamepad(&mut self, connected: bool) -> InputResult<()> {
+        if !connected {
+            self.gamepad = None;
+        } else if self.gamepad.as_ref().is_none_or(HeldGamepad::is_lost) {
+            self.gamepad = Some(HeldGamepad::open(WindowsGamepad::connect)?);
+        }
+        Ok(())
     }
 
     /// Entrega los eventos al sistema.
@@ -373,10 +387,22 @@ impl InputInjector for WindowsInjector {
                 }
                 result
             }
+
+            ResolvedInput::ConnectGamepad(connected) => self.connect_gamepad(*connected),
+
+            ResolvedInput::Gamepad(state) => self
+                .gamepad
+                .as_ref()
+                .ok_or_else(|| InputError::SystemRejected("no hay ningun mando".to_owned()))?
+                .show(*state),
         }
     }
 
     fn release_all(&mut self) -> InputResult<()> {
+        if let Some(gamepad) = &self.gamepad {
+            // Si se perdio, no queda nada pulsado en el.
+            let _ = gamepad.show(GamepadState::default());
+        }
         let keys: Vec<(u16, bool)> = self.pressed_keys.iter().copied().collect();
         let buttons: Vec<u8> = self.pressed_buttons.iter().copied().collect();
 

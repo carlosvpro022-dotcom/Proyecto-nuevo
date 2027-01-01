@@ -73,6 +73,14 @@ La clave la guarda la cuenta del núcleo, que ningún programa de la persona pue
 - **Los programas no están firmados**, y el instalador confía en la carpeta desde la que se
   abre. Descomprima el paquete en una carpeta nueva.
 
+### Con un mando de juego
+
+- **ViGEmBus es un controlador de otra gente**, corre con todos los privilegios de Windows y su
+  proyecto está archivado: si se le descubre un fallo, nadie lo corregirá. Solo hace falta para
+  jugar con mando. Instálelo únicamente si lo va a usar
+  ([ADR-0028](../architecture/ADR-0028-mando-de-juego.md)).
+- **El mando va con el permiso del teclado**: quitarlo lo desconecta al momento.
+
 ### Sobre el acceso al disco
 
 Dos cosas que conviene tener claras de la transferencia de archivos:

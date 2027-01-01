@@ -15,11 +15,13 @@
 //!   espera `SendInput`, con una prueba que recorre pixel a pixel varias
 //!   resoluciones reales.
 //!
-//! ## De plataforma, compilado para Windows pero no ejecutado alli
+//! - [`gamepad`]: mantiene el mando de juego como lo dejo quien controla, y lo suelta si
+//!   deja de saber de el.
 //!
-//! - [`platform::windows`]: las llamadas a `SendInput`. Verificacion de nivel
-//!   2 del ADR-0007: el compilador comprobo tipos y firmas en cruce, **nadie
-//!   ha comprobado el comportamiento en un PC con Windows**.
+//! ## De plataforma
+//!
+//! - [`platform::windows`]: las llamadas a `SendInput`.
+//! - `platform::gamepad`: el mando, con el controlador `ViGEmBus` (ADR-0028).
 //!
 //! La separacion es deliberada: toda la validacion que protege al host ocurre
 //! en la mitad portable, que se prueba de forma exhaustiva en cualquier
@@ -35,6 +37,7 @@
 
 pub mod absolute;
 pub mod error;
+pub mod gamepad;
 pub mod inject;
 pub mod keymap;
 pub mod platform;

@@ -147,6 +147,8 @@ export interface Observador {
   sinSonido(aviso: string): void;
   /** Windows no acepta el raton que se le manda desde aqui. */
   sinRaton(): void;
+  /** El PC no pudo poner el mando como se le dijo, o ya no lo deja usar. */
+  sinMando(negado: boolean): void;
   /** Se ve otra pantalla del PC, o hay mas o menos que antes. */
   pantallas(vista: PantallaVista): void;
   /** El PC demostro quien es y se le puede hablar. */
@@ -576,9 +578,16 @@ export class Sesion {
         consulta.bien(respuesta);
       }
     }
-    if (respuesta?.["code"] === "injection_failed" && this.deRaton.has(Number(carga?.["id"]))) {
-      this.deRaton.clear();
-      this.observador.sinRaton();
+    if (respuesta?.["code"] === "injection_failed") {
+      const deQuien = this.recientes.get(Number(carga?.["id"]));
+      if (deQuien) {
+        this.recientes.clear();
+      }
+      if (deQuien === "raton") {
+        this.observador.sinRaton();
+      } else if (deQuien === "mando") {
+        this.observador.sinMando(false);
+      }
     }
     if (respuesta?.["result"] === "monitors") {
       this.recibirPantallas(respuesta["layout"] as Pantalla[]);
@@ -601,12 +610,13 @@ export class Sesion {
     if (carga["event"] === "sound_stopped") {
       this.observador.sinSonido("El PC no tiene ninguna salida de sonido que oír.");
     }
-    if (
-      carga["event"] === "permissions_changed" &&
-      Array.isArray(carga["permissions"]) &&
-      !carga["permissions"].includes("receive_audio")
-    ) {
-      this.observador.sinSonido(SONIDO_NEGADO);
+    if (carga["event"] === "permissions_changed" && Array.isArray(carga["permissions"])) {
+      if (!carga["permissions"].includes("receive_audio")) {
+        this.observador.sinSonido(SONIDO_NEGADO);
+      }
+      if (!carga["permissions"].includes("control_keyboard")) {
+        this.observador.sinMando(true);
+      }
     }
     if (carga["event"] === "closing") {
       this.terminar(`el PC cerro la sesion: ${String(carga["reason"])}`);
@@ -749,14 +759,15 @@ export class Sesion {
   }
 
   /**
-   * Envia un evento de raton o teclado.
+   * Envia un evento de raton, teclado o mando.
    *
    * Los movimientos van por un canal que no repite lo que se pierde: por el otro, uno
    * perdido deja parado el cursor hasta que se repite, con todos los demas detras. Un
    * clic, en cambio, tiene que caer en su sitio, asi que antes de cualquier otra cosa
-   * se repite la ultima posicion por el canal seguro.
+   * se repite la ultima posicion por el canal seguro. Con `seguro`, lo que se manda no
+   * se pierde aunque sea de los que pueden perderse.
    */
-  enviarEntrada(evento: Record<string, unknown>): void {
+  enviarEntrada(evento: Record<string, unknown>, seguro = false): void {
     if (!this.hostComprobado || this.entrada?.readyState !== "open") {
       return;
     }
@@ -768,6 +779,14 @@ export class Sesion {
       // Si el anterior no ha salido, este haria cola: saldra el siguiente.
       if (this.puntero.bufferedAmount === 0) {
         this.mandarEntrada(this.puntero, evento);
+      }
+      return;
+    }
+    // El mando va entero cada vez y se repite: perder uno no importa, y esperarlo si.
+    if (evento["kind"] === "gamepad" && !seguro) {
+      const canal = this.puntero?.readyState === "open" ? this.puntero : this.entrada;
+      if (canal.bufferedAmount === 0) {
+        this.mandarEntrada(canal, evento);
       }
       return;
     }
@@ -785,18 +804,19 @@ export class Sesion {
     }
   }
 
-  /** Ordenes de raton mandadas hace poco, por si el PC dice que alguna no pudo ser. */
-  private readonly deRaton = new Set<number>();
+  /** Ordenes mandadas hace poco y de quien eran, por si el PC dice que alguna no pudo ser. */
+  private readonly recientes = new Map<number, "raton" | "mando">();
 
   private mandarEntrada(canal: RTCDataChannel, evento: Record<string, unknown>): void {
     const id = this.siguienteId;
     this.siguienteId += 1;
-    if (String(evento["kind"]).startsWith("pointer_")) {
+    const deMando = evento["kind"] === "gamepad";
+    if (deMando || String(evento["kind"]).startsWith("pointer_")) {
       // El PC solo contesta si algo va mal: basta con recordar los ultimos.
-      if (this.deRaton.size > 500) {
-        this.deRaton.clear();
+      if (this.recientes.size > 500) {
+        this.recientes.clear();
       }
-      this.deRaton.add(id);
+      this.recientes.set(id, deMando ? "mando" : "raton");
     }
     canal.send(
       JSON.stringify({

@@ -587,7 +587,7 @@ export function permissionLabel(name: string): string {
   const labels: Record<string, string> = {
     view_screen: "Ver la pantalla",
     control_pointer: "Mover el raton",
-    control_keyboard: "Usar el teclado",
+    control_keyboard: "Usar el teclado y el mando",
     receive_audio: "Recibir audio",
     clipboard_read: "Leer el portapapeles",
     clipboard_write: "Escribir en el portapapeles",

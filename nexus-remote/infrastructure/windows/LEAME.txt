@@ -80,3 +80,16 @@ el menu Inicio. Para dar acceso a otro dispositivo, le pedira abrirla como
 administrador.
 
 Hagalo delante del PC: si algo falla, puede quedarse sin acceso remoto.
+
+
+JUGAR CON UN MANDO CONECTADO AL IPAD
+====================================
+
+1. Una vez, en este PC, instale ViGEmBus 1.22.0. Es el controlador que crea el mando
+   en Windows; no viene en esta carpeta. Descarguelo de
+      https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0
+   Lo firma "Nefarius Software Solutions e.U.".
+2. Conecte el mando al iPad por Bluetooth, entre en el PC y pulse un boton.
+3. Debe salir "Mando conectado al PC". Los juegos ven uno de Xbox 360.
+
+Algunos juegos con antitrampas pueden no aceptarlo.

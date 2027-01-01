@@ -36,3 +36,4 @@ de otra manera**, que es lo que se pierde con el tiempo.
 | [0025](ADR-0025-sonido-del-pc.md) | Oír en el teléfono lo que suena en el PC | Aceptada |
 | [0026](ADR-0026-dos-servicios-y-agentes.md) | Dos servicios y un agente en cada escritorio | Aceptada, sin construir |
 | [0027](ADR-0027-canal-local.md) | Un canal dentro del PC que sabe quién hay al otro lado | Aceptada |
+| [0028](ADR-0028-mando-de-juego.md) | Jugar en el PC con un mando conectado al iPad | Aceptada |
