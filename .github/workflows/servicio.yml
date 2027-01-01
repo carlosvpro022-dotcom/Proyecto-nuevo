@@ -10,6 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         s: [windows-11-arm]
+        n: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ${{ matrix.s }}
     timeout-minutes: 10
     steps:
