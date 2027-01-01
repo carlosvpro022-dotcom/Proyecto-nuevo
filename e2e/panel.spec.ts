@@ -73,16 +73,20 @@ test('panel general: cifras, detalle, permisos y teléfono', async ({ browser },
   await expect(agent.getByRole('link', { name: 'Oportunidad: Nuevo' })).toBeVisible();
 
   // La propietaria ve todo, cambia el periodo y cada cifra lleva sus fechas.
+  // El gasto se lee de Meta: se espera a esta cifra, porque otro recorrido pudo dejar la suya.
+  const spent = '45.200';
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
+  meta.ads.spend = [{ ad_id: '990001', campaign_id: '990002', date_start: today, spend: '45200', impressions: '900', clicks: '12', chats: 0 }];
   await owner.getByRole('link', { name: 'Atención y conversaciones' }).click();
   await owner.getByRole('link', { name: 'WhatsApp', exact: true }).click();
   await owner.getByRole('button', { name: 'Actualizar ahora' }).click();
   await owner.getByRole('link', { name: 'Dashboard general' }).click();
-  await expect(tile(owner, 'Vendido desde anuncios')).toBeVisible({ timeout: 20_000 });
+  await expect(tile(owner, 'Gastado').first()).toContainText(spent, { timeout: 60_000 });
   await expect(owner.getByRole('heading', { name: 'Avisos del sistema' })).toBeVisible();
   await expect(owner.getByText('Todavía no hay ninguna copia de seguridad')).toBeVisible();
   await owner.getByRole('button', { name: '7 días' }).click();
   await expect(owner.getByRole('heading', { name: 'En los últimos 7 días' })).toBeVisible();
-  const spent = (await tile(owner, 'Gastado').first().innerText()).split('\n')[1]!;
+  await expect(tile(owner, 'Gastado').first()).toContainText(spent);
   await shot(owner, 'panel');
   await tile(owner, 'Gastado').first().click();
   await expect(owner).toHaveURL(/resultados\?desde=\d{4}-\d\d-\d\d&hasta=\d{4}-\d\d-\d\d/);
