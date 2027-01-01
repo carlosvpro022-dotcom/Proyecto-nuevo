@@ -1,20 +1,33 @@
 $ErrorActionPreference = 'Continue'
 "Usuario: $(whoami)"
-Push-Location canal/ws
-cmd /c "cargo test -p nexus-input -- --ignored --nocapture 2>&1" | Select-Object -Last 25
-Pop-Location
+(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA
+New-Item -ItemType Directory C:\mando | Out-Null
 Set-Location canal/src-mando
 cmd /c "cargo build -q --release 2>&1" | Select-Object -Last 5
-$exe = (Resolve-Path target\release\mando.exe).Path
-function Leer { $script:l = Start-Process $exe leer -PassThru -NoNewWindow -RedirectStandardOutput lee.txt; Start-Sleep 1 }
-"--- lo matan con el boton pulsado"
-Leer
-$p = Start-Process $exe windows -PassThru -NoNewWindow
-Start-Sleep -Milliseconds 2500; Stop-Process -Id $p.Id -Force; "muerto"
-$l.WaitForExit(20000) | Out-Null; Get-Content lee.txt
-"--- sin privilegios"
-Leer
-Set-Content pobre.cmd "@whoami /groups > quien.txt`r`n@`"$exe`" windows > pobre.txt 2>&1" -Encoding Ascii
-runas /trustlevel:0x20000 "cmd /c `"$((Resolve-Path pobre.cmd).Path)`""
-$l.WaitForExit(20000) | Out-Null; Get-Content lee.txt; Get-Content pobre.txt; Get-Content quien.txt | Select-String 'Mandatory|Administrators'
+Copy-Item target\release\mando.exe C:\mando\mando.exe
+icacls C:\mando /grant 'Everyone:(OI)(CI)F' | Out-Null
+$clave = 'P' + [guid]::NewGuid().ToString('N') + 'a1!'
+net user prueba $clave /add | Out-Null
+$cred = New-Object PSCredential('prueba', (ConvertTo-SecureString $clave -AsPlainText -Force))
+function Ver([string]$titulo, [scriptblock]$poner) {
+  "--- $titulo"
+  $l = Start-Process C:\mando\mando.exe leer -PassThru -NoNewWindow -RedirectStandardOutput lee.txt; Start-Sleep 1
+  & $poner
+  $l.WaitForExit(20000) | Out-Null; Get-Content lee.txt
+}
+Set-Content C:\mando\otro.cmd "@whoami /groups | findstr Mandatory.Label > C:\mando\quien.txt`r`n@C:\mando\mando.exe windows > C:\mando\pobre.txt 2>&1" -Encoding Ascii
+Ver 'otro usuario, sin privilegios' { Start-Process cmd.exe '/c C:\mando\otro.cmd' -Credential $cred -WorkingDirectory C:\mando -LoadUserProfile }
+Get-Content C:\mando\pobre.txt; Get-Content C:\mando\quien.txt
+Remove-Item C:\mando\pobre.txt
+# El mismo usuario, con integridad media.
+Copy-Item C:\mando\mando.exe C:\mando\medio.exe
+icacls C:\mando\medio.exe /setintegritylevel M
+Set-Content C:\mando\medio.cmd "@whoami /groups | findstr Mandatory.Label > C:\mando\quien.txt`r`n@C:\mando\medio.exe windows > C:\mando\pobre.txt 2>&1" -Encoding Ascii
+Ver 'tarea limitada' {
+  schtasks /create /f /tn medio /tr C:\mando\medio.cmd /sc once /st 23:59 /rl LIMITED /it | Out-Null
+  schtasks /run /tn medio
+}
+Get-Content C:\mando\pobre.txt; Get-Content C:\mando\quien.txt
+Ver 'administrador' { & C:\mando\mando.exe windows }
+net user prueba /delete | Out-Null
 exit 0

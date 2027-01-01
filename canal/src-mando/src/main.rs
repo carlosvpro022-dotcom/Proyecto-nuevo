@@ -5,6 +5,7 @@ use windows::UI::Input::Preview::Injection::{InjectedInputGamepadInfo, InputInje
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
 type R = Result<(), Box<dyn std::error::Error>>;
+fn hora() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000 }
 fn leer(cuanto: u64) {
     let fin = Instant::now() + Duration::from_secs(cuanto);
     let mut antes = String::new();
@@ -20,19 +21,19 @@ fn leer(cuanto: u64) {
             for g in g { if let Ok(r) = g.GetCurrentReading() { ve += &format!("WGI {:x} {:.2}; ", r.Buttons.0, r.LeftThumbstickX); } }
         }
         if let Ok(g) = RawGameController::RawGameControllers() { ve += &format!("crudos {}", g.Size().unwrap_or(0)); }
-        if ve != antes { println!("LEE {ve}"); antes = ve; }
+        if ve != antes { println!("{} LEE {ve}", hora()); antes = ve; }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 fn windows_solo() -> R {
     let i = InputInjector::TryCreate()?;
     i.InitializeGamepadInjection()?;
-    println!("PONE con lo de Windows");
+    println!("{} PONE con lo de Windows", hora());
     std::thread::sleep(Duration::from_secs(2));
     for v in 0..6 {
         let m = InjectedInputGamepadInfo::new()?;
         if v % 2 == 0 { m.SetButtons(GamepadButtons::A)?; m.SetLeftThumbstickX(0.5)?; m.SetRightTrigger(1.0)?; }
-        i.InjectGamepadInput(&m)?;
+        println!("{} envia {:?}", hora(), i.InjectGamepadInput(&m));
         std::thread::sleep(Duration::from_millis(700));
     }
     i.UninitializeGamepadInjection()?;
@@ -56,6 +57,6 @@ fn vigem() -> R {
 fn main() {
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     std::panic::set_hook(Box::new(|i| println!("PANICO {i}"))); println!("arranca"); let que = std::env::args().nth(1).unwrap_or_default();
-    let r = match que.as_str() { "leer" => { leer(9); Ok(()) } "windows" => windows_solo(), _ => vigem() };
+    let r = match que.as_str() { "leer" => { leer(14); Ok(()) } "windows" => windows_solo(), _ => vigem() };
     if let Err(e) = r { println!("NO {que}: {e:?}"); }
 }
