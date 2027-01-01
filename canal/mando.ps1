@@ -5,9 +5,9 @@ function Probar([string]$como) {
   "--- $como"
   $l = Start-Process .\canal\mando.exe leer -PassThru -NoNewWindow -RedirectStandardOutput "lee-$como.txt"
   Start-Sleep 1
-  & .\canal\mando.exe $como
+  & .\canal\mando.exe $como; "salida del que pone: $LASTEXITCODE"
   $l.WaitForExit(20000) | Out-Null
-  Get-Content "lee-$como.txt"
+  "salida del que lee: $($l.ExitCode)"; Get-Content "lee-$como.txt"
 }
 Probar windows
 Probar vigem
