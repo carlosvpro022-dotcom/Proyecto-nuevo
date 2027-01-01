@@ -7,10 +7,13 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
+use nexus_core::{DeviceId, PermissionSet, Timestamp};
 use nexus_host_core::store::DATABASE_FILE_NAME;
 use nexus_host_core::{HostError, HostResult, Store, identity};
 use nexus_keyvault::Vault;
-use nexus_security::DeviceIdentity;
+use nexus_security::{DeviceIdentity, DevicePublicKey, DeviceRecord};
+use serde_json::Value;
 
 /// Lo que tenia la aplicacion.
 pub struct Past {
@@ -95,6 +98,24 @@ pub fn give_back(service: &Path, app: &Path) -> HostResult<Return> {
     Ok(Return::Done { before })
 }
 
+/// El archivo con el que la entrada reconoce a este equipo, y a ningun otro. No lleva nada
+/// secreto.
+pub fn host_list(device_id: &Value, public_key: &Value) -> Option<Vec<u8>> {
+    let id: DeviceId = device_id.as_str()?.parse().ok()?;
+    let key = DevicePublicKey::from_hex(public_key.as_str()?).ok()?;
+    let info = DeviceInfo {
+        id,
+        display_name: "Este equipo".to_owned(),
+        platform: DevicePlatform::Windows,
+        role: DeviceRole::Host,
+        os_version: String::new(),
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let nothing = PermissionSet::empty();
+    let record = DeviceRecord::new(info, key, nothing, false, Timestamp::now());
+    serde_json::to_vec_pretty(&[record]).ok()
+}
+
 /// Borra lo que el servicio tenga guardado.
 ///
 /// # Errors
@@ -138,10 +159,7 @@ fn io(path: &Path, source: std::io::Error) -> HostError {
 
 #[cfg(test)]
 mod tests {
-    use nexus_core::device::{DeviceInfo, DevicePlatform, DeviceRole};
-    use nexus_core::{DeviceId, PermissionSet, Timestamp};
     use nexus_keyvault::PlainVault;
-    use nexus_security::DeviceRecord;
 
     use super::*;
 
@@ -224,6 +242,19 @@ mod tests {
             give_back(service.path(), app.path()).unwrap(),
             Return::Different
         );
+    }
+
+    #[test]
+    fn the_entry_only_knows_this_computer() {
+        let identity = DeviceIdentity::generate(DeviceId::new());
+        let id = Value::from(identity.device_id().to_string());
+        let key = Value::from(identity.public_key().to_hex());
+        let list: Vec<DeviceRecord> =
+            serde_json::from_slice(&host_list(&id, &key).unwrap()).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].public_key, identity.public_key());
+        assert!(host_list(&id, &Value::Null).is_none());
+        assert!(host_list(&Value::from("otro"), &key).is_none());
     }
 
     #[test]

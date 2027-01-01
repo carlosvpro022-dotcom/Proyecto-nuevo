@@ -77,6 +77,11 @@ pub struct Config {
     /// expuesto, cualquiera podria falsear su direccion y burlar el limite de
     /// intentos.
     pub trust_proxy_header: bool,
+    /// Si desde fuera solo se entra por la red privada de Tailscale.
+    ///
+    /// `tailscale serve` dice quien es cada visitante. Con `Funnel`, que la abriria a todo
+    /// Internet, no puede decirlo: a esos no se les atiende.
+    pub tailnet_only: bool,
     /// Carpeta con la pagina del cliente web, si la sirve este proceso.
     ///
     /// Con Caddy delante no hace falta: la sirve el. Existe para montarlo todo
@@ -177,6 +182,7 @@ impl Config {
         }
 
         let trust_proxy_header = parse_bool(&lookup, "NEXUS_TRUST_PROXY_HEADER")?;
+        let tailnet_only = parse_bool(&lookup, "NEXUS_TAILNET_ONLY")?;
 
         let ttl_secs = match lookup("NEXUS_CREDENTIAL_TTL_SECS") {
             Some(raw) => raw.parse::<u64>().map_err(|_| ConfigError::Invalid {
@@ -221,6 +227,7 @@ impl Config {
             credential_ttl: Duration::from_secs(ttl_secs),
             host_enrollment_token,
             trust_proxy_header,
+            tailnet_only,
             web_root,
             hosts_file,
         })

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 pub const CORE_SERVICE: &str = "NexusRemoteNucleo";
 /// El servicio del sistema que lanza a los agentes.
 pub const SUPERVISOR_SERVICE: &str = "NexusRemoteSupervisor";
+/// El servicio que da a la red: la pagina y el servidor de senalizacion.
+pub const ENTRY_SERVICE: &str = "NexusRemoteEntrada";
 /// Con lo que empiezan las tuberias por las que el nucleo atiende a un agente.
 pub const AGENT_PIPES: &str = "NexusRemote.agente";
 /// La tuberia por la que el nucleo escucha al Supervisor.

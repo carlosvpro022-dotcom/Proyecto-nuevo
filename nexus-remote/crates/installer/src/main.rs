@@ -16,6 +16,9 @@ mod data;
 mod programs;
 #[cfg(windows)]
 mod steps;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod tailnet;
 
 #[cfg(not(windows))]
 fn main() {

@@ -1,0 +1,27 @@
+[package]
+name = "nexus-entrada"
+description = "El servidor de senalizacion y la pagina, como servicio de Windows sin privilegios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "nexus-entrada"
+path = "src/main.rs"
+
+[dependencies]
+nexus-signaling = { version = "0.1.0", path = "../../server/signaling" }
+rand = "0.10.3"
+
+[lints]
+workspace = true
+
+[target."cfg(windows)".dependencies]
+nexus-local-channel = { version = "0.1.0", path = "../local-channel" }
+nexus-service = { version = "0.1.0", path = "../service" }
+tokio = { version = "1.54.1", features = ["net", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"

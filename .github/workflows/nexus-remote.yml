@@ -175,11 +175,11 @@ jobs:
       - name: El Supervisor y el agente, como servicios
         shell: powershell
         run: |
-          cargo build -p nexus-agent -p nexus-supervisor -p nexus-nucleo -p nexus-installer --bins
+          cargo build -p nexus-agent -p nexus-supervisor -p nexus-nucleo -p nexus-installer -p nexus-entrada --bins
           if ($LASTEXITCODE) { exit 1 }
           cargo build -p nexus-agent -p nexus-nucleo -p nexus-installer --examples
           if ($LASTEXITCODE) { exit 1 }
-          Copy-Item target/debug/examples/nucleo_de_pruebas.exe, target/debug/examples/pedir.exe, target/debug/examples/casa_usada.exe target/debug
+          Copy-Item target/debug/examples/nucleo_de_pruebas.exe, target/debug/examples/pedir.exe, target/debug/examples/casa_usada.exe, target/debug/examples/tailscale_de_mentira.exe target/debug
           ./scripts/verificar-servicios.ps1 -Programas target/debug
 
   infraestructura:

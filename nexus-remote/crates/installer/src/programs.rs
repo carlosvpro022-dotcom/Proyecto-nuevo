@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 
 pub const CORE: &str = "nexus-nucleo.exe";
 pub const SUPERVISOR: &str = "nexus-supervisor.exe";
+pub const ENTRY: &str = "nexus-entrada.exe";
 const AGENT: &str = "nexus-agente.exe";
+/// La carpeta con la pagina que abre el telefono.
+const PAGE: &str = "web";
 /// Sin estos no hay nada que instalar.
-const NEEDED: [&str; 3] = [CORE, SUPERVISOR, AGENT];
+const NEEDED: [&str; 5] = [CORE, SUPERVISOR, AGENT, ENTRY, PAGE];
 /// La ventana y lo que necesita, y este mismo programa, para poder quitarlo.
 const ALSO: [&str; 3] = [
     "nexus-host.exe",
@@ -32,7 +35,7 @@ impl Programs {
     pub fn prepare(from: &Path, folder: &Path) -> io::Result<Self> {
         let mut changed = Vec::new();
         for name in NEEDED {
-            if !from.join(name).is_file() {
+            if !from.join(name).exists() {
                 let what = format!("falta {name} junto al instalador");
                 return Err(io::Error::new(ErrorKind::NotFound, what));
             }
@@ -41,8 +44,9 @@ impl Programs {
         // Desde la propia carpeta no hay nada que cambiar.
         if from.canonicalize()? != folder.canonicalize()? {
             for name in NEEDED.into_iter().chain(ALSO) {
-                if from.join(name).is_file() {
-                    std::fs::copy(from.join(name), fresh(folder, name))?;
+                if from.join(name).exists() {
+                    gone(&fresh(folder, name))?;
+                    copy(&from.join(name), &fresh(folder, name))?;
                     changed.push(name);
                 }
             }
@@ -116,8 +120,26 @@ fn before(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}.anterior"))
 }
 
+/// Un programa, o una carpeta entera.
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    if !from.is_dir() {
+        return std::fs::copy(from, to).map(|_| ());
+    }
+    std::fs::create_dir(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 fn gone(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
+    let removed = if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    match removed {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }

@@ -1,7 +1,7 @@
 # ADR-0026 · Dos servicios y un agente en cada escritorio
 
 **Estado:** aceptada por el propietario el 31/12/2026. El núcleo y el Supervisor
-existen como servicios, y hay instalador. Falta la entrada. **Nada está instalado en el
+existen como servicios, la entrada también, y hay instalador. **Nada está instalado en el
 PC del propietario** · Completa el
 [ADR-0002](ADR-0002-rust-y-tauri.md)
 
@@ -61,6 +61,20 @@ de la persona no puede autorizar un teléfono sin que ella acepte el aviso de Wi
 ventana ofrece «Abrir como administrador» cuando hace falta. **Solo protege si los avisos
 de Windows (UAC) están activados**: el instalador tendrá que comprobarlo y decirlo.
 
+## La entrada
+
+`crates/entrada`: la página que abre el teléfono y el servidor que lo pone en contacto con
+el núcleo. Es lo que da a la red, así que tiene **su propia cuenta**, sin privilegios, que
+no puede leer nada del núcleo. Una cuenta aparte es lo que se gana frente a dos servicios:
+quien la comprometiera no tendría ni la clave del equipo ni la lista de dispositivos.
+
+- **Solo escucha en el propio PC.** Desde fuera se llega por Tailscale.
+- **Rechaza a quien Tailscale no identifica.** Si alguien activa Funnel, que lo abriría a
+  todo Internet, cada petición de fuera recibe un «no», sin esperar a que nadie mire.
+- **Solo conoce a este PC.** El instalador apunta su clave pública; no queda ningún testigo
+  guardado con el que dar de alta otro.
+- Sin Tailscale no se instala: con un dominio propio sigue sirviendo `iniciar-servidor.bat`.
+
 ## Instalar, actualizar y quitar
 
 `crates/installer`, un programa que se vuelve a abrir pidiendo permiso a Windows.
@@ -95,6 +109,8 @@ comprueba en cada cambio. El 1/1/2027, en Windows Server 2022 y 2025:
 - El instalador, con un equipo usado con dos dispositivos: lo instala y es el mismo; se le
   quita uno y se actualiza, y no vuelve; una versión rota se deshace sola; y al quitarlo no
   quedan servicios, procesos, carpetas ni regla, y el dispositivo quitado sigue fuera.
+- La entrada, con un Tailscale de mentira que contesta como el de verdad: da la página a un
+  dispositivo de la red privada, la niega a uno de Internet y el núcleo entra sin testigo.
 
 **Sin comprobar:** una sesión entera desde un teléfono con el núcleo como servicio,
 cambiar de una persona a otra con dos sesiones abiertas, el botón «Abrir como

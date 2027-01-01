@@ -151,6 +151,8 @@ pub struct HostSummary {
     pub fingerprint: String,
     /// Huella completa, para el registro de auditoria.
     pub fingerprint_full: String,
+    /// La clave publica entera: con ella lo reconoce el servidor de entrada.
+    pub public_key: String,
     /// Nombre del equipo.
     pub hostname: String,
     /// Sistema operativo.
@@ -663,6 +665,7 @@ pub fn build_host_summary(host: &mut HostService) -> HostResult<HostSummary> {
         device_id: host.device_id().to_string(),
         fingerprint: public_key.short_fingerprint(),
         fingerprint_full: public_key.fingerprint(),
+        public_key: public_key.to_hex(),
         hostname: status.hostname,
         os_description: status.os_description,
         app_version: env!("CARGO_PKG_VERSION").to_owned(),

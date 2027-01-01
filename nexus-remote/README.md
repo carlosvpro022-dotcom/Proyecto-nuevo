@@ -127,6 +127,7 @@ nexus-remote/
 │   ├── transport/          WebRTC, ICE, enlace de señalización
 │   ├── host/               lo que el PC hace, sin ventana
 │   ├── agent/              el escritorio, manejado desde un servicio
+│   ├── entrada/            la página y el servidor como servicio, sin privilegios
 │   ├── installer/          instala los servicios, los actualiza y los quita
 │   ├── nucleo/             el host como servicio, sin privilegios
 │   ├── supervisor/         el servicio que lanza a ese agente, y nada más

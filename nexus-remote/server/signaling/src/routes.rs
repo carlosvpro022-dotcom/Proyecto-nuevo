@@ -27,9 +27,9 @@ use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, IF_MODIFIED_SINCE, REFERRER_POLICY,
     X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderValue, StatusCode};
-use axum::middleware::map_request;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn_with_state, map_request};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Serialize;
 use tower_http::services::ServeDir;
@@ -82,7 +82,24 @@ pub fn router(state: Arc<AppState>) -> Router {
         Some(web) => router.fallback_service(web),
         None => router,
     }
+    .layer(from_fn_with_state(Arc::clone(&state), only_the_tailnet))
     .with_state(state)
+}
+
+/// Con `tailnet_only`, rechaza a quien llega de fuera sin que Tailscale diga quien es.
+///
+/// Las cabeceras no se pueden falsear desde fuera: Tailscale borra las que traiga el
+/// visitante. Quien no trae ninguna es un programa de este mismo equipo, como el host.
+async fn only_the_tailnet(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if state.config.tailnet_only && is_stranger(request.headers()) {
+        tracing::warn!("rechazado alguien que no viene de la red privada: revise Funnel");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
 }
 
 /// Lo que la pagina puede hacer: ejecutar su propio codigo y hablar con un
@@ -110,6 +127,12 @@ fn web_page(root: &std::path::Path) -> Router {
             peticion.headers_mut().remove(IF_MODIFIED_SINCE);
             peticion
         }))
+}
+
+fn is_stranger(headers: &HeaderMap) -> bool {
+    headers.contains_key("tailscale-funnel-request")
+        || (headers.contains_key("x-forwarded-for")
+            && !headers.contains_key("tailscale-user-login"))
 }
 
 async fn health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -298,5 +321,36 @@ mod tests {
     async fn unknown_routes_return_not_found() {
         let (status, _) = get_json("/admin").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn from_outside_only_the_private_network_gets_in() {
+        let status = async |only: bool, headers: &[(&'static str, &'static str)]| {
+            let mut state = state();
+            Arc::get_mut(&mut state).expect("unico").config.tailnet_only = only;
+            let mut request = Request::builder().uri("/health");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.body(Body::empty()).expect("peticion");
+            router(state)
+                .oneshot(request)
+                .await
+                .expect("respuesta")
+                .status()
+        };
+        let from = ("x-forwarded-for", "100.64.0.2");
+        let who = ("tailscale-user-login", "persona@example.com");
+        let funnel = ("tailscale-funnel-request", "?1");
+
+        // El host de este equipo, y un telefono de la red privada.
+        assert_eq!(status(true, &[]).await, StatusCode::OK);
+        assert_eq!(status(true, &[from, who]).await, StatusCode::OK);
+        // Alguien de Internet, lo diga Tailscale o no.
+        assert_eq!(status(true, &[from, funnel]).await, StatusCode::FORBIDDEN);
+        assert_eq!(status(true, &[from]).await, StatusCode::FORBIDDEN);
+        assert_eq!(status(true, &[funnel]).await, StatusCode::FORBIDDEN);
+        // Con otro proxy delante, como hasta ahora.
+        assert_eq!(status(false, &[from]).await, StatusCode::OK);
     }
 }

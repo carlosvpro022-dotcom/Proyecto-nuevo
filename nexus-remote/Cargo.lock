@@ -2607,6 +2607,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-entrada"
+version = "0.1.0"
+dependencies = [
+ "nexus-local-channel",
+ "nexus-service",
+ "nexus-signaling",
+ "rand 0.10.3",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "nexus-file-transfer"
 version = "0.1.0"
 dependencies = [
