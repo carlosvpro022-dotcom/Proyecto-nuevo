@@ -73,9 +73,23 @@ fn repetir(veces: usize, pausa: u64) -> R {
     }
     Ok(())
 }
+fn bus_repetir(veces: usize, pausa: u64) -> R {
+    for v in 0..veces {
+        let t = Instant::now(); let b = bus::Bus::open()?; b.plug(1)?; b.ready(1)?;
+        let abre = t.elapsed().as_millis();
+        let aparece = hasta(3000, || mira().is_some());
+        let pon = |si: bool| b.send(1, if si { bus::Report { buttons: 0x1000, lx: 16000, ..Default::default() } } else { bus::Report::default() });
+        let mut vio = vec![];
+        for _ in 0..10 { pon(true)?; vio.push(hasta(400, || mira().is_some_and(|m| m.0 == 0x1000)).map_or(-1, |x| x as i64)); pon(false)?; hasta(400, || mira().is_some_and(|m| m == (0, 0))); }
+        if v % 2 == 0 { b.unplug(1)?; } else { drop(b); }
+        println!("VEZ {v}: abre {abre} aparece {aparece:?} vio {vio:?} se va {:?}", hasta(3000, || mira().is_none()));
+        std::thread::sleep(Duration::from_millis(pausa));
+    }
+    Ok(())
+}
 fn main() {
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
     std::panic::set_hook(Box::new(|i| println!("PANICO {i}"))); println!("arranca"); let que = std::env::args().nth(1).unwrap_or_default();
-    let r = match que.as_str() { "leer" => { leer(14); Ok(()) } "windows" => windows_solo(), "repetir" => repetir(std::env::args().nth(2).unwrap().parse().unwrap(), std::env::args().nth(3).unwrap().parse().unwrap()), _ => vigem() };
+    let r = match que.as_str() { "leer" => { leer(14); Ok(()) } "windows" => windows_solo(), "bus" => bus_repetir(std::env::args().nth(2).unwrap().parse().unwrap(), std::env::args().nth(3).unwrap().parse().unwrap()), "repetir" => repetir(std::env::args().nth(2).unwrap().parse().unwrap(), std::env::args().nth(3).unwrap().parse().unwrap()), _ => vigem() };
     if let Err(e) = r { println!("NO {que}: {e:?}"); }
 }
