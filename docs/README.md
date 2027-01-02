@@ -21,6 +21,7 @@ marketing e inteligencia artificial, con aprobación humana obligatoria.
 | [13 · Guía de uso](13-guia-de-uso.md) | Las tareas de cada día, por rol |
 | [14 · Revisión de seguridad](14-revision-de-seguridad.md) | Hallazgos corregidos y abiertos |
 | [15 · Alojamiento](15-alojamiento.md) | Comparación de precios y recomendación |
+| [16 · Nexus en un PC](16-nexus-en-un-pc.md) | El entorno de pruebas en un equipo propio, paso a paso |
 
 ## Estado
 

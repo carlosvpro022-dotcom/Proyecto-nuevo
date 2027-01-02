@@ -15,7 +15,8 @@ const schema = z
     /** Saltos de proxy de confianza delante de la API (la web cuenta como uno). */
     TRUSTED_PROXIES: z.coerce.number().int().min(0).default(1),
   })
-  .refine((c) => c.NODE_ENV !== 'production' || c.WEB_ORIGIN.startsWith('https://'), {
+  // Dentro del propio equipo no hay red que escuchar.
+  .refine((c) => c.NODE_ENV !== 'production' || c.WEB_ORIGIN.startsWith('https://') || new URL(c.WEB_ORIGIN).hostname === 'localhost', {
     message: 'WEB_ORIGIN debe usar https en producción',
   });
 

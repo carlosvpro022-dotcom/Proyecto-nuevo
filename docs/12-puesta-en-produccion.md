@@ -49,7 +49,8 @@ Cada uno recibe solo las suyas. La API no arranca si encuentra una credencial de
 | Credenciales de WhatsApp, página, anuncios y Anthropic ([README](../README.md)) | | | Sí | |
 | `ENTORNO` = `produccion` | | | Sí | |
 | `MIGRATION_DATABASE_URL` (usuario administrador) | | | | Sí |
-| `COPIAS_DIR`, `COPIAS_CLAVE`, `COPIAS_A_CONSERVAR` (14) | | | | Sí |
+| `COPIAS_DIR`, `COPIAS_CLAVE`, `COPIAS_A_CONSERVAR` (14 días) | | | | Sí |
+| `COPIAS_S3_URL`, `COPIAS_S3_ID`, `COPIAS_S3_SECRETO`: almacén externo ([16 §4](16-nexus-en-un-pc.md)) | | | | Sí |
 
 - En `DATABASE_URL` y `MIGRATION_DATABASE_URL` se usa la conexión directa o la de sesión de Supabase, no la de
   transacción, con `sslmode`.
@@ -94,7 +95,7 @@ Copia, migraciones, y después API, worker y web. Las migraciones solo avanzan: 
 Para restaurar, en un proyecto de Supabase **vacío**:
 
 1. Las variables de la copia apuntando al proyecto nuevo, y `APP_DB_PASSWORD`.
-2. `npm run restaurar -- /ruta/copia-AAAAMMDDTHHMMSSZ`. Comprueba la copia entera antes de escribir nada.
+2. `npm run restaurar -- /ruta/copia-AAAAMMDDTHHMMSSZ`, o solo el nombre si está en el almacén externo. Comprueba la copia entera antes de escribir nada.
 3. Cambiar las variables de la API y del worker, y arrancar.
 4. **La parada de emergencia queda puesta** y todo lo que esperaba o estaba aprobado queda cancelado: pudo salir después de
    la copia. Hay que mirar en WhatsApp, Facebook y el administrador de anuncios qué salió.

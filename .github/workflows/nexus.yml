@@ -58,3 +58,14 @@ jobs:
       - run: npm run ensayo:copias
       - run: |
           for imagen in servidor web copias; do docker build --target "$imagen" -t "nexus-$imagen" .; done
+      # Lo mismo que hace `nexus.cmd instalar` en el PC.
+      - working-directory: pc
+        run: |
+          mkdir copias && chmod 777 copias
+          docker run --rm --user 0 -v "$PWD:/pc" nexus-servidor node apps/server/dist/cli/claves.js /pc/nexus.env
+          sudo chown "$USER" nexus.env
+          nexus() { docker compose --env-file nexus.env "$@"; }
+          nexus up -d --wait api worker web copias
+          nexus exec -T api node apps/server/dist/cli/create-owner.js prueba@pruebas.local Prueba > /dev/null
+          nexus exec -T copias node apps/server/dist/cli/copia.js
+          curl -fsS http://localhost:3000/api/health/vigilancia

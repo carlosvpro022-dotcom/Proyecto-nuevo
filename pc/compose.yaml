@@ -1,0 +1,136 @@
+# Nexus entero en un solo equipo con Docker. Se maneja con nexus.cmd; los pasos, en docs/16.
+# Solo la web se abre desde este equipo, y nada desde la red. Cada proceso recibe solo sus variables.
+name: nexus-pc
+
+x-base: &base
+  image: nexus-servidor
+  restart: unless-stopped
+  logging: &registro { driver: local, options: { max-size: 20m, max-file: "5" } }
+
+# Pregunta a menudo al arrancar y luego poco.
+x-salud: &salud { interval: 15s, start_period: 90s, start_interval: 1s }
+
+x-datos: &datos
+  DATABASE_URL: postgres://nexus_app:${APP_DB_PASSWORD}@postgres:5432/nexus
+  REDIS_URL: redis://redis:6379/0
+  AUTH_URL: http://auth:9999
+  AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+  STORAGE_URL: http://storage:5000
+  WEB_ORIGIN: ${WEB_ORIGIN}
+
+services:
+  postgres:
+    extends: { file: ../infra/compose.yaml, service: postgres }
+    restart: unless-stopped
+    logging: *registro
+    ports: !reset []
+    healthcheck: *salud
+    volumes: ["datos:/var/lib/postgresql/data"]
+  redis:
+    extends: { file: ../infra/compose.yaml, service: redis }
+    restart: unless-stopped
+    logging: *registro
+    ports: !reset []
+    healthcheck: *salud
+  auth:
+    extends: { file: ../infra/compose.yaml, service: auth }
+    restart: unless-stopped
+    logging: *registro
+    ports: !reset []
+    healthcheck: *salud
+    environment:
+      API_EXTERNAL_URL: http://auth:9999
+      GOTRUE_JWT_ISSUER: http://auth:9999
+      GOTRUE_SITE_URL: ${WEB_ORIGIN}
+  storage:
+    extends: { file: ../infra/compose.yaml, service: storage }
+    restart: unless-stopped
+    logging: *registro
+    ports: !reset []
+    healthcheck: *salud
+    volumes: ["adjuntos:/var/lib/storage"]
+
+  # El único que cambia la estructura. Termina antes de que arranquen los demás.
+  migrar:
+    <<: *base
+    restart: "no"
+    command: ["node", "apps/server/dist/cli/migrate.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      auth: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    environment:
+      MIGRATION_DATABASE_URL: postgres://postgres:${PG_PASSWORD}@postgres:5432/nexus
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+  api:
+    <<: *base
+    depends_on: &listo
+      migrar: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    environment:
+      <<: *datos
+      PORT: 4000
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+      META_APP_SECRET: ${META_APP_SECRET}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:4000/api/health"]
+      interval: 10s
+      start_period: 60s
+      start_interval: 1s
+  worker:
+    <<: *base
+    command: ["node", "apps/server/dist/main.worker.js"]
+    depends_on: *listo
+    environment:
+      <<: *datos
+      ENTORNO: ${ENTORNO}
+      DESTINOS_DE_PRUEBA: ${DESTINOS_DE_PRUEBA}
+      META_APP_ID: ${META_APP_ID}
+      META_APP_SECRET: ${META_APP_SECRET}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID}
+      WHATSAPP_BUSINESS_ACCOUNT_ID: ${WHATSAPP_BUSINESS_ACCOUNT_ID}
+      FACEBOOK_PAGE_ID: ${FACEBOOK_PAGE_ID}
+      FACEBOOK_PAGE_ACCESS_TOKEN: ${FACEBOOK_PAGE_ACCESS_TOKEN}
+      META_AD_ACCOUNT_ID: ${META_AD_ACCOUNT_ID}
+      META_ADS_ACCESS_TOKEN: ${META_ADS_ACCESS_TOKEN}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+  web:
+    <<: *base
+    image: nexus-web
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      API_URL: http://api:4000
+    ports: ["127.0.0.1:3000:3000"]
+  copias:
+    <<: *base
+    image: nexus-copias
+    command: ["node", "apps/server/dist/cli/copia.js", "--diaria"]
+    depends_on: *listo
+    environment:
+      MIGRATION_DATABASE_URL: postgres://postgres:${PG_PASSWORD}@postgres:5432/nexus
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      STORAGE_URL: http://storage:5000
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY}
+      COPIAS_DIR: /copias
+      COPIAS_CLAVE: ${COPIAS_CLAVE}
+      COPIAS_S3_URL: ${COPIAS_S3_URL}
+      COPIAS_S3_ID: ${COPIAS_S3_ID}
+      COPIAS_S3_SECRETO: ${COPIAS_S3_SECRETO}
+    volumes: ["./copias:/copias"]
+  # Acceso desde internet sin abrir puertos en el router. Solo arranca si hay TUNEL_TOKEN.
+  tunel:
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: [internet]
+    restart: unless-stopped
+    logging: *registro
+    command: ["tunnel", "--no-autoupdate", "run"]
+    depends_on: [web]
+    environment:
+      TUNNEL_TOKEN: ${TUNEL_TOKEN}
+
+volumes:
+  datos:
+  adjuntos:

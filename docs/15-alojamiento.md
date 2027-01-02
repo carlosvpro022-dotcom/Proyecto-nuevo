@@ -3,6 +3,9 @@
 Consultado el 01/01/2027. Precios en dólares al mes, sin impuestos. **No se ha contratado nada.** Salen de lo que el buscador
 muestra de cada web oficial, que no se pudo abrir desde aquí: hay que confirmarlos al contratar.
 
+**Decisión del propietario (02/01/2027): las pruebas, en su PC** ([16](16-nexus-en-un-pc.md)). Esta comparación queda para cuando haya
+clientes.
+
 ## 1. Qué necesita Nexus
 
 Memoria medida en las imágenes de producción, con la base de datos casi vacía y 1.200 peticiones a la web y a la API:
@@ -53,7 +56,5 @@ Aparte: WhatsApp, publicidad e inteligencia artificial, que dependen del uso.
 
 ## 5. Qué falta programar
 
-- **La copia se guarda en una carpeta, y la tarea diaria de Render no tiene disco.** Hay que enviarla a Cloudflare R2 y poder
-  restaurarla desde allí. Sin esto no se pasa a producción.
-- El archivo que describe a Render los procesos y sus variables. Si no permite elegir la parte del `Dockerfile`, GitHub
-  construye las imágenes y Render las descarga.
+- El archivo que describe a Render los procesos y sus variables. Render no permite elegir la parte del
+  `Dockerfile`, pero sí pasarle una variable que lo haga.

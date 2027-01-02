@@ -28,6 +28,7 @@ mensajes; dependencias; e historial del repositorio en busca de secretos (ningun
 
 | Gravedad | Hallazgo | Por qué se deja |
 |---|---|---|
+| Media | **El repositorio de GitHub es público** (visto el 02/01/2027): cualquiera lee el código y estos documentos. No contiene claves, teléfonos ni datos de clientes | Lo decide el propietario. Recomendado: hacerlo privado |
 | Media | La API de identidad de Supabase es pública y no pasa por nuestro límite de intentos | Tiene los suyos. Hay que configurarla como dice [12 §4](12-puesta-en-produccion.md). Sin comprobar, porque el proyecto está vacío |
 | Baja | Quien conozca un correo puede bloquearle la entrada 15 minutos fallando a propósito | Es el precio de frenar a quien prueba contraseñas. No afecta a quien ya está dentro |
 | Baja | Tras «Salir», una copia del testigo valdría hasta 15 minutos | Dura poco y no se puede renovar. Desactivar a la persona sí es inmediato |

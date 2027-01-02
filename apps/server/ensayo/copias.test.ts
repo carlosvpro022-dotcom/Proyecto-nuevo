@@ -34,9 +34,10 @@ const clean = { PATH: process.env['PATH']!, HOME: process.env['HOME']!, ...(proc
 function site(name: string, offset: number): Site {
   const envFile = path.join(work, `${name}.env`);
   execFileSync('node', ['scripts/claves-locales.mjs', envFile, String(offset)], { cwd: ROOT });
+  fs.appendFileSync(envFile, `S3_ID=ensayo\nS3_SECRETO=${randomUUID()}\n`);
   const env: Record<string, string> = {};
   for (const line of fs.readFileSync(envFile, 'utf8').split('\n')) {
-    const key = /^([A-Z_]+)=/.exec(line)?.[1];
+    const key = /^([A-Z_\d]+)=/.exec(line)?.[1];
     if (key) env[key] = line.slice(key.length + 1).replace(/^'|'$/g, '');
   }
   const port = 4200 + offset;
@@ -72,10 +73,12 @@ const schemaOf = (s: Site) =>
     .split('\n').filter((l) => !/^(--|\\)/.test(l)).join('\n');
 
 const a = site('origen', 11);
+/** El almacén de Supabase habla el mismo protocolo que Cloudflare R2. */
+const external = { COPIAS_S3_URL: `${a.env['STORAGE_URL']}/s3/externo`, COPIAS_S3_ID: a.env['S3_ID']!, COPIAS_S3_SECRETO: a.env['S3_SECRETO']!, COPIAS_S3_REGION: 'local' };
 const b = site('destino', 12);
 let bApi: ChildProcess;
 let bWorker: ChildProcess;
-const saved = { secret: '', photo: '', sale: '', approved: '', pending: '' };
+const saved = { secret: '', photo: '', sale: '', approved: '', pending: '', external: '' };
 
 beforeAll(async () => {
   // Las herramientas tienen que ser de la versión del servidor; aquí, las de su propia imagen.
@@ -131,6 +134,37 @@ describe('8.3 · copia y restauración', () => {
     expect(await sql(a, `select 1 from system_marks where name = 'copia' and at > now() - interval '1 minute'`)).toHaveLength(1);
   });
 
+  it('sale a un almacén externo, conserva las últimas y no da por buena una a medias', async () => {
+    const rest = (route: string, init: RequestInit = {}) =>
+      fetch(`${a.env['STORAGE_URL']}${route}`, { method: 'POST', ...init, headers: { authorization: `Bearer ${a.env['AUTH_SECRET_KEY']}`, 'content-type': 'application/json' } });
+    expect((await rest('/bucket', { body: JSON.stringify({ id: 'externo', name: 'externo' }) })).status).toBe(200);
+    const seen = async () => ((await (await rest('/object/list/externo', { body: '{"prefix":""}' })).json()) as Array<{ name: string }>).map((o) => o.name).sort();
+    for (const o of ['copia-20200101T000000Z/datos', 'ajeno.txt']) await rest(`/object/externo/${o}`, { body: '{}' });
+    const mark = async () => JSON.stringify(await sql(a, `select at from system_marks where name = 'copia'`));
+    const before = await mark();
+    const other = path.join(work, 'otra');
+
+    // Ni con una clave mala ni a medio configurar se da la copia por hecha.
+    expect(() => run(a, 'copia', [], { ...external, COPIAS_S3_SECRETO: 'otro', COPIAS_DIR: other })).toThrow(/almacén externo respondió 403/);
+    expect(() => run(a, 'copia', [], { COPIAS_S3_URL: external.COPIAS_S3_URL, COPIAS_DIR: other })).toThrow(/Falta COPIAS_S3_ID y COPIAS_S3_SECRETO/);
+    expect(await mark()).toBe(before);
+
+    // El nombre lleva el segundo. En la carpeta queda solo la última del día, por muchos intentos que haya.
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(run(a, 'copia', [], { ...external, COPIAS_DIR: other })).toMatch(/en el almacén externo/);
+    expect(fs.readdirSync(other)).toHaveLength(1);
+    expect(await mark()).not.toBe(before);
+    const [first] = (await seen()).filter((n) => n.startsWith('copia-'));
+    expect(first).not.toMatch(/2020/);
+    await new Promise((r) => setTimeout(r, 1100));
+    run(a, 'copia', [], { ...external, COPIAS_DIR: other, COPIAS_A_CONSERVAR: '1' });
+    const left = await seen();
+    expect(left).toHaveLength(2);
+    expect(left).toContain('ajeno.txt');
+    expect(left).not.toContain(first);
+    saved.external = left.find((n) => n !== 'ajeno.txt')!;
+  });
+
   it('no restaura con otra clave, con un archivo tocado ni encima de otros datos', async () => {
     const folder = path.join(copies, fs.readdirSync(copies)[0]!);
     expect(() => run(b, 'restaurar', [folder], { COPIAS_CLAVE: 'cd'.repeat(32) })).toThrow(/la clave no es la suya o está dañada/);
@@ -145,9 +179,10 @@ describe('8.3 · copia y restauración', () => {
   });
 
   it('en un entorno limpio queda todo: datos, archivos, accesos y candados', async () => {
-    const folder = path.join(copies, fs.readdirSync(copies)[0]!);
+    expect(() => run(b, 'restaurar', ['copia-20200101T000000Z'], external)).toThrow(/ninguna copia completa/);
     const began = Date.now();
-    expect(run(b, 'restaurar', [folder])).toMatch(/con 1 archivos[\s\S]*cancelado 2 propuestas/);
+    // Desde fuera, como si el equipo de origen ya no existiera.
+    expect(run(b, 'restaurar', [saved.external], external)).toMatch(/con 1 archivos[\s\S]*cancelado 2 propuestas/);
     console.log(`Restaurado en ${((Date.now() - began) / 1000).toFixed(1)} s`);
     expect(schemaOf(b)).toBe(schemaOf(a));
     expect(run(b, 'migrate')).toMatch(/ya estaba al día/);

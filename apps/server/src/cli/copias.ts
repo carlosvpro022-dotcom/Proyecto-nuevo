@@ -8,12 +8,12 @@ import { pipeline } from 'node:stream/promises';
 import pg from 'pg';
 import type { Config } from '../common/config.js';
 import { StorageClient } from '../modules/files/storage.client.js';
+import { DONE, loadExternal, toKeep, type External } from './externo.js';
 
 /** Lo que no se puede volver a crear: los datos, quién entra y los adjuntos. Las sesiones abiertas no se copian. */
 const ACCOUNTS = ['auth.users', 'auth.identities', 'auth.mfa_factors'];
 const IV = 12;
 const TAG = 16;
-const DONE = /^copia-\d{8}T\d{6}Z$/;
 
 interface Index {
   at: string;
@@ -27,6 +27,7 @@ export interface Settings {
   key: Buffer;
   dir: string;
   keep: number;
+  external: External | null;
 }
 
 export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
@@ -41,12 +42,12 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   if (!Number.isInteger(keep) || keep < 1) throw new Error('COPIAS_A_CONSERVAR debe ser un número entero');
   return {
     databaseUrl: need('MIGRATION_DATABASE_URL'), storageUrl: need('STORAGE_URL').replace(/\/$/, ''), secretKey: need('AUTH_SECRET_KEY'),
-    key: Buffer.from(key, 'hex'), dir: path.resolve(need('COPIAS_DIR')), keep,
+    key: Buffer.from(key, 'hex'), dir: path.resolve(need('COPIAS_DIR')), keep, external: loadExternal(env),
   };
 }
 
 /** Todo queda cifrado antes de tocar el disco. Solo lleva el nombre definitivo cuando está completa. */
-export async function backup(s: Settings): Promise<{ folder: string; files: number; tables: number }> {
+export async function backup(s: Settings): Promise<{ folder: string; files: number; tables: number; warning?: string }> {
   const at = new Date().toISOString();
   const name = `copia-${at.replace(/[-:]|\.\d+/g, '')}`;
   const partial = path.join(s.dir, `sin-terminar-${name}`);
@@ -80,12 +81,17 @@ export async function backup(s: Settings): Promise<{ folder: string; files: numb
     const index: Index = { at, counts, files };
     await encrypt(s.key, 'indice', Readable.from([JSON.stringify(index)]), path.join(partial, 'indice'));
     await rename(partial, path.join(s.dir, name));
+    const here = (await readdir(s.dir)).filter((f) => DONE.test(f));
+    const kept = toKeep(here, s.keep);
+    for (const f of here) if (!kept.has(f)) await rm(path.join(s.dir, f), { recursive: true });
+    // Con almacén externo, la copia no cuenta como hecha hasta que está allí: así salta el aviso.
+    await s.external?.upload(path.join(s.dir, name));
     await client.query(`insert into nexus.system_marks (name, detail) values ('copia', $1) on conflict (name) do update set at = now(), detail = $1`, [
       { name, files: files.length },
     ]);
-    const old = (await readdir(s.dir)).filter((f) => DONE.test(f)).sort().slice(0, -s.keep);
-    for (const f of old) await rm(path.join(s.dir, f), { recursive: true });
-    return { folder: path.join(s.dir, name), files: files.length, tables: Object.keys(counts).length };
+    // La copia ya está hecha: no poder borrar las antiguas no la estropea.
+    const warning = await s.external?.prune(s.keep).then(() => undefined, (e: Error) => e.message);
+    return { ...(warning ? { warning } : {}), folder: path.join(s.dir, name), files: files.length, tables: Object.keys(counts).length };
   } catch (e) {
     await rm(partial, { recursive: true, force: true });
     throw e;

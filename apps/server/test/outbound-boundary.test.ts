@@ -34,13 +34,15 @@ const RULES: Array<{ what: string; pattern: RegExp; allowed: string[] }> = [
   },
   {
     what: 'hacer peticiones de red desde el servidor',
-    pattern: /\bfetch\(|from ['"](?:node:)?(?:https?|http2|net|tls|undici|axios|got)['"]|require\(/,
+    pattern: /\bfetch\(|from ['"](?:node:)?(?:https?|http2|net|tls|undici|axios|got|aws4fetch)['"]|require\(/,
     allowed: [
       'apps/server/src/modules/outbound/',
       'apps/server/src/modules/auth/auth.client.ts',
       'apps/server/src/modules/files/storage.client.ts',
       // Solo lee: la prueba «el lector de Meta no puede escribir» lo comprueba.
       'apps/server/src/modules/meta/graph.reader.ts',
+      // Las copias, ya cifradas, al almacén externo. No forma parte de la API ni del worker.
+      'apps/server/src/cli/externo.ts',
       'apps/web/',
     ],
   },
@@ -114,8 +116,11 @@ describe('frontera de salida', () => {
       const source = fs.readFileSync(file, 'utf8');
       for (const [, spec] of source.matchAll(/from '(\.[^']+)\.js'/g)) visit(path.resolve(path.dirname(file), `${spec}.ts`));
     };
+    visit(path.join(ROOT, 'apps/server/src/main.worker.ts'));
+    expect([...seen].filter((f) => f.includes('/cli/'))).toEqual([]);
+    seen.clear();
     visit(path.join(ROOT, 'apps/server/src/main.api.ts'));
     expect(seen.size).toBeGreaterThan(10);
-    expect([...seen].filter((f) => /\/outbound\/|graph\.reader|claude\.client/.test(f))).toEqual([]);
+    expect([...seen].filter((f) => /\/outbound\/|graph\.reader|claude\.client|\/cli\//.test(f))).toEqual([]);
   });
 });
