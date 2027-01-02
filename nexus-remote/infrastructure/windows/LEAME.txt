@@ -73,6 +73,9 @@ Windows y se levanta solo si se cae.
 1. Cierre la aplicacion y la ventana negra.
 2. Abra instalar-servicios.bat y acepte el permiso de Windows.
 3. Compruebe que la lista de dispositivos es la suya.
+4. Si al acabar dice FALTA UN PASO, abra NEXUS REMOTE y, en el Panel, marque
+   "Empezar a atender al abrir la aplicacion" y pulse "Empezar a atender". Sin eso el
+   telefono dira que el PC no esta disponible.
 
 No hay que volver a emparejar. Para actualizar, repita lo mismo con la carpeta
 nueva. Para volver atras, quitar-servicios.bat. La ventana de NEXUS REMOTE queda en

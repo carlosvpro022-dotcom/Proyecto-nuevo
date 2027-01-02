@@ -178,8 +178,11 @@ fn install(manager: &Manager, places: &Places, owner: &Sid) -> Done {
     let result = stop(manager)
         .and_then(|()| programs.swap().when("los programas"))
         .and_then(|()| set_up(manager, places, owner, private.as_deref()));
-    match result {
-        Ok(()) => programs.keep(),
+    let attends = match result {
+        Ok(attends) => {
+            programs.keep();
+            attends
+        }
         Err(error) => {
             eprintln!("Algo no va ({error}). Se deja como estaba...");
             let undone = if first {
@@ -194,7 +197,7 @@ fn install(manager: &Manager, places: &Places, owner: &Sid) -> Done {
                 Err(also) => format!("{error}. Y al dejarlo como estaba: {also}"),
             });
         }
-    }
+    };
     println!("\nListo: NEXUS REMOTE arranca con Windows, sin que nadie inicie sesion.");
     if let Some(name) = &private {
         println!("Se entra por https://{name}/, solo desde sus dispositivos con Tailscale.");
@@ -207,6 +210,14 @@ fn install(manager: &Manager, places: &Places, owner: &Sid) -> Done {
         "Lo que tenia la aplicacion sigue en {}.",
         places.app.display()
     );
+    if !attends {
+        println!(
+            "\nFALTA UN PASO: hasta que usted lo diga, este PC no atiende a nadie al \
+             arrancar, y el telefono dira que no esta disponible. Abra NEXUS REMOTE y, en el \
+             Panel, marque «Empezar a atender al abrir la aplicacion» y pulse «Empezar a \
+             atender»."
+        );
+    }
     if !asks_before_elevating() {
         println!(
             "\nATENCION: este PC no pregunta antes de dar permiso de administrador. Mientras \
@@ -218,7 +229,9 @@ fn install(manager: &Manager, places: &Places, owner: &Sid) -> Done {
     Ok(())
 }
 
-fn set_up(manager: &Manager, places: &Places, owner: &Sid, private: Option<&str>) -> Done {
+/// Deja los servicios en marcha. Dice si el nucleo atiende por si solo: lo decide la persona
+/// en la ventana, y aqui no se cambia.
+fn set_up(manager: &Manager, places: &Places, owner: &Sid, private: Option<&str>) -> Done<bool> {
     println!("Creando los servicios...");
     let command = |program: &str| {
         let program = places.programs.join(program);
@@ -282,7 +295,8 @@ fn set_up(manager: &Manager, places: &Places, owner: &Sid, private: Option<&str>
     }
     manager
         .start(SUPERVISOR_SERVICE)
-        .when("el Supervisor no arranca")
+        .when("el Supervisor no arranca")?;
+    Ok(summary["attend_on_open"] == true)
 }
 
 /// Pone el servicio que da a la red. Solo atiende al equipo de `summary`.

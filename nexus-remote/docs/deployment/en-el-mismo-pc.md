@@ -27,7 +27,9 @@ empresa: qué sabe y qué no está en el
 
 Cuando ya entre desde el iPhone, `instalar-servicios.bat` lo deja como servicios de Windows:
 arranca con el PC y no hay que volver a emparejar. Cierre antes la aplicación y la ventana
-negra, y hágalo **delante del PC**: si algo falla puede quedarse sin acceso remoto.
+negra, y hágalo **delante del PC**: si algo falla puede quedarse sin acceso remoto. Si al
+acabar dice **FALTA UN PASO**, el PC no está atendiendo: en el **Panel**, marque *Empezar a
+atender al abrir la aplicación* y pulse *Empezar a atender*.
 `quitar-servicios.bat` lo deshace. Todavía hace falta que alguien haya iniciado sesión en
 Windows para ver la pantalla.
 

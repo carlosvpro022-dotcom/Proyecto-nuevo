@@ -152,6 +152,7 @@ try {
 
   Instalador instalar
   Comprobar ($codigo -eq 0) 'instala'
+  Comprobar ($dicho -like '*FALTA UN PASO*') 'y avisa de que no atiende, porque no se le habia dicho'
   Comprobar (Esperar { (Agentes).Count -eq 1 }) 'tiene agente'
   $antes = Pedir host_summary | ConvertFrom-Json
   Comprobar ($antes.device_id -eq $casa[0]) 'es el mismo equipo'
@@ -223,6 +224,7 @@ try {
   $nuevo = Pedir host_summary | ConvertFrom-Json
   Comprobar ($codigo -eq 0 -and $nuevo.device_id -eq $casa[0]) 'se instala encima, y sigue siendo el mismo'
   Comprobar ($nuevo.active_devices -eq 1) 'el dispositivo quitado no vuelve'
+  Comprobar ($dicho -like '*Listo*' -and $dicho -notlike '*FALTA UN PASO*') 'y ya atiende: no avisa de nada'
   $roto = "$destino\roto"
   New-Item -ItemType Directory $roto | Out-Null
   Copy-Item "$paquete\*.exe", "$paquete\web" $roto -Recurse
