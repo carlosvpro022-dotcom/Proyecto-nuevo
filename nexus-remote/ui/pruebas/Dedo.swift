@@ -14,6 +14,7 @@ final class DedoTests: XCTestCase {
             switch p[0] {
             case "tocar":
                 safari.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: Double(p[1])!, dy: Double(p[2])!)).tap()
+            case "pellizco": safari.webViews.firstMatch.pinch(withScale: 2, velocity: 1)
             case "teclado":
                 let t = safari.keyboards.firstMatch
                 dice = t.exists ? "teclado \(t.frame)" : "sin teclado"
