@@ -361,7 +361,8 @@ export function conectarEntrada(
         hacer(evento as TouchEvent);
       }
     };
-  window.addEventListener("click", () => (atendida = true), { ...opciones, capture: true });
+  // En la propia capa, y no en la ventana: Safari solo da `click` donde alguien lo escucha.
+  capa.addEventListener("click", () => (atendida = true), opciones);
   document.addEventListener("visibilitychange", () => (atendida = false), opciones);
   const tactil = { ...opciones, passive: false, capture: true };
   window.addEventListener("touchstart", enLaCapa(tocar), tactil);

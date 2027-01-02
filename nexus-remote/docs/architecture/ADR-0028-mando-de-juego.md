@@ -32,7 +32,9 @@ Un juego de Windows espera un mando conectado a ese Windows, así que hay que cr
 9. **El primer toque en la pantalla del PC se le deja también a Safari**, cada vez que se entra o se
    vuelve. La página se queda los toques para mover el ratón, y Safari no pasa los botones del mando
    a una página hasta que atiende un toque suyo: el mando aparecía conectado y no hacía nada. Ese
-   toque llega al PC como cualquier otro.
+   toque llega al PC como cualquier otro. Comprobado en Safari, en un iPhone simulado: lo atiende
+   una vez, también al volver de otra aplicación, y ampliar y el teclado siguen igual. Ahí no hay
+   mando, así que falta verlo con uno.
 
 ## Alternativas descartadas
 

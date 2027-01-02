@@ -96,7 +96,8 @@ JUGAR CON MANDOS CONECTADOS AL IPAD O AL IPHONE
    pulse un boton.
 3. Debe salir "Mando conectado al PC". Los juegos ven uno de Xbox 360. Con dos
    mandos, el primero en que pulse algo es el jugador 1, y el otro, el 2.
-4. Toque dentro del juego antes de empezar, y cada vez que vuelva a la pagina. Si lo que esta delante es el menu Inicio,
-   Windows se queda con el mando y el juego no recibe algunos botones.
+4. Toque dentro del juego antes de empezar, y cada vez que vuelva a la pagina. Si lo
+   que esta delante es el menu Inicio, Windows se queda con el mando y el juego no
+   recibe algunos botones.
 
 Algunos juegos con antitrampas pueden no aceptarlo.
