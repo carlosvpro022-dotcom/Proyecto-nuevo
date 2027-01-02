@@ -108,7 +108,7 @@ export class Conexion {
         sonido: (flujo) => this.avisos.sonido(flujo),
         sinSonido: (aviso) => this.avisos.sinSonido(aviso),
         sinRaton: () => this.avisos.sinRaton(),
-        sinMando: (negado) => this.avisos.sinMando(negado),
+        sinMando: (jugador) => this.avisos.sinMando(jugador),
         pantallas: (vista) => {
           this.vista = vista;
           this.avisos.pantallas(vista);

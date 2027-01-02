@@ -79,7 +79,8 @@ pub struct WindowsInjector {
     /// ella. Guardarla permite soltar exactamente la misma tecla que se pulso.
     pressed_keys: BTreeSet<(u16, bool)>,
     pressed_buttons: BTreeSet<u8>,
-    gamepad: Option<HeldGamepad>,
+    /// El de cada jugador.
+    gamepads: [Option<HeldGamepad>; GamepadState::PLAYERS as usize],
 }
 
 impl WindowsInjector {
@@ -94,7 +95,7 @@ impl WindowsInjector {
             desktop: read_virtual_desktop()?,
             pressed_keys: BTreeSet::new(),
             pressed_buttons: BTreeSet::new(),
-            gamepad: None,
+            gamepads: Default::default(),
         })
     }
 
@@ -118,12 +119,24 @@ impl WindowsInjector {
         self.desktop
     }
 
-    /// Conecta un mando, si no hay ya uno que sirva, o quita el que haya.
-    fn connect_gamepad(&mut self, connected: bool) -> InputResult<()> {
+    /// Pone el mando de un jugador como esta el suyo.
+    fn show_gamepad(&self, player: u8, state: GamepadState) -> InputResult<()> {
+        let gamepad = self.gamepads.get(usize::from(player));
+        gamepad
+            .and_then(Option::as_ref)
+            .ok_or_else(|| InputError::SystemRejected("no hay ningun mando".to_owned()))?
+            .show(state)
+    }
+
+    /// Conecta el mando de un jugador, si no hay ya uno que sirva, o quita el que haya.
+    fn connect_gamepad(&mut self, player: u8, connected: bool) -> InputResult<()> {
+        let gamepad = self.gamepads.get_mut(usize::from(player));
+        let gamepad =
+            gamepad.ok_or_else(|| InputError::InvalidEvent("no caben tantos mandos".to_owned()))?;
         if !connected {
-            self.gamepad = None;
-        } else if self.gamepad.as_ref().is_none_or(HeldGamepad::is_lost) {
-            self.gamepad = Some(HeldGamepad::open(WindowsGamepad::connect)?);
+            *gamepad = None;
+        } else if gamepad.as_ref().is_none_or(HeldGamepad::is_lost) {
+            *gamepad = Some(HeldGamepad::open(WindowsGamepad::connect)?);
         }
         Ok(())
     }
@@ -388,18 +401,16 @@ impl InputInjector for WindowsInjector {
                 result
             }
 
-            ResolvedInput::ConnectGamepad(connected) => self.connect_gamepad(*connected),
+            ResolvedInput::ConnectGamepad { player, connected } => {
+                self.connect_gamepad(*player, *connected)
+            }
 
-            ResolvedInput::Gamepad(state) => self
-                .gamepad
-                .as_ref()
-                .ok_or_else(|| InputError::SystemRejected("no hay ningun mando".to_owned()))?
-                .show(*state),
+            ResolvedInput::Gamepad { player, state } => self.show_gamepad(*player, *state),
         }
     }
 
     fn release_all(&mut self) -> InputResult<()> {
-        if let Some(gamepad) = &self.gamepad {
+        for gamepad in self.gamepads.iter().flatten() {
             // Si se perdio, no queda nada pulsado en el.
             let _ = gamepad.show(GamepadState::default());
         }

@@ -63,9 +63,19 @@ pub enum ResolvedInput {
         keys: Vec<KeyCode>,
     },
     /// Conectar un mando de juego, o desconectarlo.
-    ConnectGamepad(bool),
-    /// Poner asi el mando conectado.
-    Gamepad(GamepadState),
+    ConnectGamepad {
+        /// De que jugador es, desde cero.
+        player: u8,
+        /// Si debe estar conectado.
+        connected: bool,
+    },
+    /// Poner asi un mando conectado.
+    Gamepad {
+        /// De que jugador es, desde cero.
+        player: u8,
+        /// Como esta.
+        state: GamepadState,
+    },
 }
 
 /// Traduce un evento del protocolo a una orden absoluta.
@@ -115,7 +125,10 @@ pub fn resolve(
             modifiers: *modifiers,
             keys: keys.clone(),
         }),
-        InputEvent::Gamepad { state } => Ok(ResolvedInput::Gamepad(*state)),
+        InputEvent::Gamepad { player, state } => Ok(ResolvedInput::Gamepad {
+            player: *player,
+            state: *state,
+        }),
     }
 }
 

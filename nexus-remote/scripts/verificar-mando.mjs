@@ -92,10 +92,11 @@ try {
   await page.addInitScript(() => {
     const boton = (value) => ({ value, pressed: value > 0.5, touched: value > 0 });
     globalThis.elMando = null;
-    navigator.getGamepads = () => [null, globalThis.elMando];
-    globalThis.ponerMando = (cambios) => {
-      globalThis.elMando = {
-        index: 1, connected: true, mapping: 'standard', id: 'Xbox', timestamp: 0,
+    globalThis.elOtro = null;
+    navigator.getGamepads = () => [globalThis.elOtro, globalThis.elMando];
+    globalThis.ponerMando = (cambios, cual = 'elMando') => {
+      globalThis[cual] = {
+        index: cual === 'elMando' ? 1 : 0, connected: true, mapping: 'standard', id: 'Xbox', timestamp: 0,
         axes: [0, 0, 0, 0], ...cambios,
         buttons: Array.from({ length: 17 }, (_, n) => boton(cambios?.botones?.[n] ?? 0)),
       };
@@ -120,13 +121,17 @@ try {
   };
   const avisa = async (parte) => comprobar(await hasta(async () =>
     (await page.locator('#aviso-texto').textContent()).includes(parte)) !== null, `avisa: «${parte}»`);
-  const conexiones = () => dicho.filter((l) => l.startsWith('ENTRADA ConnectGamepad'));
-  const llegados = () => dicho.filter((l) => l.startsWith('ENTRADA Gamepad('));
+  /** Cada vez que el PC conecto o quito un mando: «jugador si» o «jugador no». */
+  const conexiones = () => dicho.filter((l) => l.startsWith('ENTRADA ConnectGamepad'))
+    .map((l) => `${/player: (\d)/.exec(l)[1]} ${l.includes('true') ? 'si' : 'no'}`);
+  const llegados = (jugador = 0) =>
+    dicho.filter((l) => l.startsWith(`ENTRADA Gamepad { player: ${jugador},`));
   /** Como tiene el PC el mando, con los nombres del protocolo. */
-  const enElPc = () => Object.fromEntries([...(llegados().at(-1) ?? '').matchAll(/(\w+): (-?\d+)/g)]
-    .map(([, nombre, valor]) => [nombre, Number(valor)]));
+  const enElPc = (jugador) => Object.fromEntries(
+    [...(llegados(jugador).at(-1) ?? '').matchAll(/(\w+): (-?\d+)/g)].slice(1)
+      .map(([, nombre, valor]) => [nombre, Number(valor)]));
   const quieto = { buttons: 0, left_trigger: 0, right_trigger: 0, left_x: 0, left_y: 0, right_x: 0, right_y: 0 };
-  const esta = (estado) => hasta(() => JSON.stringify(enElPc()) === JSON.stringify({ ...quieto, ...estado }));
+  const esta = (estado, jugador) => hasta(() => JSON.stringify(enElPc(jugador)) === JSON.stringify({ ...quieto, ...estado }));
   const poner = (cambios = {}) => page.evaluate((c) => globalThis.ponerMando(c), cambios);
   const evento = (que) => page.evaluate((q) => globalThis.avisarMando(q), que);
 
@@ -137,9 +142,13 @@ try {
   console.log('Se conecta');
   await poner();
   await evento('gamepadconnected');
+  await avisa('pulse un botón del mando');
+  comprobar(conexiones().length === 0, 'sin pulsar nada, el PC aun no crea ninguno');
+  await poner({ botones: { 0: 1 } });
   await avisa('Mando conectado al PC');
+  await poner();
   if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
-  comprobar(conexiones().join() === 'ENTRADA ConnectGamepad(true)', 'el PC crea uno, y solo uno');
+  comprobar(conexiones().join() === '0 si', 'el PC crea uno, y solo uno');
   comprobar(await esta({}) !== null, 'y esta quieto');
 
   console.log('Cada boton es el suyo');
@@ -186,10 +195,45 @@ try {
 
   console.log('El raton y el teclado siguen');
   await poner({ botones: { 7: 1 } });
+  await page.evaluate(() => addEventListener('click', () => { globalThis.atendido = true; }, { once: true, capture: true }));
   const clics = () => dicho.filter((l) => l.includes('button: Left')).length;
   await page.touchscreen.tap(195, 400);
   comprobar(await hasta(() => clics() === 2) !== null && enElPc().right_trigger === 255,
     'se puede tocar la pantalla con el gatillo apretado');
+  comprobar(await page.evaluate(() => globalThis.atendido), 'y ese primer toque lo atiende tambien el navegador');
+  await page.evaluate(() => {
+    globalThis.deSafari = 0;
+    addEventListener('click', () => { globalThis.deSafari += 1; }, true);
+  });
+  await esperar(700);
+  await page.touchscreen.tap(195, 400);
+  comprobar(await hasta(() => clics() === 4) !== null, 'otro toque, otro clic');
+  await esperar(400);
+  // Sin el primero, Safari no le pasa a la pagina lo que se pulsa en el mando.
+  comprobar(clics() === 4 && await page.evaluate(() => globalThis.deSafari) === 0,
+    'el navegador solo atiende el primero, y al PC no le llega dos veces');
+
+  console.log('Dos mandos, dos jugadores');
+  const otro = (cambios) => page.evaluate((c) => globalThis.ponerMando(c, 'elOtro'), cambios);
+  await poner({ botones: { 0: 1 } });
+  await otro({ axes: [1, 0, 0, 0] });
+  await esperar(400);
+  comprobar(conexiones().length === 1, 'el segundo no entra hasta que se pulsa algo en el');
+  await otro({ botones: { 1: 1 } });
+  await avisa('Mando del jugador 2');
+  comprobar(conexiones().join() === '0 si,1 si', 'el PC crea otro');
+  comprobar(await esta({ buttons: 8192 }, 1) !== null && enElPc().buttons === 4096, 'cada uno con lo suyo');
+  await page.evaluate(() => {
+    const evento = new Event('gamepaddisconnected');
+    evento.gamepad = globalThis.elOtro;
+    globalThis.elOtro = null;
+    dispatchEvent(evento);
+  });
+  comprobar(await hasta(() => conexiones().at(-1) === '1 no') !== null, 'se quita uno');
+  antes = llegados().length;
+  comprobar(await hasta(() => llegados().length > antes) !== null && enElPc().buttons === 4096, 'y el otro sigue');
+  await poner({ botones: { 7: 1 } });
+  await esta({ right_trigger: 255 });
 
   console.log('La pagina se tapa');
   await page.evaluate(() => {
@@ -206,20 +250,21 @@ try {
   console.log('Vuelve tras un corte');
   await poner({ botones: { 1: 1 } });
   await esta({ buttons: 8192 });
+  antes = conexiones().length;
   await page.evaluate(() => {
     const pc = globalThis.conexiones.at(-1);
     pc.close();
     pc.onconnectionstatechange();
   });
-  comprobar(await hasta(() => conexiones().length === 3, 20_000) !== null
-    && conexiones().at(-2).includes('false') && conexiones().at(-1).includes('true'), 'el PC lo quita y lo vuelve a poner');
+  comprobar(await hasta(() => conexiones().slice(antes).join() === '0 no,0 si', 20_000) !== null,
+    'el PC lo quita y lo vuelve a poner');
   antes = llegados().length;
   comprobar(await hasta(() => llegados().length > antes) !== null && enElPc().buttons === 8192, 'y sigue como estaba');
 
   console.log('Se desconecta');
   await evento('gamepaddisconnected');
   await avisa('Mando desconectado');
-  comprobar(await hasta(() => conexiones().length === 4) !== null && conexiones().at(-1).includes('false'), 'el PC lo quita');
+  comprobar(await hasta(() => conexiones().at(-1) === '0 no') !== null, 'el PC lo quita');
   antes = llegados().length;
   await esperar(600);
   comprobar(llegados().length === antes, 'y no le llega nada mas');
@@ -229,7 +274,7 @@ try {
   await evento('gamepadconnected');
   await avisa('No se reconoce ese mando');
   await decir('mando falta');
-  await poner();
+  await poner({ botones: { 0: 1 } });
   await evento('gamepadconnected');
   await avisa('le falta ViGEmBus');
   await decir('mando perdido');
@@ -240,7 +285,7 @@ try {
   await avisa('Mando conectado al PC');
   await decir('solo-ver');
   await avisa('no deja a este dispositivo usar el mando');
-  comprobar(await hasta(() => conexiones().at(-1).includes('false')) !== null, 'sin permiso se quita al momento');
+  comprobar(await hasta(() => conexiones().at(-1) === '0 no') !== null, 'sin permiso se quita al momento');
   const ultimas = conexiones().length;
   await evento('gamepadconnected');
   await esperar(800);

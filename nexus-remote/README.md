@@ -63,7 +63,7 @@ máquinas con Windows real, no el PC del propietario.
 | Pieza | Qué falta |
 | --- | --- |
 | **El cliente web en un iPhone o iPad** | El propietario lo usa a diario: ver, controlar, ampliar, cambiar de pantalla y volver tras un corte. También ha descargado archivos. Copiar y pegar no va bien, y falta oír el sonido |
-| **Jugar con un mando conectado al iPad** | El PC crea un mando de Xbox con ViGEmBus, y en un Windows 11 de GitHub se lee bien como lo hace un juego ([ADR-0028](docs/architecture/ADR-0028-mando-de-juego.md)). Falta un mando de verdad en el iPad, y un juego |
+| **Jugar con un mando conectado al iPad** | El PC crea un mando de Xbox con ViGEmBus, y en un Windows 11 de GitHub se lee bien como lo hace un juego ([ADR-0028](docs/architecture/ADR-0028-mando-de-juego.md)). Con un mando de Xbox de verdad en el iPhone del propietario funciona en EA SPORTS FC 27. Caben dos mandos, uno por jugador; falta probarlo con dos de verdad |
 | **Conexión desde fuera de casa** | Se ha comprobado entre dos redes simuladas, por camino directo. Falta el router real, DuckDNS, Let's Encrypt y una red móvil |
 | **Relay TURN** | Nunca se ha ejecutado. No es obligatorio |
 

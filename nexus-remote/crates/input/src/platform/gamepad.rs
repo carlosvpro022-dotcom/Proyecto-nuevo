@@ -335,9 +335,14 @@ mod tests {
 
     /// Lo que ve un juego en el primer mando, si hay alguno.
     fn seen() -> Option<XINPUT_GAMEPAD> {
+        seen_in(0)
+    }
+
+    /// Lo que ve un juego en uno de los cuatro mandos que admite.
+    fn seen_in(slot: u32) -> Option<XINPUT_GAMEPAD> {
         let mut state = XINPUT_STATE::default();
         // SEGURIDAD: solo escribe en `state`, que vive durante la llamada.
-        (unsafe { XInputGetState(0, &raw mut state) } == 0).then_some(state.Gamepad)
+        (unsafe { XInputGetState(slot, &raw mut state) } == 0).then_some(state.Gamepad)
     }
 
     /// Espera a que se cumpla y dice cuanto tardo.
@@ -364,6 +369,56 @@ mod tests {
             game.bring_to_front();
             check_once();
         }
+    }
+
+    /// Dos a la vez, conectados como los conecta una sesion.
+    #[test]
+    #[ignore = "necesita Windows 11 con ViGEmBus y ningun otro mando"]
+    fn los_juegos_ven_dos_mandos_y_no_los_confunden() {
+        let game = Game::open();
+        let mut injector = WindowsInjector::new().expect("hay escritorio");
+        for _ in 0..3 {
+            game.bring_to_front();
+            check_two(&mut injector);
+        }
+    }
+
+    fn check_two(injector: &mut WindowsInjector) {
+        assert!(seen().is_none(), "ya hay un mando conectado");
+        let connect = |player, connected| ResolvedInput::ConnectGamepad { player, connected };
+        let hold = |player, buttons| ResolvedInput::Gamepad {
+            player,
+            state: GamepadState {
+                buttons,
+                ..GamepadState::default()
+            },
+        };
+        let pressed = |slot| seen_in(slot).map(|pad| pad.wButtons.0);
+        for player in [0, 1] {
+            injector.inject(&connect(player, true)).expect("se conecta");
+            wait("aparece", || seen_in(u32::from(player)).is_some());
+        }
+        let (a, b) = (GamepadState::A, GamepadState::B);
+        for (first, second) in [(a, 0), (0, b), (b, a), (a, a), (0, 0)] {
+            // Se insiste, como la pagina: si no, el que no cambia se soltaria.
+            let start = Instant::now();
+            while (pressed(0), pressed(1)) != (Some(first), Some(second)) {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{first:#x} y {second:#x}"
+                );
+                injector.inject(&hold(0, first)).expect("se pone");
+                injector.inject(&hold(1, second)).expect("se pone");
+                attend();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        injector.inject(&connect(0, false)).expect("se quita");
+        wait("se va el primero", || seen_in(0).is_none());
+        injector.inject(&hold(1, b)).expect("el otro sigue");
+        wait("y el otro sigue", || pressed(1) == Some(b));
+        injector.inject(&connect(1, false)).expect("se quita");
+        wait("se va el segundo", || seen_in(1).is_none());
     }
 
     fn check_once() {

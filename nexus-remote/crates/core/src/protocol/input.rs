@@ -124,6 +124,9 @@ pub struct GamepadState {
 }
 
 impl GamepadState {
+    /// Cuantos mandos puede haber a la vez. El primero es el cero.
+    pub const PLAYERS: u8 = 2;
+
     /// Cruceta hacia arriba.
     pub const UP: u16 = 1;
     /// Cruceta hacia abajo.
@@ -215,6 +218,10 @@ pub enum InputEvent {
     /// Antes hay que conectarlo con `SetGamepadConnected`. Hay que repetirlo aunque no
     /// cambie nada: si deja de llegar, el host lo suelta todo.
     Gamepad {
+        /// De que jugador es. Sin decirlo, del primero: es lo que mandan las versiones
+        /// que solo conocian uno.
+        #[serde(default)]
+        player: u8,
         /// Como esta.
         state: GamepadState,
     },
@@ -237,7 +244,9 @@ impl InputEvent {
                 x.is_finite() && y.is_finite() && (0.0..=1.0).contains(x) && (0.0..=1.0).contains(y)
             }
             Self::PointerButton { .. } | Self::Scroll { .. } => true,
-            Self::Gamepad { state } => state.buttons & GamepadState::UNUSED == 0,
+            Self::Gamepad { player, state } => {
+                *player < GamepadState::PLAYERS && state.buttons & GamepadState::UNUSED == 0
+            }
             Self::Key { code, .. } => code.is_well_formed(),
             Self::Text { text } => !text.is_empty() && text.len() <= Self::MAX_TEXT_LEN,
             Self::Chord { keys, .. } => {
@@ -385,6 +394,7 @@ mod tests {
         assert_eq!(
             bueno,
             InputEvent::Gamepad {
+                player: 0,
                 state: GamepadState {
                     buttons: GamepadState::A | GamepadState::UP,
                     left_trigger: 255,
@@ -394,6 +404,11 @@ mod tests {
             }
         );
         assert!(!leer("1024", "0").expect("se lee").is_valid());
+        let del_jugador = |player| InputEvent::Gamepad {
+            player,
+            state: GamepadState::default(),
+        };
+        assert!(del_jugador(1).is_valid() && !del_jugador(2).is_valid());
         for malo in ["32768", "0.5", "null"] {
             assert!(leer("0", malo).is_err(), "{malo}");
         }

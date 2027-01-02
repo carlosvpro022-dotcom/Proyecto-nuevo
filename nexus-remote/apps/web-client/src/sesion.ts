@@ -147,8 +147,9 @@ export interface Observador {
   sinSonido(aviso: string): void;
   /** Windows no acepta el raton que se le manda desde aqui. */
   sinRaton(): void;
-  /** El PC no pudo poner el mando como se le dijo, o ya no lo deja usar. */
-  sinMando(negado: boolean): void;
+  /** El PC no pudo poner el mando de ese jugador como se le dijo; sin jugador, ya no
+   *  deja usar ninguno. */
+  sinMando(jugador: number | null): void;
   /** Se ve otra pantalla del PC, o hay mas o menos que antes. */
   pantallas(vista: PantallaVista): void;
   /** El PC demostro quien es y se le puede hablar. */
@@ -580,13 +581,13 @@ export class Sesion {
     }
     if (respuesta?.["code"] === "injection_failed") {
       const deQuien = this.recientes.get(Number(carga?.["id"]));
-      if (deQuien) {
+      if (deQuien !== undefined) {
         this.recientes.clear();
       }
       if (deQuien === "raton") {
         this.observador.sinRaton();
-      } else if (deQuien === "mando") {
-        this.observador.sinMando(false);
+      } else if (deQuien !== undefined) {
+        this.observador.sinMando(deQuien);
       }
     }
     if (respuesta?.["result"] === "monitors") {
@@ -615,7 +616,7 @@ export class Sesion {
         this.observador.sinSonido(SONIDO_NEGADO);
       }
       if (!carga["permissions"].includes("control_keyboard")) {
-        this.observador.sinMando(true);
+        this.observador.sinMando(null);
       }
     }
     if (carga["event"] === "closing") {
@@ -804,8 +805,9 @@ export class Sesion {
     }
   }
 
-  /** Ordenes mandadas hace poco y de quien eran, por si el PC dice que alguna no pudo ser. */
-  private readonly recientes = new Map<number, "raton" | "mando">();
+  /** Ordenes mandadas hace poco y de quien eran, del raton o del mando de que jugador, por
+   *  si el PC dice que alguna no pudo ser. */
+  private readonly recientes = new Map<number, "raton" | number>();
 
   private mandarEntrada(canal: RTCDataChannel, evento: Record<string, unknown>): void {
     const id = this.siguienteId;
@@ -816,7 +818,7 @@ export class Sesion {
       if (this.recientes.size > 500) {
         this.recientes.clear();
       }
-      this.recientes.set(id, deMando ? "mando" : "raton");
+      this.recientes.set(id, deMando ? Number(evento["player"]) : "raton");
     }
     canal.send(
       JSON.stringify({

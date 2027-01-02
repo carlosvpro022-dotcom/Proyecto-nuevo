@@ -344,14 +344,25 @@ export function conectarEntrada(
   // decirle a Safari que el gesto es de esta pagina.
   //
   // Se escuchan en la ventana porque asi se ha visto funcionar en un iPhone de verdad.
+  //
+  // El primer toque, ademas, se le deja a Safari: hasta que no atiende uno suyo no le pasa
+  // a la pagina los botones del mando de juego. Se sabe que lo atendio porque da `click`.
+  // Con el teclado abierto no hace falta, y se lo cerraria.
+  let atendida = false;
   const enLaCapa =
     (hacer: (evento: TouchEvent) => void) =>
     (evento: Event): void => {
       if (evento.target === capa) {
-        evento.preventDefault();
+        const uno = (evento as TouchEvent).touches?.length < 2;
+        const deSafari = !atendida && uno && document.activeElement !== teclado;
+        if (!deSafari || evento.type === "touchmove") {
+          evento.preventDefault();
+        }
         hacer(evento as TouchEvent);
       }
     };
+  window.addEventListener("click", () => (atendida = true), { ...opciones, capture: true });
+  document.addEventListener("visibilitychange", () => (atendida = false), opciones);
   const tactil = { ...opciones, passive: false, capture: true };
   window.addEventListener("touchstart", enLaCapa(tocar), tactil);
   window.addEventListener("touchmove", enLaCapa(deslizar), tactil);

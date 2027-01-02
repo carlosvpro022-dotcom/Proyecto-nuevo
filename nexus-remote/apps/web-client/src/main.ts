@@ -147,7 +147,7 @@ async function conectar(identidad: Identidad, servidor: string, host: Host): Pro
     // mueve, y los clics caen donde se quedo el de verdad.
     sinRaton: () =>
       avisar("Windows no deja mover el ratón. Suele ser un juego con antitrampas: ciérrelo en el PC."),
-    sinMando: (negado) => (negado ? mando.negar() : mando.fallo()),
+    sinMando: (jugador) => (jugador === null ? mando.negar() : mando.fallo(jugador)),
     volviendo: () => {
       // Se queda la ultima imagen, pero atenuada: no es lo que hay ahora en el PC.
       document.body.classList.add("volviendo");

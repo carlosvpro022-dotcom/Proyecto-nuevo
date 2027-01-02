@@ -278,7 +278,13 @@ impl InputInjector for EntradaEscrita {
         let mando = MANDO.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if matches!(
             (mando.as_str(), input),
-            ("falta", ResolvedInput::ConnectGamepad(true)) | ("perdido", ResolvedInput::Gamepad(_))
+            (
+                "falta",
+                ResolvedInput::ConnectGamepad {
+                    connected: true,
+                    ..
+                }
+            ) | ("perdido", ResolvedInput::Gamepad { .. })
         ) {
             return Err(InputError::SystemRejected("prueba".to_owned()));
         }

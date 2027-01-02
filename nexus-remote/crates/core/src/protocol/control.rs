@@ -208,6 +208,9 @@ pub enum ControlRequest {
     SetGamepadConnected {
         /// Si debe estar conectado.
         connected: bool,
+        /// De que jugador es. Sin decirlo, del primero.
+        #[serde(default)]
+        player: u8,
     },
 }
 
