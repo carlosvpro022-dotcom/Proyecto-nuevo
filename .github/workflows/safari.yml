@@ -6,13 +6,11 @@ jobs:
   iphone:
     runs-on: ${{ matrix.mac }}
     strategy: { fail-fast: false, matrix: { mac: [macos-26] } }
-    timeout-minutes: 40
+    timeout-minutes: 20
     env: { CARGO_PROFILE_DEV_DEBUG: 0 }
     defaults: { run: { working-directory: nexus-remote } }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with: { path: "~/.cargo/registry\nnexus-remote/target", key: "mac-${{ matrix.mac }}-${{ hashFiles('nexus-remote/Cargo.lock') }}-${{ github.sha }}", restore-keys: "mac-" }
       - name: Dedo
         run: |
           which xcodegen || brew install xcodegen
@@ -25,8 +23,5 @@ jobs:
           echo "UDID=$UDID" >> $GITHUB_ENV
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot $UDID; (open -a Simulator || true)
-      - name: Compilar
-        run: |
-          cargo build -p nexus-windows-host --example host_de_pruebas
       - name: Probar
-        run: xcrun simctl bootstatus $UDID -b; sleep 20; mkdir -p cap; for v in nueva; do echo "=== $v"; node scripts/sonda-safari.mjs $v || true; sleep 3; done
+        run: xcrun simctl bootstatus $UDID -b; sleep 15; node scripts/foco.mjs
