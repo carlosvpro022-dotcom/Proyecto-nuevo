@@ -23,7 +23,7 @@ const abrir = async (u) => { for (let i = 0; i < 5; i += 1) { try { return execF
 const ver = async (n) => { await esperar(900); console.log(`${n.padEnd(22)} ${await mandar('teclado')} ${JSON.stringify(ultimo)}`); };
 try {
   const ir = async (v) => { await abrir(`http://127.0.0.1:8088/?v=${v}`); for (let i = 0; i < 60 && ultimo.v !== v; i += 1) await esperar(1000); console.log(`=== ${v}`); };
-  await ir('toques'); await ver('abierta');
+  await ir('toques'); await ver('abierta'); await mandar('teclado'); await esperar(3000);
   await mandar('tocar 200 500'); await ver('toque 1');
   await mandar('tocar 200 500'); await ver('toque 2');
   await mandar('tocar 200 500'); await ver('toque 3');
@@ -33,6 +33,6 @@ try {
   await mandar('tocar 200 500'); await ver('toque');
   await mandar('pellizco'); await ver('otro pellizco');
   await ir('teclado'); await mandar('tocar 80 250'); await ver('abrir teclado');
-  await mandar('tocar 200 400'); await ver('toque con teclado');
+  await mandar('tocar 200 400'); await ver('toque con teclado'); await mandar('tocar 200 350'); await ver('otro con teclado');
 } finally { orden = 'fin'; await esperar(1000); dedo.kill(); servidor.close(); }
 process.exit(0);

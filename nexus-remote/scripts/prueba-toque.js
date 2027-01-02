@@ -320,7 +320,7 @@
         hacer(evento);
       }
     };
-    window.addEventListener("click", () => atendida = true, { ...opciones, capture: true });
+    capa2.addEventListener("click", () => atendida = true, opciones);
     document.addEventListener("visibilitychange", () => atendida = false, opciones);
     const tactil = { ...opciones, passive: false, capture: true };
     window.addEventListener("touchstart", enLaCapa(tocar), tactil);
